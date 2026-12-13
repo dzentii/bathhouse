@@ -9,7 +9,7 @@ import { STATUS_LABEL, dateLong, guestsText, isValidPhone, normalizePhone, resou
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Notice } from '../../shared/notice';
 import { LoadError } from '../../shared/load-error';
-import { adminErrorHandler, catalogResource } from '../admin-common';
+import { adminErrorHandler, adminOrderStatusLabel, catalogResource } from '../admin-common';
 
 @Component({
   selector: 'app-admin-orders',
@@ -95,7 +95,7 @@ export class AdminOrdersPage {
     this.status.set('all');
   }
 
-  label(s: OrderStatus): string { return STATUS_LABEL[s]; }
+  label = adminOrderStatusLabel;
   long(d: string): string { return dateLong(d); }
   res(o: OrderView): string { return resourcesText(o.selection); }
   guests(o: OrderView): string { return guestsText(o.guests); }

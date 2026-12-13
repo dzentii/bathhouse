@@ -59,7 +59,7 @@
         <span class="serif total">{{ o.quote.total | money }}</span>
         <span class="text-2 text-sm">Полная стоимость заказа. Предоплаты и доплаты нет.</span>
 
-        <fieldset class="seg">
+        <fieldset class="seg" [disabled]="paying()">
           <legend class="label-caps">Тестовый режим · исход оплаты</legend>
           <div class="seg-row">
             @for (opt of outcomes; track opt.value) {
@@ -74,7 +74,7 @@
         @if (needsConfirm(o)) {
           <button class="btn" type="button" disabled>Подтвердите новую сумму</button>
         } @else {
-          <button class="btn btn-primary" type="button" (click)="pay(o)" [disabled]="paying() || remaining() <= 0">
+          <button class="btn btn-primary" type="button" (click)="pay(o)" [disabled]="paying() || releasing() || remaining() <= 0">
             {{ paying() ? 'Выполняем тестовую оплату…' : 'Оплатить ' + (o.quote.total | money) }}
           </button>
         }

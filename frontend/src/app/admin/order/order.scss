@@ -3,6 +3,7 @@
 .dl dt { color: var(--muted); } .dl dd { margin: 0; }
 .hist { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
 .hist li { display: flex; gap: 14px; }
+.history-event { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 
 
 .head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }

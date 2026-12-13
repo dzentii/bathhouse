@@ -1,11 +1,11 @@
-import { Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { throwError } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { OrderView } from '../../core/models';
-import { asApiError } from '../../core/format';
+import { asApiError, dateTimeEkb } from '../../core/format';
 import { SiteHeader } from '../../shared/site-header';
 import { Notice } from '../../shared/notice';
 import { MoneyPipe } from '../../shared/money.pipe';
@@ -25,48 +25,43 @@ export class ResultPage {
   readonly orderId = input.required<string>();
   token: string | null = null;
   readonly copied = signal(false);
-  private initialPending = !!(history.state as { pending?: boolean } | null)?.pending;
-  private autoChecks = 0;
-
-  readonly order = rxResource({
+  readonly payment = rxResource({
     params: () => this.orderId(),
     stream: ({ params }) => {
       this.token = this.store.access(params);
-      return this.token ? this.api.getOrder(params, this.token) : throwError(() => ({ code: 'not_found', message: 'Оформление не найдено.' }));
+      return this.token ? this.api.checkPayment(params, this.token) : throwError(() => ({ code: 'not_found', message: 'Оформление не найдено.' }));
     },
   });
+  readonly order = computed(() => this.payment.hasValue() ? this.payment.value().order : undefined);
 
   readonly view = computed<View>(() => {
-    const o = (this.order.hasValue() ? this.order.value() : undefined);
-    if (!o || this.order.isLoading() || this.order.error()) return 'pending';
-    if (this.initialPending && this.autoChecks === 0) return 'pending';
-    switch (o.status) {
+    if (!this.payment.hasValue()) return 'pending';
+    const { result } = this.payment.value();
+    switch (result) {
       case 'confirmed': return 'success';
       case 'declined': return 'declined';
       case 'expired': return 'expired';
-      case 'released': case 'draft': return 'released';
-      case 'held': return o.holdExpiresAt && Date.parse(o.holdExpiresAt) < Date.now() ? 'expired' : 'pending';
+      case 'released': return 'released';
       default: return 'pending';
     }
   });
 
   readonly backLink = computed(() => {
-    const s = (this.order.hasValue() ? this.order.value() : undefined)?.selection;
+    const s = this.order()?.selection;
     return s ? ['/banya', s.banyaId, s.departmentId, s.kind === 'session' ? 'seans' : 'sauna'] : ['/'];
   });
 
-  constructor() {
-    if (this.initialPending) {
-      // Ответ оплаты был потерян: через пару секунд запрашиваем сохранённый итог.
-      const t = setTimeout(() => this.check(), 2500);
-      inject(DestroyRef).onDestroy(() => clearTimeout(t));
-    }
-  }
-
-  check(): void {
-    this.autoChecks++;
-    this.order.reload();
-  }
+  readonly canRetryPayment = computed(() => {
+    if (!this.payment.hasValue()) return false;
+    const { result, order } = this.payment.value();
+    return (result === 'declined' || result === 'unknown') && order.status === 'held'
+      && !!order.holdExpiresAt && Date.parse(order.holdExpiresAt) > Date.now()
+      && !this.api.hasPaymentInProgress(order.id);
+  });
+  readonly expiresLabel = computed(() => {
+    const expires = this.order()?.holdExpiresAt;
+    return expires ? dateTimeEkb(this.order()?.serverHoldExpiresAt ?? expires) : '';
+  });
 
   copy(o: OrderView): void {
     const url = `${location.origin}/ticket/${o.ticketToken}`;

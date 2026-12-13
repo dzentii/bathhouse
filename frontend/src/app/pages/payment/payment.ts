@@ -41,6 +41,7 @@ export class PaymentPage {
     { value: 'success', label: 'Успех' },
     { value: 'decline', label: 'Отказ' },
     { value: 'lost', label: 'Ответ потерян' },
+    { value: 'lost-decline', label: 'Отказ без ответа' },
   ];
 
   readonly order = rxResource({
@@ -67,7 +68,9 @@ export class PaymentPage {
     // Оформление уже не ждёт оплаты — показываем фактический результат.
     effect(() => {
       const o = (this.order.hasValue() ? this.order.value() : undefined);
-      if (o && o.status !== 'held') this.router.navigate(['/result', o.id], { replaceUrl: true });
+      if (o && (o.status !== 'held' || (!this.paying() && this.api.hasPaymentInProgress(o.id)))) {
+        this.router.navigate(['/result', o.id], { replaceUrl: true });
+      }
     });
     // Срок вышел по часам — уточняем у сервера, он источник истины.
     let checkedFor = '';
@@ -99,14 +102,14 @@ export class PaymentPage {
   }
 
   setOutcome(v: TestPaymentOutcome): void {
-    if (v === this.outcome()) return;
+    if (this.paying() || v === this.outcome()) return;
     // Другой исход — другое тело запроса, значит и другой ключ повтора.
     this.outcome.set(v);
     this.payKey = uuidv4();
   }
 
   pay(o: OrderView): void {
-    if (!this.token || this.paying()) return;
+    if (!this.token || this.paying() || this.releasing() || !this.remaining() || this.needsConfirm(o)) return;
     this.paying.set(true);
     this.payError.set(null);
     this.api.payTest(o.id, this.token, this.outcome(), this.payKey).subscribe({
@@ -116,13 +119,14 @@ export class PaymentPage {
         this.paying.set(false);
         if (err.code === 'network' || err.code === 'unknown') {
           // Ответ не получен: это не успех и не отказ — уточняем сохранённый итог.
-          this.router.navigate(['/result', o.id], { state: { pending: true } });
+          this.router.navigate(['/result', o.id]);
         } else if (err.code === 'expired') {
           this.router.navigate(['/result', o.id]);
         } else if (err.code === 'declined') {
           // Отказ не снимает удержание: можно повторить до конца срока, но это уже новая попытка — новый ключ.
           this.payKey = uuidv4();
           this.payError.set({ ...err, message: `${err.message} Удержание сохраняется до конца срока — можно попробовать ещё раз.` });
+          this.order.reload();
         } else {
           this.payError.set(err);
         }
@@ -131,7 +135,7 @@ export class PaymentPage {
   }
 
   changeSelection(o: OrderView): void {
-    if (!this.token) return;
+    if (!this.token || this.paying() || this.api.hasPaymentInProgress(o.id)) return;
     this.releasing.set(true);
     this.releaseError.set(null);
     this.api.releaseHold(o.id, this.token, uuidv4()).subscribe({

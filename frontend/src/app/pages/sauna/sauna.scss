@@ -2,6 +2,7 @@
 .whole { font-size: 13px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--on-green); background: var(--green); padding: 8px 14px; }
 
 .section { gap: 16px; }
+.date-status { font-size: 11px; }
 .caps { display: flex; gap: 8px 24px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; color: var(--text-3); }
 .caps strong { color: var(--text); }
 

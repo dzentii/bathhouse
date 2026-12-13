@@ -1,13 +1,13 @@
 import { Injectable } from '@angular/core';
-import { Observable, defer, delay, of, throwError } from 'rxjs';
+import { Observable, defer, delay, map, of, throwError } from 'rxjs';
 import { BookingApi } from './booking-api';
 import {
-  ADMIN_ORDER_PAGE_SIZE, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, ApiError, Banya, Buyer, DateAvailability, Department, DepartmentDetails,
-  CustomerProfile, CustomerSession, Guests, HoldResult, LoginCodeRequest, OrderView, ProfilePatch, Quote, QuoteLine, SaunaDay, SaunaSelection, ScheduleException, SeatScheme,
+  ADMIN_ORDER_PAGE_SIZE, AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, ApiError, Banya, BlockRelease, Buyer, DateAvailability, Department, DepartmentDetails,
+  CustomerProfile, CustomerSession, Guests, HoldResult, LoginCodeRequest, OrderView, PaymentCheck, ProfilePatch, Quote, QuoteLine, ReleaseOutcome, SaunaDay, SaunaSelection, ScheduleException, SeatScheme,
   SeatState, Selection, SessionAvailability, SessionSelection, SessionSlot, TariffRule, TestPaymentOutcome,
   WeekScheduleDay,
 } from '../models';
-import { TIME_ZONE, addDays, dayMonthShort, formatMoney, hh, normalizePhone, plural, sortSeats, todayEkb } from '../format';
+import { TIME_ZONE, addDays, dayMonthShort, daysBetween, durationLabel, formatMoney, hh, normalizePhone, plural, restoreSelection, sortSeats, toMinutes, todayEkb, uuidv4 } from '../format';
 
 /*
  * ВРЕМЕННАЯ демо-реализация BookingApi — до подключения Go-бекенда.
@@ -18,6 +18,7 @@ import { TIME_ZONE, addDays, dayMonthShort, formatMoney, hh, normalizePhone, plu
 
 const HOLD_MS = 10 * 60 * 1000;
 const SALE_DAYS = 7;
+const DEMO_SAUNA_DAYS = 45;
 const STORAGE_KEY = 'sb-demo-state-v3';
 // Возрастные границы демо-тарифа повторяют решения бекенда MVP; в рабочем режиме их применяет сервер.
 const DEMO_FREE_AGE = 3;
@@ -131,6 +132,7 @@ function toMin(t: string): number { const [h, m] = t.split(':').map(Number); ret
 /* ---------- состояние демо-«сервера» ---------- */
 
 interface StoredOrder extends OrderView {
+  lastPaymentDeclined?: boolean;
   accessToken: string;
   /** Аккаунт, из которого оформлен заказ. */
   customerId?: string;
@@ -140,7 +142,7 @@ interface StoredOrder extends OrderView {
 interface StoredCustomer extends CustomerProfile { deleted?: boolean }
 interface State {
   orders: StoredOrder[];
-  blocks: { departmentId: string; date: string; sessionId: string; seat: string; reason: string }[];
+  blocks: { id?: string; departmentId: string; date: string; sessionId: string; seat: string; reason: string }[];
   cancelled: { departmentId: string; date: string; sessionId: string }[];
   tariffs: TariffRule[];
   idem: Record<string, unknown>;
@@ -232,7 +234,7 @@ export class DemoBookingApi extends BookingApi {
     };
     const ivanSauna = (deptId: string, dayOffset: number, startH: number, hours: number, guests: Guests) => {
       const d = DEPARTMENTS.find((x) => x.id === deptId)!;
-      const selection: SaunaSelection = { kind: 'sauna', banyaId: d.banyaId, departmentId: d.id, date: addDays(today, dayOffset), start: hh(startH), hours, end: hh(startH + hours) };
+      const selection: SaunaSelection = { kind: 'sauna', banyaId: d.banyaId, departmentId: d.id, date: addDays(today, dayOffset), start: hh(startH), minutes: hours * 60, end: hh(startH + hours) };
       push({ status: 'confirmed', banya: BANYAS.find((b) => b.id === d.banyaId)!, department: d, selection, guests,
         buyer: ivanBuyer, quote: this.calcQuote(selection, guests, s.tariffs), ownerPhone: ivanBuyer.phone }, Math.min(0, dayOffset) - 2);
     };
@@ -294,9 +296,9 @@ export class DemoBookingApi extends BookingApi {
     return this.state.orders.filter((o) => o.status === 'confirmed' || o.status === 'held');
   }
 
-  private saleDates(): string[] {
+  private saleDates(count = SALE_DAYS): string[] {
     const t = todayEkb();
-    return Array.from({ length: SALE_DAYS }, (_, i) => addDays(t, i));
+    return Array.from({ length: count }, (_, i) => addDays(t, i));
   }
 
   private sanitaryDay(departmentId: string): string {
@@ -337,7 +339,7 @@ export class DemoBookingApi extends BookingApi {
     return res;
   }
 
-  private saunaDay(departmentId: string, date: string) {
+  private saunaDay(departmentId: string, date: string, requested?: number): SaunaDay {
     const r = rnd(`${departmentId}|${date}`);
     const busy = new Set<number>();
     const blocks = Math.floor(r() * 3);
@@ -352,11 +354,24 @@ export class DemoBookingApi extends BookingApi {
     for (const o of this.activeOrders()) {
       const sel = o.selection;
       if (sel.kind === 'sauna' && sel.departmentId === departmentId && sel.date === date) {
-        const st = Number(sel.start.slice(0, 2));
-        for (let h = st; h < st + sel.hours; h++) busy.add(h);
+        const st = toMinutes(sel.start) / 60;
+        const end = toMinutes(sel.end) / 60 || 24;
+        for (let h = Math.floor(st); h < end; h++) busy.add(h);
       }
     }
-    return { open: 10, close: 24, busy: [...busy].filter((h) => h >= 10 && h < 24).sort((a, b) => a - b), durations: [2, 3, 4, 5] };
+    const durations = [120, 180, 240, 300];
+    const duration = requested != null && durations.includes(requested) ? requested : durations[0];
+    const hours = duration / 60;
+    const intervals: SaunaDay['intervals'] = [];
+    for (let h = 10; h + hours <= 24; h++) {
+      const end = h + hours;
+      intervals.push({
+        start: hh(h), end: hh(end), startsAt: `${date}T${hh(h)}:00+05:00`,
+        endsAt: `${addDays(date, end === 24 ? 1 : 0)}T${hh(end)}:00+05:00`,
+        free: !Array.from({ length: hours }, (_, i) => h + i).some((i) => busy.has(i)),
+      });
+    }
+    return { open: 600, close: 1440, step: 60, buffer: 0, intervals, durations, duration };
   }
 
   private price(tariffs: TariffRule[], departmentId: string, condition: string, date: string): number | null {
@@ -389,7 +404,7 @@ export class DemoBookingApi extends BookingApi {
     }
     const d = this.dept(sel.departmentId)!;
     const hour = this.price(tariffs, sel.departmentId, 'Аренда, час', sel.date) ?? missing();
-    lines.push({ label: `Аренда · ${sel.hours} ч`, amount: hour * sel.hours });
+    lines.push({ label: `Аренда · ${durationLabel(sel.minutes)}`, amount: Math.round(hour * sel.minutes / 60) });
     // В тарифную базу сауны входят гости от 13 лет.
     const guests = g.adults + g.children.filter((a) => (a ?? 0) > DEMO_SAUNA_FREE_AGE).length;
     if (d.baseGuests != null && guests > d.baseGuests) {
@@ -405,7 +420,7 @@ export class DemoBookingApi extends BookingApi {
     if (!d || d.banyaId !== sel.banyaId) return { code: 'not_found', message: 'Отделение не найдено.' };
     if (d.mode === 'info') return { code: 'forbidden', message: 'Для этого отделения предварительная продажа не предусмотрена.' };
     if (d.mode !== sel.kind) return { code: 'validation', message: 'Способ посещения не совпадает с отделением.' };
-    if (!this.saleDates().includes(sel.date)) return { code: 'validation', message: 'Дата вне периода продажи.' };
+    if (!this.saleDates(sel.kind === 'sauna' ? DEMO_SAUNA_DAYS : SALE_DAYS).includes(sel.date)) return { code: 'validation', message: 'Дата вне периода продажи.' };
     if (g.adults < 0) return { code: 'validation', message: 'Неверный состав гостей.' };
     if (g.children.some((a) => a == null || a < 0 || a > 17)) return { code: 'validation', field: 'guests', message: 'Укажите возраст каждого ребёнка (0–17 лет).' };
     if (sel.kind === 'session') {
@@ -420,19 +435,17 @@ export class DemoBookingApi extends BookingApi {
       const states = this.seatStates(d, sel.date, sel.sessionId);
       const bad = sel.seats.filter((s) => states[s] !== 'free');
       if (bad.length) {
-        return { code: 'conflict', conflictSeats: bad, message: `${bad.length > 1 ? 'Места' : 'Место'} ${bad.join(', ')} уже ${bad.length > 1 ? 'недоступны' : 'недоступно'}. Ничего не удержано — измените выбор и продолжите.` };
+        return { code: 'conflict', conflictKind: 'resource', conflictSeats: bad, message: `${bad.length > 1 ? 'Места' : 'Место'} ${bad.join(', ')} уже ${bad.length > 1 ? 'недоступны' : 'недоступно'}. Ничего не удержано — измените выбор и продолжите.` };
       }
     } else {
       const guests = g.adults + g.children.length;
       if (g.adults < 1) return { code: 'validation', field: 'guests', message: 'Нужен хотя бы один взрослый.' };
       if (d.maxGuests != null && guests > d.maxGuests) return { code: 'validation', field: 'guests', message: `Вместимость сауны — не более ${d.maxGuests} человек.` };
-      const day = this.saunaDay(d.id, sel.date);
-      const st = Number(sel.start.slice(0, 2));
-      if (!day.durations.includes(sel.hours)) return { code: 'validation', message: 'Недопустимая длительность.' };
-      if (st < day.open || st + sel.hours > day.close) return { code: 'validation', message: 'Интервал выходит за часы работы сауны.' };
-      for (let h = st; h < st + sel.hours; h++) {
-        if (day.busy.includes(h)) return { code: 'conflict', message: 'Это время уже занято. Ничего не удержано — выберите другой интервал.' };
-      }
+      const day = this.saunaDay(d.id, sel.date, sel.minutes);
+      if (!day.durations.includes(sel.minutes)) return { code: 'validation', message: 'Недопустимая длительность.' };
+      const interval = day.intervals.find((i) => i.start === sel.start && i.end === sel.end);
+      if (!interval) return { code: 'validation', message: 'Интервал выходит за часы работы сауны.' };
+      if (!interval.free) return { code: 'conflict', conflictKind: 'resource', message: 'Это время уже занято. Ничего не удержано — выберите другой интервал.' };
     }
     return null;
   }
@@ -444,8 +457,8 @@ export class DemoBookingApi extends BookingApi {
   }
 
   private view(o: StoredOrder): OrderView {
-    const { accessToken: _a, customerId: _c, ownerPhone: _p, ...rest } = o;
-    return rest;
+    const { accessToken: _a, customerId: _c, ownerPhone: _p, lastPaymentDeclined: _d, ...rest } = o;
+    return { ...rest, selection: restoreSelection(rest.selection) };
   }
 
   private idem<T>(key: string, scope: string, run: () => T): T {
@@ -499,13 +512,22 @@ export class DemoBookingApi extends BookingApi {
 
   /* ---------- Доступность ---------- */
 
-  getSaleDates(departmentId: string): Observable<DateAvailability[]> {
+  getSaleDates(departmentId: string, from = todayEkb(), to?: string): Observable<DateAvailability[]> {
     const d = this.dept(departmentId);
     if (!d || d.mode === 'info') return err('not_found', 'Отделение не найдено.');
-    return this.ok(this.saleDates().map((date) => ({
-      date,
-      hasSessions: d.mode === 'session' ? this.sessionsFor(departmentId, date).length > 0 : this.saunaDay(departmentId, date).busy.length < 14,
-    })));
+    const count = to ? daysBetween(from, to) + 1 : d.mode === 'sauna' ? 31 : SALE_DAYS;
+    const allowed = this.saleDates(d.mode === 'sauna' ? DEMO_SAUNA_DAYS : SALE_DAYS);
+    return this.ok(Array.from({ length: count }, (_, i): DateAvailability => {
+      const date = addDays(from, i);
+      if (!allowed.includes(date)) return { date, hasSessions: false, status: 'out_of_sale' };
+      if (d.mode === 'sauna') {
+        const hasSessions = this.saunaDay(departmentId, date).intervals.some((interval) => interval.free);
+        return { date, hasSessions, status: hasSessions ? 'available' : 'sold_out' };
+      }
+      const sessions = this.sessionsFor(departmentId, date);
+      const hasSessions = sessions.some((slot) => slot.free > 0);
+      return { date, hasSessions, status: hasSessions ? 'available' : sessions.length ? 'sold_out' : 'closed' };
+    }));
   }
 
   getSessions(departmentId: string, date: string): Observable<SessionSlot[]> {
@@ -519,16 +541,10 @@ export class DemoBookingApi extends BookingApi {
     return this.ok({ scheme: schemeFor(d), seats: this.seatStates(d, date, sessionId) }, 350);
   }
 
-  getSaunaDay(departmentId: string, date: string, hours?: number): Observable<SaunaDay> {
+  getSaunaDay(departmentId: string, date: string, durationMinutes?: number): Observable<SaunaDay> {
     const d = this.dept(departmentId);
     if (!d || d.mode !== 'sauna') return err('not_found', 'Сауна не найдена.');
-    const { open, close, busy, durations } = this.saunaDay(departmentId, date);
-    const duration = hours !== undefined && durations.includes(hours) ? hours : durations[0];
-    const slots = Array.from({ length: close - open - duration + 1 }, (_, i) => {
-      const start = open + i;
-      return { start: hh(start), end: hh(start + duration), free: !busy.some((h) => h >= start && h < start + duration) };
-    });
-    return this.ok({ duration, durations, slots });
+    return this.ok(this.saunaDay(departmentId, date, durationMinutes));
   }
 
   /* ---------- Заказ ---------- */
@@ -621,14 +637,19 @@ export class DemoBookingApi extends BookingApi {
       const o = this.findOrder(orderId, accessToken);
       if ('code' in o) return err(o.code, o.message);
       const done = this.state.idem[`pay|${idempotencyKey}`];
+      if (done === 'declined') return err('declined', 'Тестовая оплата отклонена. Билет не выдан.');
       if (done || o.status === 'confirmed' || o.status === 'declined') return this.ok(this.view(o), 500);
       if (o.status === 'expired') return err('expired', 'Время удержания вышло — оплата не подтверждена.');
       if (o.status !== 'held') return err('conflict', 'Это оформление уже не ожидает оплаты.');
       if (o.previousTotal != null && !o.newTotalConfirmed) return err('validation', 'Подтвердите новую сумму перед оплатой.');
       const now = new Date().toISOString();
-      if (outcome === 'decline') {
-        o.status = 'declined';
-        o.history.push({ at: now, text: 'Тестовая оплата: отказ · удержание снято' });
+      if (outcome === 'decline' || outcome === 'lost-decline') {
+        o.lastPaymentDeclined = true;
+        o.history.push({ at: now, text: 'Тестовая оплата: отказ. Удержание сохраняется до истечения срока.' });
+        this.state.idem[`pay|${idempotencyKey}`] = 'declined';
+        this.save();
+        if (outcome === 'lost-decline') return err('network', 'Ответ на оплату потерян.');
+        return err('declined', 'Тестовая оплата отклонена. Билет не выдан.');
       } else {
         o.status = 'confirmed';
         o.paidAt = now;
@@ -639,6 +660,17 @@ export class DemoBookingApi extends BookingApi {
       this.save();
       if (outcome === 'lost') return err('network', 'Ответ не получен.').pipe(delay(1200));
       return this.ok(this.view(o), 1200);
+    });
+  }
+
+  checkPayment(orderId: string, accessToken: string): Observable<PaymentCheck> {
+    return defer(() => {
+      const order = this.findOrder(orderId, accessToken);
+      if ('code' in order) return err(order.code, order.message);
+      const { status, lastPaymentDeclined } = order;
+      const result = status === 'held' ? lastPaymentDeclined ? 'declined' : 'unknown'
+        : status === 'draft' ? 'released' : status;
+      return this.ok({ order: this.view(order), result } satisfies PaymentCheck);
     });
   }
 
@@ -918,26 +950,87 @@ export class DemoBookingApi extends BookingApi {
     });
   }
 
-  adminSetBlock(token: string, departmentId: string, date: string, sessionId: string, seats: string[], block: boolean, reason: string, idempotencyKey: string): Observable<void> {
+  adminSetBlock(token: string, departmentId: string, date: string, sessionId: string, seats: string[], reason: string, idempotencyKey: string): Observable<void> {
     const a = this.checkAdmin(token);
     if (a) return err(a.code, a.message);
     if (!seats.length) return err('validation', 'Выберите места на схеме.');
     const d = this.dept(departmentId)!;
     const states = this.seatStates(d, date, sessionId);
-    if (block) {
-      const sold = seats.filter((s) => states[s] === 'occupied');
-      if (sold.length) {
-        return err('conflict', `Блокировка не применена: ${plural(sold.length, 'место', 'места', 'места')} ${sold.join(', ')} уже ${sold.length > 1 ? 'проданы или удержаны' : 'продано или удержано'}. Изменение не применяется частично — уберите ${sold.length > 1 ? 'их' : 'его'} из выбора.`);
-      }
+    const sold = seats.filter((s) => states[s] === 'occupied');
+    if (sold.length) {
+      return err('conflict', `Места ${sold.join(', ')} уже проданы или удержаны. Уберите их из выбора.`);
     }
     this.idem(idempotencyKey, 'block', () => {
-      if (block) {
-        for (const s of seats) if (states[s] === 'free') this.state.blocks.push({ departmentId, date, sessionId, seat: s, reason });
-      } else {
-        this.state.blocks = this.state.blocks.filter((b) => !(b.departmentId === departmentId && b.date === date && b.sessionId === sessionId && seats.includes(b.seat)));
-      }
+      const id = uuidv4();
+      for (const s of seats) if (states[s] === 'free') this.state.blocks.push({ id, departmentId, date, sessionId, seat: s, reason });
       return true;
     });
+    this.save();
+    return this.ok<void>(undefined);
+  }
+
+  private blockId(b: State['blocks'][number]): string {
+    return b.id ?? JSON.stringify([b.departmentId, b.date, b.sessionId, b.seat]);
+  }
+
+  adminBlocksFor(token: string, departmentId: string, date: string, sessionId: string, seats: string[]): Observable<AdminBlock[]> {
+    const error = this.checkAdmin(token);
+    if (error) return err(error.code, error.message);
+    const session = this.sessionsFor(departmentId, date).find((s) => s.id === sessionId);
+    if (!session) return this.ok([]);
+    const groups = new Map<string, AdminBlock>();
+    for (const row of this.state.blocks) {
+      if (row.departmentId !== departmentId || row.date !== date || row.sessionId !== sessionId) continue;
+      const id = this.blockId(row);
+      const existing = groups.get(id);
+      if (existing) existing.seats.push(row.seat);
+      else groups.set(id, {
+        id, version: 1, seats: [row.seat], reason: row.reason,
+        startsAt: `${date}T${session.start}:00+05:00`, endsAt: `${date}T${session.end}:00+05:00`,
+      });
+    }
+    return this.ok([...groups.values()].filter((b) => b.seats.some((s) => seats.includes(s))));
+  }
+
+  adminPlanRelease(token: string, departmentId: string, date: string, sessionId: string, seats: string[]): Observable<BlockRelease[]> {
+    return this.adminBlocksFor(token, departmentId, date, sessionId, seats).pipe(map((blocks) => blocks.map((block) => {
+      const selected = block.seats.filter((seat) => seats.includes(seat));
+      return {
+        blockId: block.id, version: block.version, resourceIds: selected, seats: selected,
+        startsAt: block.startsAt, endsAt: block.endsAt, key: uuidv4(),
+      };
+    })));
+  }
+
+  adminRelease(token: string, plan: BlockRelease[]): Observable<ReleaseOutcome> {
+    const error = this.checkAdmin(token);
+    if (error) return err(error.code, error.message);
+    const result: ReleaseOutcome = { released: [], failed: [] };
+    for (const request of plan) {
+      const saved = this.state.idem[`block-release|${request.key}`];
+      const rows = this.state.blocks.filter((b) => this.blockId(b) === request.blockId);
+      if (!saved && (!rows.length || !request.seats.every((seat) => rows.some((b) => b.seat === seat)))) {
+        result.failed.push({ request, error: { code: 'conflict', conflictKind: 'version', message: 'Блокировка уже изменена.' } });
+        continue;
+      }
+      this.idem(request.key, 'block-release', () => {
+        const remainingId = uuidv4();
+        this.state.blocks = this.state.blocks.flatMap((b) => {
+          if (this.blockId(b) !== request.blockId) return [b];
+          return request.seats.includes(b.seat) ? [] : [{ ...b, id: remainingId }];
+        });
+        return true;
+      });
+      result.released.push(request);
+    }
+    return this.ok(result);
+  }
+
+  adminRemoveBlock(token: string, block: AdminBlock): Observable<void> {
+    const error = this.checkAdmin(token);
+    if (error) return err(error.code, error.message);
+    if (!this.state.blocks.some((b) => this.blockId(b) === block.id)) return err('conflict', 'Блокировка уже изменена.', { conflictKind: 'version' });
+    this.state.blocks = this.state.blocks.filter((b) => this.blockId(b) !== block.id);
     this.save();
     return this.ok<void>(undefined);
   }

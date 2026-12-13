@@ -48,9 +48,14 @@ export interface SessionSlot {
   free: number;
 }
 
+/** Статус даты — как в серверном календаре (availability-calendar). */
+export type DateStatus = 'available' | 'sold_out' | 'closed' | 'out_of_sale' | 'unavailable';
+
 export interface DateAvailability {
   date: string;
   hasSessions: boolean;
+  /** Серверный статус даты; у демо-данных может отсутствовать. */
+  status?: DateStatus;
 }
 
 export type SeatState = 'free' | 'occupied' | 'blocked';
@@ -59,11 +64,30 @@ export interface SessionAvailability {
   seats: Record<string, SeatState>;
 }
 
+/** Интервал сауны, который вернул сервер для выбранной длительности. */
+export interface SaunaInterval {
+  start: string;    // 'HH:mm' по Екатеринбургу
+  end: string;      // 'HH:mm' (может быть после полуночи)
+  startsAt: string; // точный RFC3339 от сервера
+  endsAt: string;
+  free: boolean;
+  resourceId?: string;
+  resourceLabel?: string;
+}
+
+/** День сауны. Время — в минутах от полуночи даты (close может быть ≥ 1440). */
 export interface SaunaDay {
-  /** Часы аренды, дробная часть соответствует минутам. */
-  duration: number;
+  open: number;
+  close: number;
+  /** Шаг начала аренды (start_step_minutes). */
+  step: number;
+  buffer: number;
+  /** Допустимые длительности, минуты (min_duration_minutes + k·duration_step_minutes). */
   durations: number[];
-  slots: { start: string; end: string; free: boolean }[];
+  /** Длительность, для которой сервер вернул интервалы. */
+  duration: number;
+  /** Все начала для этой длительности; free=false — занято или пересекается с перерывом. */
+  intervals: SaunaInterval[];
 }
 
 export interface TariffLine { label: string; weekday: string; weekend: string }
@@ -94,8 +118,14 @@ export interface SaunaSelection {
   departmentId: string;
   date: string;
   start: string;
-  hours: number;
+  /** Длительность в минутах — без округления до часа. */
+  minutes: number;
   end: string;
+  /** Точные границы RFC3339 из ответа сервера; без них считаются от date+start. */
+  startsAt?: string;
+  endsAt?: string;
+  resourceId?: string;
+  resourceLabel?: string;
 }
 
 export type Selection = SessionSelection | SaunaSelection;
@@ -109,11 +139,12 @@ export interface Guests {
 export interface Buyer { name: string; phone: string }
 
 export interface QuoteLine { label: string; amount: Kopecks }
-export interface Quote { lines: QuoteLine[]; total: Kopecks; tariffName: string }
+export interface Quote { lines: QuoteLine[]; total: Kopecks; tariffName: string; currency?: 'RUB' }
 
 /** draft — черновик без удержания (бывает после конфликта при переходе к оплате). */
 export type OrderStatus = 'draft' | 'held' | 'confirmed' | 'declined' | 'expired' | 'released' | 'pending';
 export type StaffBookingChannel = 'phone' | 'front_desk';
+export type OrderPaymentStatus = 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
 
 export interface OrderView {
   id: string;
@@ -131,11 +162,13 @@ export interface OrderView {
   /** Покупатель явно подтвердил изменившуюся сумму. */
   newTotalConfirmed?: boolean;
   holdExpiresAt?: string; // ISO, задаёт сервер
+  serverHoldExpiresAt?: string; // исходное expires_at для отображения по Екатеринбургу
   paidAt?: string;
+  paymentStatus?: OrderPaymentStatus;
   paymentAttemptsUnavailable?: true;
   createdAt: string;
   ticketToken?: string;
-  history: { at: string; text: string }[];
+  history: { id?: string; at: string; text: string; actorId?: string; actorName?: string }[];
   historyUnavailable?: 'payment' | 'all';
 }
 
@@ -145,8 +178,8 @@ export interface HoldResult {
   accessToken: string;
 }
 
-/** 'lost' — тест потери ответа: сервер сохранил успех, но клиент ответа не получил. */
-export type TestPaymentOutcome = 'success' | 'decline' | 'lost';
+/** Варианты lost имитируют потерю ответа после отправки запроса. */
+export type TestPaymentOutcome = 'success' | 'decline' | 'lost' | 'lost-decline';
 
 /** Ошибка API в едином виде для интерфейса. */
 export interface ApiError {
@@ -154,6 +187,17 @@ export interface ApiError {
   message: string;
   field?: string;
   conflictSeats?: string[];
+  /** 409: конфликт ресурса, цены, версии записи или ключа повтора. */
+  conflictKind?: 'resource' | 'price' | 'version' | 'idempotency';
+}
+
+/** Результат проверки тестовой оплаты по сохранённой попытке и заказу. */
+export interface PaymentCheck {
+  order: OrderView;
+  /** Итог для экрана результата. 'unknown' — ответа пока нет, это не отказ и не успех. */
+  result: 'confirmed' | 'declined' | 'pending' | 'expired' | 'released' | 'unknown';
+  /** Попытка оплаты, если клиент её знает. */
+  paymentId?: string;
 }
 
 /* ---------- Личный кабинет покупателя ---------- */
@@ -228,3 +272,33 @@ export interface TariffRule {
 }
 
 export interface AdminSeatState { label: string; state: 'free' | 'sold' | 'blocked'; orderId?: string }
+
+/** Действующая блокировка (запись целиком) — для показа полного состава перед снятием всей записи. */
+export interface AdminBlock {
+  id: string;
+  version: number;
+  seats: string[];
+  startsAt: string;
+  endsAt: string;
+  reason: string;
+}
+
+/**
+ * Запрос адресного снятия по одной записи: пересечение выбранных мест и периода с этой записью.
+ * Ключ повтора создаётся один раз; повтор после потери ответа отправляет тот же запрос с тем же ключом.
+ */
+export interface BlockRelease {
+  blockId: string;
+  version: number;
+  resourceIds: string[];
+  seats: string[];
+  startsAt: string;
+  endsAt: string;
+  key: string;
+}
+
+/** Итог адресного снятия: по каждой записи отдельный запрос, общей транзакции нет. */
+export interface ReleaseOutcome {
+  released: BlockRelease[];
+  failed: { request: BlockRelease; error: ApiError }[];
+}

@@ -1,22 +1,22 @@
 <h1 class="admin-h1">Блокировки ресурсов</h1>
 <div class="filters">
   <label class="fl">Баня
-    <select class="sel" [ngModel]="banyaId()" (ngModelChange)="banyaId.set($event)">
+    <select class="sel" [ngModel]="banyaId()" [disabled]="locked()" (ngModelChange)="banyaId.set($event)">
       @for (c of (catalog.hasValue() ? catalog.value() : undefined) ?? []; track c.banya.id) { <option [value]="c.banya.id">{{ c.banya.name }}</option> }
     </select>
   </label>
   <label class="fl">Отделение
-    <select class="sel" [ngModel]="departmentId()" (ngModelChange)="departmentId.set($event)">
+    <select class="sel" [ngModel]="departmentId()" [disabled]="locked()" (ngModelChange)="departmentId.set($event)">
       @for (d of departments(); track d.id) { <option [value]="d.id">{{ d.name }}</option> }
     </select>
   </label>
   <label class="fl">Дата
-    <select class="sel" [ngModel]="date()" (ngModelChange)="date.set($event)">
+    <select class="sel" [ngModel]="date()" [disabled]="locked()" (ngModelChange)="date.set($event)">
       @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) { <option [value]="d.date">{{ label(d.date) }}{{ d.hasSessions ? '' : ' · нет сеансов' }}</option> }
     </select>
   </label>
   <label class="fl">Сеанс
-    <select class="sel" [ngModel]="sessionId()" (ngModelChange)="sessionId.set($event)">
+    <select class="sel" [ngModel]="sessionId()" [disabled]="locked()" (ngModelChange)="sessionId.set($event)">
       @for (s of (sessions.hasValue() ? sessions.value() : undefined) ?? []; track s.id) { <option [value]="s.id">{{ s.start }}–{{ s.end }}</option> }
     </select>
   </label>
@@ -45,6 +45,7 @@
           <div class="cluster">
             @for (s of z.seats; track s.label) {
               <button type="button" class="aseat" [class]="'aseat ' + s.state" [class.on]="picked().includes(s.label)"
+                      [disabled]="locked()"
                       [attr.aria-pressed]="picked().includes(s.label)" [attr.aria-label]="aria(s)" [title]="s.orderId ? 'Заказ ' + s.orderId : ''"
                       (click)="toggle(s.label)">{{ s.label }}</button>
             }
@@ -64,10 +65,35 @@
     @if (error(); as m) { <app-notice kind="error">{{ m }}</app-notice> }
     @if (done(); as m) { <app-notice kind="success">{{ m }}</app-notice> }
     <div class="actions">
-      <button class="btn btn-primary btn-sm" type="button" (click)="apply(true)" [disabled]="busy() || !picked().length">Заблокировать</button>
-      <button class="btn btn-quiet btn-sm" type="button" (click)="apply(false)" [disabled]="busy() || !picked().length">Снять блокировку</button>
+      <button class="btn btn-primary btn-sm" type="button" (click)="applyBlock()" [disabled]="locked() || !session() || !picked().length">Заблокировать</button>
+      <button class="btn btn-quiet btn-sm" type="button" (click)="releaseSelected()" [disabled]="busy() || !session() || !picked().length">
+        {{ pending().length ? 'Повторить отправку' : 'Снять для выбранных мест и сеанса' }}
+      </button>
     </div>
-    <span class="note">Изменение не применяется частично. Закрытие отделения целиком и порядок разрешения конфликтов — на согласовании.</span>
+
+    @if (blocks.error(); as e) {
+      <app-load-error [message]="err(e)" (retry)="blocks.reload()" />
+    } @else if (blocks.hasValue() && blocks.value().length) {
+      <h3 class="ct">Действующие записи</h3>
+      @for (block of blocks.value(); track block.id) {
+        <div class="stack stack-xs">
+          <strong>Места {{ block.seats.join(', ') }}</strong>
+          <span>{{ at(block.startsAt) }} – {{ at(block.endsAt) }}</span>
+          <span class="note">{{ block.reason }}</span>
+          <button class="btn btn-quiet btn-sm" type="button" (click)="confirmingBlock.set(block)" [disabled]="locked()">Снять всю запись</button>
+        </div>
+      }
+    }
+
+    @if (confirmingBlock(); as block) {
+      <app-notice kind="warn" title="Снять блокировку целиком?">
+        Освободятся все места этой записи ({{ block.seats.join(', ') }}) на весь период с {{ at(block.startsAt) }} до {{ at(block.endsAt) }}.
+      </app-notice>
+      <div class="actions">
+        <button class="btn btn-primary btn-sm" type="button" (click)="removeWholeBlock()" [disabled]="locked()">Подтвердить</button>
+        <button class="btn btn-quiet btn-sm" type="button" (click)="confirmingBlock.set(null)" [disabled]="locked()">Отмена</button>
+      </div>
+    }
   </section>
 </div>
 

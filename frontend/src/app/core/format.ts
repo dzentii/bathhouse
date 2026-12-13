@@ -28,6 +28,19 @@ export function toMinutes(t: string): number {
   return h * 60 + m;
 }
 
+export function durationLabel(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return [hours ? `${hours} ч` : '', rest || !hours ? `${rest} мин` : ''].filter(Boolean).join(' ');
+}
+
+/** Старые сохранённые выборы сауны содержат время, но не поле minutes. */
+export function restoreSelection(selection: Selection): Selection {
+  if (selection.kind !== 'sauna' || Number.isFinite(selection.minutes)) return selection;
+  const minutes = toMinutes(selection.end) - toMinutes(selection.start);
+  return { ...selection, minutes: minutes > 0 ? minutes : minutes + 1440 };
+}
+
 /** Разница в днях между датами 'YYYY-MM-DD'. */
 export function daysBetween(from: string, to: string): number {
   return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400_000);
@@ -115,7 +128,7 @@ export function selectionTime(s: Selection): string {
 }
 
 export function resourcesText(s: Selection): string {
-  return s.kind === 'session' ? sortSeats(s.seats).join(', ') : 'Сауна целиком';
+  return s.kind === 'session' ? sortSeats(s.seats).join(', ') : s.resourceLabel || 'Сауна целиком';
 }
 
 export const STATUS_LABEL: Record<OrderStatus, string> = {

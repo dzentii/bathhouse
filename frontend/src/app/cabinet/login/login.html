@@ -10,7 +10,7 @@
 
 <main class="container page">
   <section class="intro">
-    <span class="eyebrow">Личный кабинет</span>
+    <span class="eyebrow">Демо личного кабинета</span>
     <h1 class="title">Все ваши билеты в одном месте</h1>
     <ul class="benefits">
       <li><span aria-hidden="true" class="accent">—</span>Билет на сегодня и будущие посещения — открываются в один клик</li>
@@ -31,15 +31,15 @@
                [ngModel]="phone()" (ngModelChange)="phone.set($event); error.set(null)"
                [class.invalid]="!!error()" [attr.aria-invalid]="!!error()" aria-describedby="ph-err">
         @if (error(); as m) { <span id="ph-err" class="field-error">{{ m }}</span> }
-        <button class="btn btn-primary full" type="submit" [disabled]="busy()">{{ busy() ? 'Отправляем…' : 'Получить код' }}</button>
-        <span class="note">Отправим SMS с кодом. Если вы покупали билеты на этот номер, они появятся в кабинете.</span>
+        <button class="btn btn-primary full" type="submit" [disabled]="busy()">{{ busy() ? 'Готовим код…' : 'Получить демо-код' }}</button>
+        <span class="note">Код появится на экране. В кабинете доступны демонстрационные билеты.</span>
       </form>
     } @else {
       <form class="stack form" (ngSubmit)="verify()" novalidate>
         <button type="button" class="link-back" (click)="changePhone()"><span aria-hidden="true">←</span> Изменить номер</button>
-        <h2 class="form-title">Введите код из SMS</h2>
-        <span class="text-2 text-md">Отправили на {{ phonePretty() }}</span>
-        <div role="group" aria-label="Код из SMS" class="code-row" (paste)="onPaste($event)">
+        <h2 class="form-title">Введите демо-код</h2>
+        <span class="text-2 text-md">Вход для номера {{ phonePretty() }}</span>
+        <div role="group" aria-label="Демонстрационный код" class="code-row" (paste)="onPaste($event)">
           @for (i of indexes; track i) {
             <input #codeInput class="code" type="text" inputmode="numeric" maxlength="4" [attr.autocomplete]="i === 0 ? 'one-time-code' : 'off'"
                    [attr.aria-label]="'Цифра ' + (i + 1)" [class.invalid]="!!error()"
@@ -52,9 +52,9 @@
         }
         <button class="btn btn-primary full" type="submit" [disabled]="busy() || !codeComplete()">{{ busy() ? 'Проверяем…' : 'Войти' }}</button>
         @if (resendIn() > 0) {
-          <span class="note">Отправить код повторно через {{ resendLabel() }}</span>
+          <span class="note">Новый код можно получить через {{ resendLabel() }}</span>
         } @else {
-          <button type="button" class="link-btn self-start text-sm" (click)="resend()">Отправить код повторно</button>
+          <button type="button" class="link-btn self-start text-sm" (click)="resend()">Получить новый код</button>
         }
       </form>
     }

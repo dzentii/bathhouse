@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ADMIN_ORDER_PAGE_SIZE } from '../models';
+import { ADMIN_ORDER_PAGE_SIZE, OrderView, SaunaSelection } from '../models';
 import { addDays, todayEkb } from '../format';
 import { HttpBookingApi } from './http-booking-api';
 
@@ -11,6 +11,28 @@ describe('HttpBookingApi', () => {
   let api: HttpBookingApi;
   let http: HttpTestingController;
   const department = '/api/v1/departments/sauna';
+  const startsAt = '2026-12-17T09:30:00Z';
+  const endsAt = '2026-12-17T11:00:00Z';
+  const sauna: SaunaSelection = {
+    kind: 'sauna', banyaId: '1', departmentId: 'sauna', date: '2026-12-17', start: '14:30', end: '16:00',
+    minutes: 90, startsAt, endsAt, resourceId: 'room-1',
+  };
+  const wireOrder = {
+    id: 'staff-order', version: 3, booking_source: 'phone', status: 'confirmed', amount_kopecks: 250000,
+    buyer: {}, created_at: startsAt, server_time: startsAt, confirmed_at: startsAt,
+    quote: {
+      bath_id: 1, bath_name: 'Баня', bath_address: 'Адрес', department_id: 'sauna', department_name: 'Сауна',
+      mode: 'sauna', starts_at: startsAt, ends_at: endsAt, resources: [{ id: 'room-1', label: 'Сауна' }],
+      guests: [{ category: 'adult', count: 2 }], lines: [], amount_kopecks: 250000, currency: 'RUB', price_hash: 'price-hash',
+    },
+  };
+  const staffOrder: OrderView = {
+    id: 'staff-order', version: 3, bookingSource: 'phone', status: 'confirmed',
+    banya: { id: '1', name: 'Баня', address: 'Адрес', shortAddress: 'Адрес', description: '' },
+    department: { id: 'sauna', banyaId: '1', name: 'Сауна', mode: 'sauna', description: '', tags: [], rules: [] },
+    selection: sauna, guests: { adults: 2, children: [] }, buyer: { name: '', phone: '' },
+    quote: { total: 250000, lines: [], tariffName: '' }, createdAt: startsAt, history: [],
+  };
 
   beforeEach(() => {
     TestBed.configureTestingModule({
@@ -46,16 +68,18 @@ describe('HttpBookingApi', () => {
     expect(await ticket).toMatchObject({
       banya: { name: 'Историческое название бани', address: 'Екатеринбург, Адрес' },
       department: { name: 'Архивная сауна' },
-      selection: { kind: 'sauna', start: '17:30', end: '19:00', hours: 1.5 },
+      selection: { kind: 'sauna', start: '17:30', end: '19:00', minutes: 90, startsAt: '2026-12-13T12:30:00Z' },
     });
   });
 
   it('asks the server for exact availability for a selected duration', async () => {
-    const result = firstValueFrom(api.getSaunaDay('sauna', '2026-12-13', 1.5));
+    const result = firstValueFrom(api.getSaunaDay('sauna', '2026-12-13', 90));
     http.expectOne(department + '/booking-config').flush({
       min_duration_minutes: 60,
       duration_step_minutes: 30,
-      schedule: { exceptions: { '2026-12-13': [{ start: '17:30', end: '19:00' }] }, week: {} },
+      start_step_minutes: 30,
+      buffer_minutes: 15,
+      schedule: { exceptions: { '2026-12-13': [{ start: '17:30', end: '21:30' }] }, week: {} },
     });
     const request = http.expectOne((r) => r.url === department + '/availability');
     expect(request.request.params.get('duration_minutes')).toBe('90');
@@ -64,37 +88,53 @@ describe('HttpBookingApi', () => {
       { starts_at: '2026-12-13T13:00:00Z', ends_at: '2026-12-13T14:30:00Z', resources: [{ state: 'blocked' }] },
     ] });
 
-    expect(await result).toEqual({ duration: 1.5, durations: [1, 1.5], slots: [
-      { start: '17:30', end: '19:00', free: true },
+    expect(await result).toMatchObject({ duration: 90, close: 21 * 60 + 30, step: 30, buffer: 15, intervals: [
+      { start: '17:30', end: '19:00', startsAt: '2026-12-13T12:30:00Z', free: true },
       { start: '18:00', end: '19:30', free: false },
     ] });
   });
 
-  it('reads past the first 31 calendar days when the next month is open', async () => {
+  it('reads the next calendar page and preserves the server statuses', async () => {
     const today = todayEkb();
-    const result = firstValueFrom(api.getSaleDates('sauna'));
+    const first = firstValueFrom(api.getSaleDates('sauna'));
     http.expectOne(department).flush({ id: 'sauna', mode: 'sauna' });
     const calendar = department + '/availability-calendar';
     http.expectOne((r) => r.url === calendar && r.params.get('from') === today && r.params.get('to') === addDays(today, 30))
       .flush({ items: [{ date: addDays(today, 30), status: 'available' }] });
-    http.expectOne((r) => r.url === calendar && r.params.get('from') === addDays(today, 31))
+    expect(await first).toEqual([{ date: addDays(today, 30), status: 'available', hasSessions: true }]);
+    const next = firstValueFrom(api.getSaleDates('sauna', addDays(today, 31), addDays(today, 61)));
+    http.expectOne((r) => r.url === calendar && r.params.get('from') === addDays(today, 31) && r.params.get('to') === addDays(today, 61))
       .flush({ items: [{ date: addDays(today, 31), status: 'closed' }, { date: addDays(today, 32), status: 'out_of_sale' }] });
-    expect(await result).toEqual([
-      { date: addDays(today, 30), hasSessions: true },
-      { date: addDays(today, 31), hasSessions: false },
+    expect(await next).toEqual([
+      { date: addDays(today, 31), status: 'closed', hasSessions: false },
+      { date: addDays(today, 32), status: 'out_of_sale', hasSessions: false },
     ]);
   });
 
-  it('releases the selected seats and session with one idempotent API request', async () => {
+  it('releases only the selected seat and the time overlap with an identical retry', async () => {
     const from = '2026-12-13T12:30:00Z';
     const until = '2026-12-13T13:30:00Z';
-    const result = firstValueFrom(api.adminSetBlock('staff-token', 'hall', '2026-12-13', from + '|' + until, ['7'], false, '', 'operation-key'));
+    const pending = firstValueFrom(api.adminPlanRelease('staff-token', 'hall', '2026-12-13', from + '|' + until, ['7']));
     http.expectOne('/api/v1/departments/hall/resources').flush({ resources: [{ id: 'seat-7', label: '7' }, { id: 'seat-8', label: '8' }] });
-    const request = http.expectOne({ method: 'POST', url: '/api/v1/admin/resource-blocks/release' });
-    expect(request.request.headers.get('X-Idempotency-Key')).toBe('operation-key');
-    expect(request.request.body).toEqual({ department_id: 'hall', resource_ids: ['seat-7'], starts_at: from, ends_at: until });
-    request.flush({ released_blocks: 2 });
-    await result;
+    const blockEnd = '2026-12-13T13:00:00Z';
+    http.expectOne((r) => r.url === '/api/v1/admin/resource-blocks').flush({
+      limit: 100,
+      items: [{ id: 'block', version: 3, active: true, resource_ids: ['seat-7', 'seat-8'], starts_at: '2026-12-13T12:00:00Z', ends_at: blockEnd }],
+    });
+    const plan = await pending;
+    const url = '/api/v1/admin/resource-blocks/block/release';
+    const result = firstValueFrom(api.adminRelease('staff-token', plan));
+    const original = http.expectOne({ method: 'POST', url });
+    expect(original.request.headers.get('X-Idempotency-Key')).toBe(plan[0].key);
+    expect(original.request.body).toEqual({ version: 3, resource_ids: ['seat-7'], starts_at: from, ends_at: blockEnd });
+    original.error(new ProgressEvent('error'));
+    const { failed } = await result;
+    const retry = firstValueFrom(api.adminRelease('staff-token', failed.map(({ request }) => request)));
+    const repeated = http.expectOne({ method: 'POST', url });
+    expect(repeated.request.headers.get('X-Idempotency-Key')).toBe(original.request.headers.get('X-Idempotency-Key'));
+    expect(repeated.request.body).toEqual(original.request.body);
+    repeated.flush({ original: {}, remaining: [], released: original.request.body });
+    expect((await retry).released).toEqual(plan);
   });
 
   it('filters by bath before pagination and keeps phone search in the request body', async () => {
@@ -121,7 +161,8 @@ describe('HttpBookingApi', () => {
     };
     const guests = { adults: 1, children: [] };
     const buyer = { name: 'Проверка', phone: '+79000000043' };
-    const result = firstValueFrom(api.createStaffBooking('staff', selection, guests, buyer, 'phone', 120000, 'staff-key'));
+    const operation = api.createStaffBooking('staff', selection, guests, buyer, 'phone', 120000, 'staff-key');
+    const first = firstValueFrom(operation);
     http.expectOne('/api/v1/departments/hall/resources').flush({ resources: [{ id: 'seat-7', label: '7' }] });
     const request = http.expectOne({ method: 'POST', url: '/api/v1/admin/orders/staff-bookings' });
     expect(request.request.headers.get('X-Idempotency-Key')).toBe('staff-key');
@@ -129,7 +170,15 @@ describe('HttpBookingApi', () => {
       channel: 'phone', expected_amount_kopecks: 120000,
       selection: { starts_at: starts, ends_at: ends, resource_ids: ['seat-7'] },
     });
-    request.flush({
+    const lost = expect(first).rejects.toMatchObject({ code: 'network' });
+    request.error(new ProgressEvent('error'));
+    await lost;
+    const result = firstValueFrom(operation);
+    http.expectNone('/api/v1/departments/hall/resources');
+    const repeated = http.expectOne({ method: 'POST', url: '/api/v1/admin/orders/staff-bookings' });
+    expect(repeated.request.headers.get('X-Idempotency-Key')).toBe('staff-key');
+    expect(repeated.request.body).toEqual(request.request.body);
+    repeated.flush({
       id: 'staff-order',
       booking_source: 'phone',
       status: 'confirmed',
@@ -148,5 +197,91 @@ describe('HttpBookingApi', () => {
       },
     });
     expect(await result).toMatchObject({ bookingSource: 'phone', status: 'confirmed', version: 1, paidAt: undefined, ticketToken: undefined });
+  });
+
+  it('keeps actors attached to individual events when other staff names cannot be read', async () => {
+    const result = firstValueFrom(api.adminOrder('staff-token', 'staff-order'));
+    http.expectOne('/api/v1/admin/orders/staff-order').flush(wireOrder);
+    http.expectOne((r) => r.url === '/api/v1/admin/orders/staff-order/history').flush({ items: [
+      { id: 'move', action: 'order.staff_rescheduled', actor_id: 'other', created_at: endsAt, details: { reason: 'По просьбе гостя' } },
+      { id: 'create', action: 'order.staff_confirmed', actor_id: 'me', created_at: startsAt },
+    ] });
+    expect((await result).history).toMatchObject([
+      { id: 'create', actorId: 'me' },
+      { id: 'move', actorId: 'other', text: expect.stringContaining('По просьбе гостя') },
+    ]);
+
+    const names = firstValueFrom(api.adminHistoryAuthors('staff-token', ['me', 'other']));
+    http.expectOne('/api/v1/admin/me').flush({ employee: { id: 'me', role: 'admin', display_name: 'Анна' } });
+    http.expectNone('/api/v1/admin/employees/other');
+    expect(await names).toEqual({ me: 'Анна' });
+  });
+
+  it('shows no name for a lookup failure and allows owners to read other employees', async () => {
+    const names = firstValueFrom(api.adminHistoryAuthors('owner-token', ['one', 'two']));
+    http.expectOne('/api/v1/admin/me').flush({ employee: { id: 'owner', role: 'owner' } });
+    http.expectOne('/api/v1/admin/employees/one').flush({ id: 'one', display_name: 'Ирина' });
+    http.expectOne('/api/v1/admin/employees/two').flush({}, { status: 404, statusText: 'Not Found' });
+    expect(await names).toEqual({ one: 'Ирина' });
+  });
+
+  it.each(['reschedule', 'cancel'] as const)('retries staff %s with the original body and key and distinguishes version conflicts', async (action) => {
+    const reason = 'По просьбе гостя';
+    const operation = action === 'cancel'
+      ? api.cancelStaffBooking('staff-token', staffOrder, reason, 'same-key')
+      : api.rescheduleStaffBooking('staff-token', staffOrder, sauna, reason, 250000, 'same-key');
+    const url = `/api/v1/admin/orders/staff-order/${action}`;
+    const first = firstValueFrom(operation);
+    const original = http.expectOne({ method: 'POST', url });
+    expect(original.request.body).toEqual(action === 'cancel' ? { version: 3, reason } : {
+      version: 3, reason, placement: { resource_ids: ['room-1'], starts_at: startsAt, ends_at: endsAt, expected_amount_kopecks: 250000 },
+    });
+    const lost = expect(first).rejects.toMatchObject({ code: 'network' });
+    original.error(new ProgressEvent('error'));
+    await lost;
+    const retry = firstValueFrom(operation);
+    const repeated = http.expectOne({ method: 'POST', url });
+    expect(repeated.request.headers.get('X-Idempotency-Key')).toBe('same-key');
+    expect(repeated.request.body).toEqual(original.request.body);
+    const changed = expect(retry).rejects.toMatchObject({ code: 'conflict', conflictKind: 'version' });
+    repeated.flush({ error: { code: 'version_conflict', message: 'Бронь изменилась' } }, { status: 409, statusText: 'Conflict' });
+    await changed;
+  });
+
+  it('distinguishes a new price from a conflicting resource on a move', async () => {
+    for (const [serverCode, conflictKind] of [['price_changed', 'price'], ['resource_unavailable', 'resource']]) {
+      const request = firstValueFrom(api.rescheduleStaffBooking('staff-token', staffOrder, sauna, 'Причина', 250000, serverCode));
+      const checked = expect(request).rejects.toMatchObject({ code: 'conflict', conflictKind });
+      http.expectOne('/api/v1/admin/orders/staff-order/reschedule').flush({ error: { code: serverCode } }, { status: 409, statusText: 'Conflict' });
+      await checked;
+    }
+  });
+
+  it('recovers a lost payment response without extending the original reservation', async () => {
+    const expires = '2026-12-17T09:40:00Z';
+    const webOrder = { ...wireOrder, id: 'web-order', booking_source: 'web', status: 'held', expires_at: expires };
+    const url = '/api/v1/orders/web-order';
+    sessionStorage.removeItem('sb-payment:web-order');
+    try {
+      const sent = firstValueFrom(api.payTest('web-order', 'buyer-token', 'lost-decline', 'saved-key'));
+      http.expectOne(url).flush(webOrder);
+      const original = http.expectOne({ method: 'POST', url: url + '/payments' });
+      const lost = expect(sent).rejects.toMatchObject({ code: 'network' });
+      original.flush({ id: 'attempt', status: 'pending' }, { status: 202, statusText: 'Accepted' });
+      await lost;
+
+      const result = firstValueFrom(api.checkPayment('web-order', 'buyer-token'));
+      const repeated = http.expectOne({ method: 'POST', url: url + '/payments' });
+      expect(repeated.request.headers.get('X-Idempotency-Key')).toBe('saved-key');
+      expect(repeated.request.body).toEqual(original.request.body);
+      repeated.flush({ id: 'attempt', status: 'declined' });
+      http.expectOne(url + '/payments/attempt').flush({ id: 'attempt', status: 'declined' });
+      http.expectOne(url).flush(webOrder);
+      expect(await result).toMatchObject({
+        paymentId: 'attempt', result: 'declined', order: { status: 'held', serverHoldExpiresAt: expires },
+      });
+    } finally {
+      sessionStorage.removeItem('sb-payment:web-order');
+    }
   });
 });

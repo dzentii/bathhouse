@@ -3,10 +3,29 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { forkJoin, switchMap } from 'rxjs';
 import { BookingApi } from '../core/api/booking-api';
 import { AdminAuth } from '../core/admin-auth.service';
-import { Banya, Department } from '../core/models';
-import { asApiError } from '../core/format';
+import { Banya, Department, OrderView } from '../core/models';
+import { STATUS_LABEL, asApiError, nowEkbMinutes, todayEkb, toMinutes } from '../core/format';
 
 export interface CatalogEntry { banya: Banya; departments: Department[] }
+
+export function isStaffBooking(order: OrderView): boolean {
+  return order.bookingSource === 'phone' || order.bookingSource === 'front_desk';
+}
+
+export function adminOrderStatusLabel(order: OrderView): string {
+  if (isStaffBooking(order)) {
+    if (order.status === 'confirmed') return 'Подтверждена';
+    if (order.status === 'released') return 'Отменена';
+  }
+  return STATUS_LABEL[order.status];
+}
+
+export function canChangeStaffBooking(order: OrderView): boolean {
+  if (!isStaffBooking(order) || order.status !== 'confirmed' || !order.version) return false;
+  const today = todayEkb();
+  const visit = order.selection;
+  return visit.date > today || (visit.date === today && toMinutes(visit.start) > nowEkbMinutes());
+}
 
 /** Справочник бань и отделений для фильтров админки. */
 export function catalogResource() {

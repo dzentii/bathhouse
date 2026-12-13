@@ -1,5 +1,5 @@
 /**
- * Типы ответов бекенда MVP (backend/api/openapi.yaml, версия 1.3.x).
+ * Типы ответов бекенда MVP (backend/api/openapi.yaml, версия 1.7.0).
  * Только те поля, которые использует фронтенд. Имена — как в контракте (snake_case).
  */
 
@@ -82,6 +82,7 @@ export interface WPriceLine { description: string; tariff_id: string; minutes: n
 export interface WQuote {
   department_id: string;
   bath_id: number;
+  /** Снимок на момент расчёта. */
   bath_name: string;
   bath_address: string;
   department_name: string;
@@ -94,6 +95,7 @@ export interface WQuote {
   amount_kopecks: number;
   currency: 'RUB';
   price_hash: string;
+  gender?: string;
 }
 
 export type WOrderStatus = 'draft' | 'held' | 'confirmed' | 'released' | 'expired';
@@ -125,15 +127,36 @@ export interface WHeldOrder { order: WOrder; price_changed: boolean }
 
 export type WAttemptStatus = 'pending' | 'accepted' | 'declined' | 'rejected';
 export interface WAttempt { id: string; order_id: string; status: WAttemptStatus; reason: string }
+export interface WPaymentRequest { amount_kopecks: number; currency: 'RUB'; price_hash: string; outcome: 'success' | 'declined' }
 
 export interface WTicket { order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
 
 export interface WSession { access_token: string; csrf_token: string; expires_at: string }
-export interface WProfile { employee: { username: string; display_name: string; role: 'owner' | 'admin' } }
+export interface WEmployee { id: string; username: string; display_name: string; role: 'owner' | 'admin' }
+export interface WProfile { employee: WEmployee }
 
-export interface WHistoryEntry { id: string; source: string; action: string; created_at: string; details?: { reason?: string } }
+export interface WHistoryEntry {
+  id: string;
+  source: string;
+  action: string;
+  created_at: string;
+  actor_id?: string;
+  actor_display_name?: string;
+  details?: { reason?: string };
+}
 
 export interface WBlock { id: string; department_id: string; resource_ids: string[]; starts_at: string; ends_at: string; reason: string; version: number; active: boolean }
+
+/** POST /admin/resource-blocks/{blockID}/release — адресное снятие части блокировки (1.4.0). */
+export interface WBlockReleaseRequest { version: number; resource_ids: string[]; starts_at: string; ends_at: string }
+export interface WBlockRelease {
+  /** Исходная запись: выключена, версия увеличена. */
+  original: WBlock;
+  /** 0–3 новые активные записи-остатки (с новыми id). */
+  remaining: WBlock[];
+  /** Применённый запрос. */
+  released: WBlockReleaseRequest;
+}
 
 /** details.resource_ids — у 409 resource_unavailable при удержании: недоступные ресурсы выбора (внутренние id, не номера мест). */
 export interface WError { error: { code: string; message: string; details?: { resource_ids: string[] } } }

@@ -8,11 +8,12 @@
     <p class="note" role="status">Загружаем площадки…</p>
   }
   @if (move.error(); as e) {
-    <app-load-error [message]="err(e)" (retry)="move.reload()" />
+    <app-load-error [message]="err(e)" (retry)="refreshMove()" />
   } @else if (move.isLoading()) {
     <p class="note" role="status">Загружаем исходную бронь…</p>
   } @else if (original(); as o) {
     <p>Текущий визит: {{ o.department.name }} · {{ long(o.selection.date) }} · {{ o.selection.start }}–{{ o.selection.end }}.</p>
+    <p class="note">Статус брони: {{ orderStatus(o) }}.</p>
     <a [routerLink]="['/admin/orders', o.id]">К карточке брони</a>
     @if (!mayMove()) { <p class="note">Перенос доступен для действующей брони сотрудника.</p> }
   }
@@ -71,7 +72,7 @@
 
         <form class="card admin" (ngSubmit)="submit()">
           <h2 class="ct">{{ moveId() ? 'Новое время и места' : 'Ручная бронь' }}</h2>
-          <fieldset [disabled]="busy() || !!retryOperation()" class="booking-fields">
+          <fieldset [disabled]="busy() || !!retryOperation() || moveNeedsRefresh() || move.isLoading()" class="booking-fields">
             @if (department()?.mode === 'session') {
               @if (sessions.error(); as e) {
                 <app-load-error [message]="err(e)" (retry)="sessions.reload()" />
@@ -87,6 +88,9 @@
                 @if (hall.error(); as e) {
                   <app-load-error [message]="err(e)" (retry)="hall.reload()" />
                 } @else if (hall.hasValue() && !hall.isLoading()) {
+                  @if (seatsRemoved().length) {
+                    <p class="note" role="status">Больше недоступны места {{ seatsRemoved().join(', ') }}.</p>
+                  }
                   <div class="cluster" role="group" aria-label="Места">
                     @for (zone of hall.value().scheme.zones; track zone.name) {
                       @for (seat of zone.seats; track seat) {
@@ -102,20 +106,23 @@
               } @else { <span class="note">На выбранную дату нет доступных для оформления сеансов.</span> }
             } @else {
               <label class="fl">Длительность
-                <select class="sel" name="hours" [ngModel]="hours() ?? (sauna.hasValue() ? sauna.value().duration : undefined)"
-                        (ngModelChange)="hours.set($event); saunaStart.set('')">
-                  @for (h of saunaDurations(); track h) { <option [ngValue]="h">{{ duration(h) }}</option> }
+                <select class="sel" name="minutes" [ngModel]="sauna.hasValue() ? sauna.value().duration : minutes()"
+                        (ngModelChange)="minutes.set($event); saunaStart.set('')">
+                  @for (length of saunaDurations(); track length) { <option [ngValue]="length">{{ duration(length) }}</option> }
                 </select>
               </label>
+              @if (moveId()) {
+                <p class="note">Текущая бронь учитывается при подборе. Выберите интервал, который сервер показывает свободным.</p>
+              }
               @if (sauna.error(); as e) {
                 <app-load-error [message]="err(e)" (retry)="sauna.reload()" />
               } @else if (sauna.isLoading()) {
                 <span class="note">Проверяем свободное время…</span>
-              } @else if (sauna.hasValue() && sauna.value().slots.length) {
-                <div class="cluster" role="group" aria-label="Начало аренды">
-                  @for (s of sauna.value().slots; track s.start) {
-                    <button class="chip compact" type="button" [class.on]="saunaStart() === s.start" [disabled]="!s.free"
-                            [attr.aria-pressed]="saunaStart() === s.start" (click)="saunaStart.set(s.start)">{{ s.start }}</button>
+              } @else if (sauna.hasValue() && sauna.value().intervals.length) {
+                <div class="cluster" role="group" aria-label="Время аренды">
+                  @for (s of sauna.value().intervals; track s.startsAt) {
+                    <button class="chip compact" type="button" [class.on]="saunaStart() === s.startsAt && s.free" [disabled]="!s.free"
+                            [attr.aria-pressed]="saunaStart() === s.startsAt && s.free" (click)="saunaStart.set(s.startsAt)">{{ s.start }}–{{ s.end }}</button>
                   }
                 </div>
               } @else { <span class="note">На выбранную дату нет интервалов для оформления.</span> }
@@ -136,14 +143,26 @@
               @if (!guests()) { <span class="note" role="status">Укажите число взрослых и возраст детей от 0 до 17 лет.</span> }
             }
 
-            @if (quote.isLoading()) { <span class="note">Рассчитываем стоимость…</span> }
+            @if (moveId() && selection(); as next) {
+              <p>Новый визит: {{ long(next.date) }} · {{ next.start }}–{{ next.end }}.</p>
+            }
+            @if (quote.isLoading()) { <span class="note" role="status">Рассчитываем стоимость…</span> }
             @else if (quote.error(); as e) { <app-load-error [message]="err(e)" (retry)="quote.reload()" /> }
-            @else if (quote.hasValue()) { <strong>Стоимость по тарифу · {{ quote.value().total | money }}</strong> }
+            @else if (quote.hasValue()) {
+              @if (previousAmount() !== undefined) {
+                <p role="status">Цена изменилась: было {{ previousAmount() | money }}, стало {{ quote.value().total | money }}. Подтвердите обновлённую сумму.</p>
+              } @else {
+                <strong>Стоимость по тарифу · {{ quote.value().total | money }}</strong>
+              }
+            }
             <button class="btn btn-primary" type="submit" [disabled]="busy() || quote.isLoading() || !quote.hasValue() || !selection()">
-              {{ moveId() ? 'Подтвердить перенос' : 'Подтвердить бронь' }}
+              {{ previousAmount() !== undefined ? 'Подтвердить новую стоимость' : moveId() ? 'Подтвердить перенос' : 'Подтвердить бронь' }}
             </button>
           </fieldset>
           @if (error()) { <p class="note" role="alert">{{ error() }}</p> }
+          @if (moveNeedsRefresh()) {
+            <button type="button" class="btn btn-ghost" (click)="refreshMove()" [disabled]="move.isLoading()">Обновить исходную бронь</button>
+          }
           @if (retryOperation()) {
             <p class="note">Результат не получен. Повторите исходный запрос, чтобы проверить, сохранилась ли бронь.</p>
             <button type="button" class="btn btn-ghost" (click)="retry()" [disabled]="busy()">Повторить запрос</button>

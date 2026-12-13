@@ -32,20 +32,21 @@
             <input id="tel" class="inp tel" type="tel" [value]="phone(p)" readonly aria-describedby="tel-hint">
             @if (p.phoneVerified) { <span class="verified"><app-icon name="check" [size]="14" [stroke]="2.4" />Подтверждён</span> }
           </div>
-          <span id="tel-hint" class="note">Номер — это ваш вход в кабинет. Смена номера через код из SMS — на согласовании.</span>
+          <span id="tel-hint" class="note">Номер используется для входа в демо-кабинет.</span>
         </div>
         <div class="field">
           <label for="em">Email <span class="optional">· необязательно</span></label>
           <input id="em" name="email" class="inp" type="email" autocomplete="email" maxlength="120" [(ngModel)]="form.email" (ngModelChange)="changed()"
                  [class.invalid]="!!fieldError('email')" [attr.aria-invalid]="!!fieldError('email')" aria-describedby="em-hint">
           @if (fieldError('email'); as m) { <span class="field-error">{{ m }}</span> }
-          <span id="em-hint" class="note">Пришлём копию билета после оплаты.</span>
+          <span id="em-hint" class="note">Адрес сохраняется в демо-профиле.</span>
         </div>
       </div>
     </section>
 
     <section class="card">
-      <h2 class="h2-card">Уведомления</h2>
+      <h2 class="h2-card">Демо настроек уведомлений</h2>
+      <span class="note">Эти настройки сохраняются в браузере. Рассылки отключены.</span>
       <label class="chk"><input type="checkbox" name="smsReminder" [(ngModel)]="form.smsReminder" (ngModelChange)="changed()"><span>SMS-напоминание за день до посещения</span></label>
       <label class="chk"><input type="checkbox" name="emailTicket" [(ngModel)]="form.emailTicket" (ngModelChange)="changed()"><span>Копия билета на email</span></label>
       <label class="chk"><input type="checkbox" name="news" [(ngModel)]="form.news" (ngModelChange)="changed()"><span>Новости и специальные предложения бань</span></label>

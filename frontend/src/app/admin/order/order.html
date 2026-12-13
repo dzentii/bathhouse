@@ -1,10 +1,10 @@
 <a routerLink="/admin/orders" class="back-link"><span aria-hidden="true">←</span> К списку заказов</a>
 @if (order.error(); as e) {
-  <app-load-error [message]="err(e)" (retry)="order.reload()" />
+  <app-load-error [message]="err(e)" (retry)="reloadOrder()" />
 } @else if ((order.hasValue() ? order.value() : undefined); as o) {
   <div class="head">
     <h1 class="admin-h1">Заказ {{ o.id }}</h1>
-    <span [class]="'badge badge-' + o.status">{{ isStaff(o) && o.status === 'released' ? 'Отменён' : label(o.status) }}</span>
+    <span [class]="'badge badge-' + o.status">{{ label(o) }}</span>
   </div>
   <div class="grid">
     <section class="card admin">
@@ -16,7 +16,7 @@
         <dt>Канал</dt><dd>{{ o.bookingSource === 'phone' ? 'Телефон' : o.bookingSource === 'front_desk' ? 'Стойка' : 'Сайт' }}</dd>
         <dt>{{ o.selection.kind === 'session' ? 'Сеанс' : 'Время' }}</dt><dd>{{ o.selection.start }}–{{ o.selection.end }}</dd>
         @if (o.selection.kind === 'session') { <dt>Места</dt><dd>{{ o.selection.seats.join(', ') }}</dd> }
-        @else { <dt>Помещение</dt><dd>Сауна целиком · {{ o.selection.hours }} ч</dd> }
+        @else { <dt>Помещение</dt><dd>{{ o.selection.resourceLabel || 'Сауна целиком' }} · {{ duration(o.selection.minutes) }}</dd> }
       </dl>
     </section>
     <section class="card admin">
@@ -42,7 +42,7 @@
           } @else if (o.paymentAttemptsUnavailable) {
             @if (o.status === 'confirmed') { Заказ подтверждён. }
             Данные о попытках временно недоступны.
-          } @else { {{ payText(o.status) }} }
+          } @else { {{ payText(o) }} }
         </dd>
       </dl>
       <span class="note">Сумма не пересчитывается при смене тарифа.</span>
@@ -54,26 +54,46 @@
         <button class="btn btn-ghost btn-sm" type="button" (click)="order.reload()">Обновить историю</button>
       }
       <ol class="hist">
-        @for (h of o.history; track $index) { <li><span class="muted hist-time">{{ time(h.at) }}</span>{{ h.text }}</li> }
+        @for (h of o.history; track h.id ?? $index) {
+          <li>
+            <time class="muted hist-time" [attr.datetime]="h.at">{{ time(h.at) }}</time>
+            <div class="history-event">
+              <span>{{ h.text }}</span>
+              @if (author(h); as name) { <small class="note">{{ name }}</small> }
+            </div>
+          </li>
+        } @empty {
+          @if (!o.historyUnavailable) { <li class="note">Событий пока нет.</li> }
+        }
       </ol>
     </section>
   </div>
   @if (canChange(o)) {
     <div class="cluster">
-      <a class="btn btn-ghost" routerLink="/admin/today" [queryParams]="{ move: o.id }">Перенести бронь</a>
-      <button class="btn btn-ghost" type="button" (click)="cancellation.set(!cancellation())" [disabled]="saving()">Отменить бронь</button>
+      @if (!saving() && !retryCancellation() && !needsRefresh() && !order.isLoading()) {
+        <a class="btn btn-ghost" routerLink="/admin/today" [queryParams]="{ move: o.id }">Перенести бронь</a>
+      }
+      <button class="btn btn-ghost" type="button" (click)="cancellation.set(!cancellation())"
+              [disabled]="saving() || !!retryCancellation() || needsRefresh() || order.isLoading()">Отменить бронь</button>
     </div>
     @if (cancellation()) {
       <form class="card admin" (ngSubmit)="cancelBooking(o)">
-        <label class="fl">Причина отмены<input class="sel" name="reason" maxlength="500" required [(ngModel)]="reason"></label>
+        <label class="fl">Причина отмены<input class="sel" name="reason" maxlength="500" required [(ngModel)]="reason"
+                   [disabled]="saving() || !!retryCancellation() || needsRefresh() || order.isLoading()"></label>
         <span class="note">После подтверждения места или время снова станут доступны.</span>
-        <button class="btn btn-primary" type="submit" [disabled]="saving() || !reason.trim()">Подтвердить отмену</button>
+        <button class="btn btn-primary" type="submit" [disabled]="saving() || !!retryCancellation() || needsRefresh() || order.isLoading() || !reason.trim()">Подтвердить отмену</button>
       </form>
     }
   }
   @if (actionError()) {
     <p role="alert">{{ actionError() }}</p>
-    <button class="btn btn-ghost btn-sm" type="button" (click)="order.reload()">Обновить заказ</button>
+    @if (needsRefresh()) {
+      <button class="btn btn-ghost btn-sm" type="button" (click)="reloadOrder()" [disabled]="order.isLoading()">Обновить заказ</button>
+    }
+  }
+  @if (retryCancellation()) {
+    <p class="note">Результат отмены пока неизвестен.</p>
+    <button class="btn btn-ghost btn-sm" type="button" (click)="repeatCancellation()" [disabled]="saving()">Повторить запрос отмены</button>
   }
   @if (actionDone()) { <p role="status">Бронь отменена. Ресурсы освобождены.</p> }
 } @else {

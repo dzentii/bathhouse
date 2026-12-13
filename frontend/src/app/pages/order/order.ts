@@ -135,11 +135,12 @@ export class OrderPage {
       error: (e: unknown) => {
         this.busy.set(false);
         const err = asApiError(e);
-        if (err.code === 'conflict') {
+        if (err.code === 'conflict' && err.conflictKind !== 'version' && err.conflictKind !== 'idempotency') {
           // Ничего не удержано — возвращаем к выбору с объяснением.
           this.router.navigate(this.backLink(), { state: { conflict: err.message, conflictSeats: err.conflictSeats ?? [] } });
           return;
         }
+        if (err.conflictKind === 'idempotency') this.idemKey = null;
         this.error.set(err);
       },
     });

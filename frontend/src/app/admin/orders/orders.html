@@ -56,7 +56,7 @@
             <td>{{ guests(o) }}</td>
             <td>{{ o.quote.total | money }}</td>
             <td>
-              <span [class]="'badge badge-' + o.status">{{ label(o.status) }}</span>
+              <span [class]="'badge badge-' + o.status">{{ label(o) }}</span>
               @if (o.bookingSource === 'phone' || o.bookingSource === 'front_desk') {
                 <div class="note">{{ o.bookingSource === 'phone' ? 'Телефон' : 'Стойка' }}</div>
               }

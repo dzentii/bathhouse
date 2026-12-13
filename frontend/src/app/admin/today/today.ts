@@ -5,11 +5,18 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Observable, map } from 'rxjs';
 import { AdminAuth } from '../../core/admin-auth.service';
 import { BookingApi } from '../../core/api/booking-api';
-import { asApiError, dateLong, dateTimeEkb, isValidPhone, normalizePhone, timeEkb, todayEkb, uuidv4 } from '../../core/format';
+import { asApiError, dateLong, dateTimeEkb, durationLabel, isValidPhone, normalizePhone, timeEkb, todayEkb, uuidv4 } from '../../core/format';
 import { ADMIN_ORDER_PAGE_SIZE, AdminOccupancyItem, Guests, OrderView, Selection, StaffBookingChannel } from '../../core/models';
 import { LoadError } from '../../shared/load-error';
 import { MoneyPipe } from '../../shared/money.pipe';
-import { adminErrorHandler, catalogResource } from '../admin-common';
+import { adminErrorHandler, adminOrderStatusLabel, canChangeStaffBooking, catalogResource } from '../admin-common';
+
+interface StaffBookingOperation {
+  request: Observable<OrderView>;
+  quoteKey: string;
+  amount: number;
+  isMove: boolean;
+}
 
 @Component({
   selector: 'app-admin-today',
@@ -32,7 +39,7 @@ export class AdminTodayPage {
   readonly original = computed(() => this.move.hasValue() ? this.move.value() : undefined);
   readonly mayMove = computed(() => {
     const o = this.original();
-    return !!o && o.status === 'confirmed' && (o.bookingSource === 'phone' || o.bookingSource === 'front_desk');
+    return !!o && canChangeStaffBooking(o);
   });
 
   readonly bath = signal('');
@@ -41,18 +48,21 @@ export class AdminTodayPage {
   readonly offset = signal(0);
   readonly sessionId = signal('');
   readonly seats = signal<string[]>([]);
-  readonly hours = signal<number | undefined>(undefined);
+  readonly minutes = signal<number | undefined>(undefined);
   readonly saunaStart = signal('');
   readonly adults = signal(1);
   readonly childAges = signal('');
   readonly busy = signal(false);
   readonly error = signal('');
-  readonly retryOperation = signal<(() => Observable<OrderView>) | undefined>(undefined);
+  readonly retryOperation = signal<StaffBookingOperation | undefined>(undefined);
+  readonly moveNeedsRefresh = signal(false);
+  private readonly refreshingMove = signal(false);
+  private readonly priceChange = signal<{ quoteKey: string; previousAmount: number } | undefined>(undefined);
+  readonly seatsRemoved = signal<string[]>([]);
   name = '';
   phone = '';
   reason = '';
   channel: StaffBookingChannel = 'phone';
-  private lastOperation?: { signature: string; key: string };
 
   readonly departments = computed(() => this.catalog.hasValue()
     ? this.catalog.value().find((b) => b.banya.id === this.bath())?.departments.filter((d) => d.mode !== 'info') ?? []
@@ -77,8 +87,8 @@ export class AdminTodayPage {
   });
   readonly sauna = rxResource({
     params: () => !this.demo && this.department()?.mode === 'sauna' && this.date()
-      ? { departmentId: this.departmentId(), date: this.date(), hours: this.hours() } : undefined,
-    stream: ({ params }) => this.api.getSaunaDay(params.departmentId, params.date, params.hours),
+      ? { departmentId: this.departmentId(), date: this.date(), minutes: this.minutes() } : undefined,
+    stream: ({ params }) => this.api.getSaunaDay(params.departmentId, params.date, params.minutes),
   });
   readonly saunaDurations = signal<number[]>([]);
 
@@ -105,8 +115,11 @@ export class AdminTodayPage {
     }
     if (d.mode === 'sauna' && this.sauna.hasValue() && !this.sauna.isLoading()) {
       const day = this.sauna.value();
-      const slot = day.slots.find((s) => s.start === this.saunaStart() && s.free);
-      if (slot) return { kind: 'sauna', ...base, start: slot.start, end: slot.end, hours: day.duration };
+      const slot = day.intervals.find((s) => s.startsAt === this.saunaStart() && s.free);
+      if (slot) {
+        const { start, end, startsAt, endsAt, resourceId, resourceLabel } = slot;
+        return { kind: 'sauna', ...base, start, end, startsAt, endsAt, resourceId, resourceLabel, minutes: day.duration };
+      }
     }
     return undefined;
   });
@@ -117,6 +130,11 @@ export class AdminTodayPage {
       return selection && guests ? { selection, guests } : undefined;
     },
     stream: ({ params }) => this.api.quote(params.selection, params.guests),
+  });
+  private readonly quoteKey = computed(() => JSON.stringify([this.selection(), this.guests()]));
+  readonly previousAmount = computed(() => {
+    const change = this.priceChange();
+    return change?.quoteKey === this.quoteKey() ? change.previousAmount : undefined;
   });
 
   constructor() {
@@ -139,22 +157,39 @@ export class AdminTodayPage {
         this.bath.set(original.banya.id);
         this.departmentId.set(original.department.id);
         this.date.set(original.selection.date);
-        if (original.selection.kind === 'sauna') this.hours.set(original.selection.hours);
+        if (original.selection.kind === 'sauna') this.minutes.set(original.selection.minutes);
       });
     });
     effect(() => {
       if (this.sauna.hasValue() && !this.sauna.isLoading()) this.saunaDurations.set(this.sauna.value().durations);
+    });
+    effect(() => {
+      if (!this.hall.hasValue() || this.hall.isLoading()) return;
+      const availability = this.hall.value().seats;
+      const previous = untracked(this.seats);
+      const removed = previous.filter((seat) => availability[seat] !== 'free');
+      if (removed.length) {
+        this.seatsRemoved.set(removed);
+        this.seats.set(previous.filter((seat) => availability[seat] === 'free'));
+      }
+    });
+    effect(() => {
+      if (!this.refreshingMove() || this.move.status() !== 'resolved') return;
+      this.refreshingMove.set(false);
+      this.moveNeedsRefresh.set(false);
+      this.error.set('Данные брони обновлены. Проверьте текущий визит перед переносом.');
     });
   }
 
   private resetSelection(): void {
     this.sessionId.set('');
     this.seats.set([]);
-    this.hours.set(undefined);
+    this.minutes.set(undefined);
     this.saunaDurations.set([]);
     this.saunaStart.set('');
     this.offset.set(0);
-    this.error.set('');
+    this.seatsRemoved.set([]);
+    if (!this.moveNeedsRefresh()) this.error.set('');
   }
 
   selectBath(id: string): void {
@@ -176,9 +211,11 @@ export class AdminTodayPage {
   setSession(id: string): void {
     this.sessionId.set(id);
     this.seats.set([]);
+    this.seatsRemoved.set([]);
   }
 
   toggleSeat(seat: string): void {
+    this.seatsRemoved.set([]);
     this.seats.update((seats) => seats.includes(seat) ? seats.filter((x) => x !== seat) : [...seats, seat]);
   }
 
@@ -190,7 +227,8 @@ export class AdminTodayPage {
     const selection = this.selection();
     const guests = this.guests();
     const original = this.original();
-    if (this.busy() || !selection || !guests || this.quote.isLoading() || !this.quote.hasValue() || (this.moveId() && !this.mayMove())) return;
+    if (this.busy() || this.retryOperation() || !selection || !guests || this.quote.isLoading() || !this.quote.hasValue()) return;
+    if (this.moveId() && (!this.mayMove() || this.moveNeedsRefresh() || this.move.isLoading())) return;
     const buyer = { name: this.name.trim(), phone: normalizePhone(this.phone) };
     const reason = this.reason.trim();
     if (original ? !reason : !buyer.name || !isValidPhone(this.phone)) {
@@ -198,13 +236,11 @@ export class AdminTodayPage {
       return;
     }
     const amount = this.quote.value().total;
-    const signature = JSON.stringify([original?.id, original?.version, selection, guests, buyer, this.channel, reason, amount]);
-    if (this.lastOperation?.signature !== signature) this.lastOperation = { signature, key: uuidv4() };
-    const key = this.lastOperation.key;
-    const channel = this.channel;
-    this.send(original
-      ? () => this.api.rescheduleStaffBooking(this.auth.token, original, selection, reason, amount, key)
-      : () => this.api.createStaffBooking(this.auth.token, selection, guests, buyer, channel, amount, key));
+    const key = uuidv4();
+    const request = original
+      ? this.api.rescheduleStaffBooking(this.auth.token, original, selection, reason, amount, key)
+      : this.api.createStaffBooking(this.auth.token, selection, guests, buyer, this.channel, amount, key);
+    this.send({ request, quoteKey: this.quoteKey(), amount, isMove: !!original });
   }
 
   retry(): void {
@@ -212,25 +248,40 @@ export class AdminTodayPage {
     if (operation && !this.busy()) this.send(operation);
   }
 
-  private send(operation: () => Observable<OrderView>): void {
+  refreshMove(): void {
+    if (this.moveNeedsRefresh()) this.refreshingMove.set(true);
+    this.move.reload();
+  }
+
+  private send(operation: StaffBookingOperation): void {
     this.error.set('');
     this.busy.set(true);
-    operation().subscribe({
+    operation.request.subscribe({
       next: (o) => {
-        this.lastOperation = undefined;
         this.retryOperation.set(undefined);
         this.busy.set(false);
         void this.router.navigate(['/admin/orders', o.id]);
       },
       error: (e: unknown) => {
         this.busy.set(false);
-        this.error.set(this.err(e));
-        const code = asApiError(e).code;
-        this.retryOperation.set(code === 'network' || code === 'unknown' ? operation : undefined);
-        this.occupancy.reload();
-        this.quote.reload();
-        this.hall.reload();
-        this.sauna.reload();
+        const error = asApiError(e);
+        const uncertain = error.code === 'network' || error.code === 'unknown';
+        this.retryOperation.set(uncertain ? operation : undefined);
+        const message = this.err(e);
+        this.error.set(message);
+        if (uncertain) return;
+        if (error.conflictKind === 'price') {
+          this.priceChange.set({ quoteKey: operation.quoteKey, previousAmount: operation.amount });
+          this.quote.reload();
+        } else if (operation.isMove && (error.conflictKind === 'version' || error.code === 'expired')) {
+          this.moveNeedsRefresh.set(true);
+        } else if (error.conflictKind === 'resource') {
+          if (operation.isMove) this.error.set(`${message} Исходная бронь сохранена.`);
+          this.occupancy.reload();
+          this.sessions.reload();
+          this.hall.reload();
+          this.sauna.reload();
+        }
       },
     });
   }
@@ -241,8 +292,6 @@ export class AdminTodayPage {
   state(row: AdminOccupancyItem): string {
     return { booked: 'Бронь', held: 'Удержание', blocked: 'Блокировка' }[row.state];
   }
-  duration(hours: number): string {
-    const minutes = Math.round(hours * 60);
-    return minutes % 60 ? `${minutes} мин` : `${hours} ч`;
-  }
+  duration = durationLabel;
+  orderStatus = adminOrderStatusLabel;
 }

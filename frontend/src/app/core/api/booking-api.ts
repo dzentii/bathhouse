@@ -1,7 +1,7 @@
-import { Observable } from 'rxjs';
+import { Observable, of } from 'rxjs';
 import {
-  AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, Banya, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
-  DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderView, ProfilePatch, Quote, SaunaDay, ScheduleException, Selection, SessionAvailability, SessionSlot,
+  AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, Banya, BlockRelease, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
+  DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderView, PaymentCheck, ProfilePatch, Quote, ReleaseOutcome, SaunaDay, ScheduleException, Selection, SessionAvailability, SessionSlot,
   StaffBookingChannel, TariffRule, TestPaymentOutcome, WeekScheduleDay,
 } from '../models';
 
@@ -27,10 +27,15 @@ export abstract class BookingApi {
   abstract getDepartment(banyaId: string, departmentId: string): Observable<DepartmentDetails>;
 
   // Доступность
-  abstract getSaleDates(departmentId: string): Observable<DateAvailability[]>;
+  /**
+   * Календарь продаж. Без from/to — первая порция: 7 дней для сеансов, до 31 дня для сауны.
+   * Доступность даты определяет сервер (status), клиент своё правило не вводит. Один запрос — не больше 31 дня.
+   */
+  abstract getSaleDates(departmentId: string, from?: string, to?: string): Observable<DateAvailability[]>;
   abstract getSessions(departmentId: string, date: string): Observable<SessionSlot[]>;
   abstract getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability>;
-  abstract getSaunaDay(departmentId: string, date: string, hours?: number): Observable<SaunaDay>;
+  /** Интервалы сауны для выбранной длительности (минуты); без неё — минимальная длительность отделения. */
+  abstract getSaunaDay(departmentId: string, date: string, durationMinutes?: number): Observable<SaunaDay>;
 
   // Расчёт, удержание, оплата
   abstract quote(selection: Selection, guests: Guests): Observable<Quote>;
@@ -41,7 +46,14 @@ export abstract class BookingApi {
   /** Явный возврат к выбору: снимает всё неоплаченное удержание. */
   abstract releaseHold(orderId: string, accessToken: string, idempotencyKey: string): Observable<void>;
   abstract confirmNewTotal(orderId: string, accessToken: string): Observable<OrderView>;
+  /**
+   * Тестовая оплата. Повтор с тем же ключом отправляет то же тело. Билет — только после confirmed.
+   * Если за 15 с итог не получен — ошибка code 'network': результат уточняется через checkPayment.
+   */
   abstract payTest(orderId: string, accessToken: string, outcome: TestPaymentOutcome, idempotencyKey: string): Observable<OrderView>;
+  hasPaymentInProgress(_orderId: string): boolean { return false; }
+  /** Уточнить итог по сохранённой попытке оплаты и состоянию заказа. */
+  abstract checkPayment(orderId: string, accessToken: string): Observable<PaymentCheck>;
   abstract getTicket(ticketToken: string): Observable<OrderView>;
 
   // Личный кабинет покупателя (вход по телефону и одноразовому коду)
@@ -59,6 +71,7 @@ export abstract class BookingApi {
   abstract adminLogout(token: string): Observable<void>;
   abstract adminOrders(token: string, filter: AdminOrderFilter): Observable<AdminOrdersResult>;
   abstract adminOrder(token: string, orderId: string): Observable<OrderView>;
+  adminHistoryAuthors(_token: string, _actorIds: string[]): Observable<Record<string, string>> { return of({}); }
   abstract adminOccupancy(token: string, departmentId: string, date: string, offset: number): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }>;
   abstract createStaffBooking(token: string, selection: Selection, guests: Guests, buyer: Buyer, channel: StaffBookingChannel, amount: number, key: string): Observable<OrderView>;
   abstract rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView>;
@@ -68,5 +81,20 @@ export abstract class BookingApi {
   abstract adminTariffs(token: string, departmentId: string): Observable<TariffRule[]>;
   abstract adminSaveTariff(token: string, rule: Omit<TariffRule, 'id'>, idempotencyKey: string): Observable<TariffRule>;
   abstract adminSeatStates(token: string, departmentId: string, date: string, sessionId: string): Observable<{ scheme: { version: string; zones: { name: string; seats: AdminSeatState[] }[] } }>;
-  abstract adminSetBlock(token: string, departmentId: string, date: string, sessionId: string, seats: string[], block: boolean, reason: string, idempotencyKey: string): Observable<void>;
+  /** Закрыть выбранные места на время сеанса одной записью. */
+  abstract adminSetBlock(token: string, departmentId: string, date: string, sessionId: string, seats: string[], reason: string, idempotencyKey: string): Observable<void>;
+  /** Действующие записи блокировок, которые пересекают выбранные места и сеанс, — с полным составом. */
+  abstract adminBlocksFor(token: string, departmentId: string, date: string, sessionId: string, seats: string[]): Observable<AdminBlock[]>;
+  /**
+   * План адресного снятия: для каждой пересекающей записи — только выбранные места и только время сеанса.
+   * Выбор сотрудника не расширяется.
+   */
+  abstract adminPlanRelease(token: string, departmentId: string, date: string, sessionId: string, seats: string[]): Observable<BlockRelease[]>;
+  /**
+   * Выполнить план: по каждой записи свой запрос со своим ключом, общей транзакции нет — возможен частичный успех.
+   * Невыполненные запросы можно повторить как есть (тот же ключ и тело).
+   */
+  abstract adminRelease(token: string, plan: BlockRelease[]): Observable<ReleaseOutcome>;
+  /** Отдельное действие «снять всю запись»: все её места на весь её период. */
+  abstract adminRemoveBlock(token: string, block: AdminBlock): Observable<void>;
 }

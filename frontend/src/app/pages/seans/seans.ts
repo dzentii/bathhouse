@@ -86,10 +86,12 @@ export class SeansPage {
       const list = (this.dates.hasValue() ? this.dates.value() : undefined);
       if (!list || this.date()) return;
       const prev = d?.selection.kind === 'session' && d.selection.departmentId === untracked(this.departmentId) ? d.selection : null;
-      const pick = prev && list.some((x) => x.date === prev.date && x.hasSessions) ? prev.date : list.find((x) => x.hasSessions)?.date ?? null;
+      const pick = prev && list.some((x) => x.date === prev.date && (x.hasSessions || x.status === 'sold_out'))
+        ? prev.date : list.find((x) => x.hasSessions)?.date ?? null;
       untracked(() => {
         this.date.set(pick);
         if (prev && pick === prev.date) { this.sessionId.set(prev.sessionId); this.picked.set(prev.seats); }
+        else this.conflictSeats.set([]);
       });
     });
     // Автовыбор первого сеанса с местами.
@@ -97,8 +99,12 @@ export class SeansPage {
       const list = (this.sessions.hasValue() ? this.sessions.value() : undefined);
       if (!list) return;
       const cur = untracked(this.sessionId);
-      if (cur && list.some((s) => s.id === cur && s.free > 0)) return;
-      untracked(() => { this.sessionId.set(list.find((s) => s.free > 0)?.id ?? null); this.picked.set([]); });
+      if (cur && list.some((s) => s.id === cur)) return;
+      untracked(() => {
+        this.sessionId.set(list.find((s) => s.free > 0)?.id ?? null);
+        this.picked.set([]);
+        this.conflictSeats.set([]);
+      });
     });
     // Если выбранное место стало недоступно — убираем его и объясняем.
     effect(() => {
@@ -113,8 +119,24 @@ export class SeansPage {
     });
   }
 
-  pickDate(d: string): void { if (d !== this.date()) { this.date.set(d); this.sessionId.set(null); this.picked.set([]); this.lostSeats.set([]); } }
-  pickSession(id: string): void { if (id !== this.sessionId()) { this.sessionId.set(id); this.picked.set([]); this.lostSeats.set([]); } }
+  pickDate(d: string): void {
+    if (d === this.date()) return;
+    this.date.set(d);
+    this.sessionId.set(null);
+    this.clearSelection();
+  }
+  pickSession(id: string): void {
+    if (id === this.sessionId()) return;
+    this.sessionId.set(id);
+    this.clearSelection();
+  }
+
+  private clearSelection(): void {
+    this.picked.set([]);
+    this.lostSeats.set([]);
+    this.conflictSeats.set([]);
+    this.flash.set(null);
+  }
 
   toggle(seat: string): void {
     this.flash.set(null);

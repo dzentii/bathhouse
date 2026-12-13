@@ -1,5 +1,6 @@
 import { Injectable, signal } from '@angular/core';
 import { Buyer, Guests, Selection } from './models';
+import { restoreSelection } from './format';
 
 const KEY = 'sb-checkout-v2';
 const TOKENS = 'sb-order-access';
@@ -19,7 +20,12 @@ function write(storage: () => Storage, key: string, value: unknown): void {
  */
 @Injectable({ providedIn: 'root' })
 export class CheckoutStore {
-  readonly draft = signal<Draft | null>(read<Draft>(() => sessionStorage, KEY));
+  readonly draft = signal<Draft | null>(this.readDraft());
+
+  private readDraft(): Draft | null {
+    const saved = read<Draft>(() => sessionStorage, KEY);
+    return saved ? { ...saved, selection: restoreSelection(saved.selection) } : null;
+  }
 
   setSelection(selection: Selection, guests?: Partial<Guests>): void {
     const prev = this.draft();
