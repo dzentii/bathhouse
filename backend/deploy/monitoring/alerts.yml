@@ -15,6 +15,10 @@ groups:
     expr: increase(banya_dead_letters_total[5m]) > 0
     labels: {severity: warning}
     annotations: {summary: "Новое событие в DLQ; требуется разбор и явный replay"}
+  - alert: BanyaPaymentSummaryUnavailable
+    expr: increase(banya_payment_summary_unavailable_total[5m]) > 0
+    labels: {severity: warning}
+    annotations: {summary: "Booking вернул заказы без данных о попытках тестовой оплаты"}
   - alert: BanyaHeapHigh
     expr: banya_heap_bytes > 167772160
     for: 5m

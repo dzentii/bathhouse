@@ -123,6 +123,8 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	BookingSource    string          `json:"booking_source"`
+	StaffActorID     *string         `json:"staff_actor_id,omitempty"`
 	Version          int64           `json:"version"`
 	Payment          *PaymentSummary `json:"payment,omitempty"`
 	AccessExpiresAt  time.Time       `json:"access_expires_at"`

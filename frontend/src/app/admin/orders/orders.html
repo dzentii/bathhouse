@@ -1,21 +1,36 @@
 <h1 class="admin-h1">Заказы</h1>
+<form class="filters" (ngSubmit)="search()">
+  <label class="fl">Телефон или номер заказа
+    <input class="sel" name="search" [(ngModel)]="searchText" maxlength="40" placeholder="+7 900 000-00-00">
+  </label>
+  <button class="btn btn-primary btn-sm" type="submit">Найти</button>
+  @if (searching()) {
+    <button class="btn btn-ghost btn-sm" type="button" (click)="clearSearch()">Сбросить поиск</button>
+  }
+</form>
+@if (searchError(); as e) { <p class="note" role="alert">{{ e }}</p> }
 <div class="filters">
   <label class="fl">Баня
-    <select class="sel" [ngModel]="banyaId()" (ngModelChange)="banyaId.set($event); departmentId.set('')">
+    <select class="sel" [ngModel]="banyaId()" (ngModelChange)="banyaId.set($event); departmentId.set(''); resetPage()">
       <option value="">Все бани</option>
       @for (c of (catalog.hasValue() ? catalog.value() : undefined) ?? []; track c.banya.id) { <option [value]="c.banya.id">{{ c.banya.name }}</option> }
     </select>
   </label>
   <label class="fl">Отделение
-    <select class="sel" [ngModel]="departmentId()" (ngModelChange)="departmentId.set($event)">
+    <select class="sel" [ngModel]="departmentId()" (ngModelChange)="departmentId.set($event); resetPage()">
       <option value="">Все отделения</option>
       @for (d of departments(); track d.id) { <option [value]="d.id">{{ d.name }}</option> }
     </select>
   </label>
-  <label class="fl">Дата посещения с <input class="sel" type="date" [ngModel]="from()" (ngModelChange)="from.set($event)"></label>
-  <label class="fl">по <input class="sel" type="date" [ngModel]="to()" (ngModelChange)="to.set($event)"></label>
+  @if (searching()) {
+    <span class="note">Поиск по всем датам</span>
+  } @else {
+    <label class="fl">Дата посещения с <input class="sel" type="date" [ngModel]="from()" (ngModelChange)="from.set($event); resetPage()"></label>
+    <label class="fl">по <input class="sel" type="date" [ngModel]="to()" (ngModelChange)="to.set($event); resetPage()"></label>
+  }
 </div>
-<div class="cluster" role="group" aria-label="Статус">
+<div class="cluster" role="group" aria-label="Статус на этой странице">
+  <span class="note">На странице</span>
   @for (t of tabs(); track t.key) {
     <button class="ftab" type="button" [class.on]="status() === t.key" [attr.aria-pressed]="status() === t.key" (click)="status.set(t.key)">{{ t.label }} · {{ t.count }}</button>
   }
@@ -40,13 +55,26 @@
             <td>{{ res(o) }}</td>
             <td>{{ guests(o) }}</td>
             <td>{{ o.quote.total | money }}</td>
-            <td><span [class]="'badge badge-' + o.status">{{ label(o.status) }}</span></td>
+            <td>
+              <span [class]="'badge badge-' + o.status">{{ label(o.status) }}</span>
+              @if (o.bookingSource === 'phone' || o.bookingSource === 'front_desk') {
+                <div class="note">{{ o.bookingSource === 'phone' ? 'Телефон' : 'Стойка' }}</div>
+              }
+              @if (o.paymentAttemptsUnavailable) { <div class="note">Попытки оплаты недоступны</div> }
+            </td>
             <td><a [routerLink]="['/admin/orders', o.id]" class="text-sm">Открыть</a></td>
           </tr>
         }
       </tbody>
     </table>
   </div>
+}
+@if (page() > 1 || hasNext()) {
+  <nav class="cluster" aria-label="Страницы заказов">
+    <button class="btn btn-ghost btn-sm" type="button" [disabled]="page() === 1 || orders.isLoading()" (click)="goPage(-1)">Назад</button>
+    <span class="note">Страница {{ page() }}</span>
+    <button class="btn btn-ghost btn-sm" type="button" [disabled]="!hasNext() || orders.isLoading()" (click)="goPage(1)">Далее</button>
+  </nav>
 }
 <span class="note">Суммы — тестовые: это не выручка и не отметка фактического посещения.</span>
 

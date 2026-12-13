@@ -2,12 +2,12 @@ import { Injectable } from '@angular/core';
 import { Observable, defer, delay, of, throwError } from 'rxjs';
 import { BookingApi } from './booking-api';
 import {
-  AdminOrderFilter, AdminSeatState, ApiError, Banya, Buyer, DateAvailability, Department, DepartmentDetails,
+  ADMIN_ORDER_PAGE_SIZE, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, ApiError, Banya, Buyer, DateAvailability, Department, DepartmentDetails,
   CustomerProfile, CustomerSession, Guests, HoldResult, LoginCodeRequest, OrderView, ProfilePatch, Quote, QuoteLine, SaunaDay, SaunaSelection, ScheduleException, SeatScheme,
   SeatState, Selection, SessionAvailability, SessionSelection, SessionSlot, TariffRule, TestPaymentOutcome,
   WeekScheduleDay,
 } from '../models';
-import { TIME_ZONE, addDays, dayMonthShort, formatMoney, hh, plural, sortSeats, todayEkb } from '../format';
+import { TIME_ZONE, addDays, dayMonthShort, formatMoney, hh, normalizePhone, plural, sortSeats, todayEkb } from '../format';
 
 /*
  * ВРЕМЕННАЯ демо-реализация BookingApi — до подключения Go-бекенда.
@@ -337,7 +337,7 @@ export class DemoBookingApi extends BookingApi {
     return res;
   }
 
-  private saunaDay(departmentId: string, date: string): SaunaDay {
+  private saunaDay(departmentId: string, date: string) {
     const r = rnd(`${departmentId}|${date}`);
     const busy = new Set<number>();
     const blocks = Math.floor(r() * 3);
@@ -519,10 +519,16 @@ export class DemoBookingApi extends BookingApi {
     return this.ok({ scheme: schemeFor(d), seats: this.seatStates(d, date, sessionId) }, 350);
   }
 
-  getSaunaDay(departmentId: string, date: string): Observable<SaunaDay> {
+  getSaunaDay(departmentId: string, date: string, hours?: number): Observable<SaunaDay> {
     const d = this.dept(departmentId);
     if (!d || d.mode !== 'sauna') return err('not_found', 'Сауна не найдена.');
-    return this.ok(this.saunaDay(departmentId, date));
+    const { open, close, busy, durations } = this.saunaDay(departmentId, date);
+    const duration = hours !== undefined && durations.includes(hours) ? hours : durations[0];
+    const slots = Array.from({ length: close - open - duration + 1 }, (_, i) => {
+      const start = open + i;
+      return { start: hh(start), end: hh(start + duration), free: !busy.some((h) => h >= start && h < start + duration) };
+    });
+    return this.ok({ duration, durations, slots });
   }
 
   /* ---------- Заказ ---------- */
@@ -783,18 +789,23 @@ export class DemoBookingApi extends BookingApi {
     return this.ok<void>(undefined, 100);
   }
 
-  adminOrders(token: string, f: AdminOrderFilter): Observable<OrderView[]> {
+  adminOrders(token: string, f: AdminOrderFilter): Observable<AdminOrdersResult> {
     const a = this.checkAdmin(token);
     if (a) return err(a.code, a.message);
     this.refreshExpiry();
     const list = this.state.orders
       .filter((o) => !f.banyaId || o.banya.id === f.banyaId)
       .filter((o) => !f.departmentId || o.department.id === f.departmentId)
+      .filter((o) => !f.orderId || o.id.toLowerCase() === f.orderId.toLowerCase())
+      .filter((o) => !f.phone || normalizePhone(o.buyer.phone) === normalizePhone(f.phone))
       .filter((o) => !f.from || o.selection.date >= f.from)
       .filter((o) => !f.to || o.selection.date <= f.to)
       .sort((x, y) => y.createdAt.localeCompare(x.createdAt))
       .map((o) => this.view(o));
-    return this.ok(list);
+    return this.ok({
+      items: list.slice(f.offset, f.offset + ADMIN_ORDER_PAGE_SIZE),
+      hasNext: list.length > f.offset + ADMIN_ORDER_PAGE_SIZE,
+    });
   }
 
   adminOrder(token: string, orderId: string): Observable<OrderView> {
@@ -803,6 +814,22 @@ export class DemoBookingApi extends BookingApi {
     this.refreshExpiry();
     const o = this.state.orders.find((x) => x.id === orderId);
     return o ? this.ok(this.view(o)) : err('not_found', 'Заказ не найден.');
+  }
+
+  adminOccupancy(): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }> {
+    return err('validation', 'Рабочий день доступен при подключении к серверу.');
+  }
+
+  createStaffBooking(): Observable<OrderView> {
+    return err('validation', 'Ручное бронирование доступно при подключении к серверу.');
+  }
+
+  rescheduleStaffBooking(): Observable<OrderView> {
+    return err('validation', 'Перенос брони доступен при подключении к серверу.');
+  }
+
+  cancelStaffBooking(): Observable<OrderView> {
+    return err('validation', 'Отмена брони доступна при подключении к серверу.');
   }
 
   adminWeekSchedule(token: string, departmentId: string, weekStart: string) {

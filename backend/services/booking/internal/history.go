@@ -16,7 +16,8 @@ import (
 
 func (s *Service) orderHistory(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "orderID")
-	if _, err := getOrder(r.Context(), s.DB, id, false); err != nil {
+	order, err := getOrder(r.Context(), s.DB, id, false)
+	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -50,17 +51,29 @@ func (s *Service) orderHistory(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	if order.StaffActorID != nil {
+		platform.HistoryResponse(w, items, window.Limit)
+		return
+	}
 	var attempts struct {
 		Items []PaymentAttempt `json:"items"`
 	}
 	input := map[string]any{"order_id": id, "limit": window.Limit, "before": window.Before, "before_id": window.BeforeID}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, s.Config.PaymentURL+"/internal/payment-history", bytes.NewReader(bytesJSON(input)))
+	ctx, cancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.Config.PaymentURL+"/internal/payment-history", bytes.NewReader(bytesJSON(input)))
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	if err = internalResponse(r.Context(), req, s.Config.InternalKey, &attempts); err != nil {
-		platform.Fail(w, err)
+	if err = internalResponse(ctx, req, s.Config.InternalKey, &attempts); err != nil || attempts.Items == nil {
+		if err = r.Context().Err(); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		// A combined cursor from an incomplete timeline could permanently skip
+		// payment entries. Clients retry the same page after recovery.
+		platform.JSON(w, http.StatusOK, map[string]any{"items": items, "payment_history_unavailable": true})
 		return
 	}
 	for _, a := range attempts.Items {

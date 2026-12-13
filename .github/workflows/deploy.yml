@@ -57,6 +57,7 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm test -- --watch=false
       - run: npm run build -- --configuration production
         env:
           NG_BUILD_MAX_WORKERS: '2'

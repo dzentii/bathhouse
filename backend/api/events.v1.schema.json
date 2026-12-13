@@ -41,6 +41,42 @@
         "properties": {
           "type": {
             "enum": [
+              "order.staff_confirmed",
+              "order.staff_rescheduled",
+              "order.staff_cancelled"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "channel": {
+                "enum": [
+                  "phone",
+                  "front_desk"
+                ]
+              }
+            },
+            "required": [
+              "order_id",
+              "channel"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
               "order.held"
             ]
           }

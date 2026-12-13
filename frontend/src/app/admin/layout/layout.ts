@@ -13,6 +13,7 @@ export class AdminLayout {
   readonly auth = inject(AdminAuth);
   readonly api = inject(BookingApi);
   readonly links = [
+    { path: '/admin/today', label: 'Сегодня' },
     { path: '/admin/orders', label: 'Заказы' },
     { path: '/admin/schedule', label: 'Расписание' },
     { path: '/admin/tariffs', label: 'Тарифы' },

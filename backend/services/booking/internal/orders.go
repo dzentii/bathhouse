@@ -240,28 +240,8 @@ func (s *Service) hold(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	states, e := availability(r.Context(), tx, d, o.Selection.StartsAt, spanEnd(d, o.Selection))
-	if e != nil {
+	if e = requireAvailable(r.Context(), tx, d, o.Selection); e != nil {
 		platform.Fail(w, e)
-		return
-	}
-	available := map[string]bool{}
-	for _, x := range states {
-		available[x.ID] = x.State == "free"
-	}
-	var unavailable []string
-	for _, id := range o.Selection.ResourceIDs {
-		if !available[id] {
-			unavailable = append(unavailable, id)
-		}
-	}
-	if len(unavailable) > 0 {
-		platform.Fail(w, &platform.APIError{
-			Status:  http.StatusConflict,
-			Code:    "resource_unavailable",
-			Message: "Часть выбора недоступна; ни один ресурс не удержан",
-			Details: &platform.ErrorDetails{ResourceIDs: unavailable},
-		})
 		return
 	}
 	clientKey, e := s.reserveClientQuota(r, tx, len(o.Selection.ResourceIDs))
@@ -281,11 +261,9 @@ func (s *Service) hold(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	for _, id := range o.Selection.ResourceIDs {
-		if _, e = tx.Exec(r.Context(), "INSERT INTO allocations(order_id,resource_id,span) VALUES($1,$2,tstzrange($3,$4,'[)'))", o.ID, id, o.Selection.StartsAt, spanEnd(d, o.Selection)); e != nil {
-			platform.Fail(w, e)
-			return
-		}
+	if e = allocateOrder(r.Context(), tx, d, o.ID, o.Selection); e != nil {
+		platform.Fail(w, e)
+		return
 	}
 	if e = emitOrder(r.Context(), tx, "order.held", o.ID, map[string]any{"order_id": o.ID, "expires_at": expires}); e != nil {
 		platform.Fail(w, e)

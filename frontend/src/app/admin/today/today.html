@@ -1,0 +1,155 @@
+<h1 class="admin-h1">{{ moveId() ? 'Перенос брони' : 'Сегодня' }}</h1>
+@if (demo) {
+  <p class="note">Рабочий день доступен при подключении к серверу.</p>
+} @else {
+  @if (catalog.error(); as e) {
+    <app-load-error [message]="err(e)" (retry)="catalog.reload()" />
+  } @else if (catalog.isLoading()) {
+    <p class="note" role="status">Загружаем площадки…</p>
+  }
+  @if (move.error(); as e) {
+    <app-load-error [message]="err(e)" (retry)="move.reload()" />
+  } @else if (move.isLoading()) {
+    <p class="note" role="status">Загружаем исходную бронь…</p>
+  } @else if (original(); as o) {
+    <p>Текущий визит: {{ o.department.name }} · {{ long(o.selection.date) }} · {{ o.selection.start }}–{{ o.selection.end }}.</p>
+    <a [routerLink]="['/admin/orders', o.id]">К карточке брони</a>
+    @if (!mayMove()) { <p class="note">Перенос доступен для действующей брони сотрудника.</p> }
+  }
+  @if (!moveId() || mayMove()) {
+    <div class="filters">
+      <label class="fl">Баня
+        <select class="sel" [ngModel]="bath()" (ngModelChange)="selectBath($event)" [disabled]="!!moveId() || busy() || !!retryOperation()">
+          @for (c of catalog.hasValue() ? catalog.value() : []; track c.banya.id) { <option [value]="c.banya.id">{{ c.banya.name }}</option> }
+        </select>
+      </label>
+      <label class="fl">Отделение
+        <select class="sel" [ngModel]="departmentId()" (ngModelChange)="selectDepartment($event)" [disabled]="!!moveId() || busy() || !!retryOperation()">
+          @for (d of departments(); track d.id) { <option [value]="d.id">{{ d.name }}</option> }
+        </select>
+      </label>
+      <label class="fl">Дата визита
+        <input class="sel" type="date" [ngModel]="date()" (ngModelChange)="selectDate($event)" [disabled]="busy() || !!retryOperation()">
+      </label>
+    </div>
+
+    @if (department() && date()) {
+      <div class="grid">
+        <section class="card admin">
+          <div class="spread">
+            <h2 class="ct">Занятость · {{ long(date()) }}</h2>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="occupancy.reload()">Обновить</button>
+          </div>
+          @if (occupancy.error(); as e) {
+            <app-load-error [message]="err(e)" (retry)="occupancy.reload()" />
+          } @else if (occupancy.isLoading()) {
+            <span class="note" role="status">Загружаем занятость…</span>
+          } @else if (occupancy.hasValue()) {
+            @if (!occupancy.value().items.length) {
+              <span class="note">На этой странице нет броней или блокировок.</span>
+            } @else {
+              <ul class="occupancy-list">
+                @for (row of occupancy.value().items; track row.id) {
+                  <li>
+                    <strong>{{ row.resource_label }} · {{ state(row) }}</strong>
+                    <span>{{ dateTime(row.starts_at) }} – {{ dateTime(row.visit_ends_at ?? row.ends_at) }}</span>
+                    @if (row.order_id) { <a [routerLink]="['/admin/orders', row.order_id]">Открыть бронь</a> }
+                    @if (row.reason) { <span class="note">{{ row.reason }}</span> }
+                  </li>
+                }
+              </ul>
+            }
+            @if (occupancyPage() > 1 || occupancy.value().hasNext) {
+              <nav class="cluster" aria-label="Страницы занятости">
+                <button class="btn btn-ghost btn-sm" type="button" [disabled]="occupancyPage() === 1" (click)="page(-1)">Назад</button>
+                <span>Страница {{ occupancyPage() }}</span>
+                <button class="btn btn-ghost btn-sm" type="button" [disabled]="!occupancy.value().hasNext" (click)="page(1)">Далее</button>
+              </nav>
+            }
+          }
+        </section>
+
+        <form class="card admin" (ngSubmit)="submit()">
+          <h2 class="ct">{{ moveId() ? 'Новое время и места' : 'Ручная бронь' }}</h2>
+          <fieldset [disabled]="busy() || !!retryOperation()" class="booking-fields">
+            @if (department()?.mode === 'session') {
+              @if (sessions.error(); as e) {
+                <app-load-error [message]="err(e)" (retry)="sessions.reload()" />
+              } @else if (sessions.hasValue() && sessions.value().length) {
+                <label class="fl">Сеанс
+                  <select class="sel" name="session" [ngModel]="sessionId()" (ngModelChange)="setSession($event)">
+                    <option value="">Выберите сеанс</option>
+                    @for (s of sessions.value(); track s.id) {
+                      <option [value]="s.id">{{ s.start }}–{{ s.end }} · свободно {{ s.free }}</option>
+                    }
+                  </select>
+                </label>
+                @if (hall.error(); as e) {
+                  <app-load-error [message]="err(e)" (retry)="hall.reload()" />
+                } @else if (hall.hasValue() && !hall.isLoading()) {
+                  <div class="cluster" role="group" aria-label="Места">
+                    @for (zone of hall.value().scheme.zones; track zone.name) {
+                      @for (seat of zone.seats; track seat) {
+                        <button class="chip compact" type="button" [class.on]="seats().includes(seat)"
+                                [disabled]="hall.value().seats[seat] !== 'free'" [attr.aria-pressed]="seats().includes(seat)"
+                                [attr.aria-label]="'Место ' + seat" (click)="toggleSeat(seat)">{{ seat }}</button>
+                      }
+                    }
+                  </div>
+                } @else if (hall.isLoading()) { <span class="note">Проверяем места…</span> }
+              } @else if (sessions.isLoading()) {
+                <span class="note">Загружаем сеансы…</span>
+              } @else { <span class="note">На выбранную дату нет доступных для оформления сеансов.</span> }
+            } @else {
+              <label class="fl">Длительность
+                <select class="sel" name="hours" [ngModel]="hours() ?? (sauna.hasValue() ? sauna.value().duration : undefined)"
+                        (ngModelChange)="hours.set($event); saunaStart.set('')">
+                  @for (h of saunaDurations(); track h) { <option [ngValue]="h">{{ duration(h) }}</option> }
+                </select>
+              </label>
+              @if (sauna.error(); as e) {
+                <app-load-error [message]="err(e)" (retry)="sauna.reload()" />
+              } @else if (sauna.isLoading()) {
+                <span class="note">Проверяем свободное время…</span>
+              } @else if (sauna.hasValue() && sauna.value().slots.length) {
+                <div class="cluster" role="group" aria-label="Начало аренды">
+                  @for (s of sauna.value().slots; track s.start) {
+                    <button class="chip compact" type="button" [class.on]="saunaStart() === s.start" [disabled]="!s.free"
+                            [attr.aria-pressed]="saunaStart() === s.start" (click)="saunaStart.set(s.start)">{{ s.start }}</button>
+                  }
+                </div>
+              } @else { <span class="note">На выбранную дату нет интервалов для оформления.</span> }
+            }
+
+            @if (moveId()) {
+              <label class="fl">Причина переноса<input class="sel" name="reason" maxlength="500" required [(ngModel)]="reason"></label>
+            } @else {
+              <label class="fl">Канал
+                <select class="sel" name="channel" [(ngModel)]="channel"><option value="phone">Телефон</option><option value="front_desk">Стойка</option></select>
+              </label>
+              <label class="fl">Имя гостя<input class="sel" name="buyerName" maxlength="100" required [(ngModel)]="name"></label>
+              <label class="fl">Телефон<input class="sel" type="tel" name="phone" maxlength="32" required [(ngModel)]="phone"></label>
+              <label class="fl">Взрослые<input class="sel" type="number" name="adults" min="1" max="100" [ngModel]="adults()" (ngModelChange)="adults.set($event)"></label>
+              <label class="fl">Возраст детей через запятую
+                <input class="sel" name="childAges" maxlength="300" placeholder="Например, 4, 9" [ngModel]="childAges()" (ngModelChange)="childAges.set($event)">
+              </label>
+              @if (!guests()) { <span class="note" role="status">Укажите число взрослых и возраст детей от 0 до 17 лет.</span> }
+            }
+
+            @if (quote.isLoading()) { <span class="note">Рассчитываем стоимость…</span> }
+            @else if (quote.error(); as e) { <app-load-error [message]="err(e)" (retry)="quote.reload()" /> }
+            @else if (quote.hasValue()) { <strong>Стоимость по тарифу · {{ quote.value().total | money }}</strong> }
+            <button class="btn btn-primary" type="submit" [disabled]="busy() || quote.isLoading() || !quote.hasValue() || !selection()">
+              {{ moveId() ? 'Подтвердить перенос' : 'Подтвердить бронь' }}
+            </button>
+          </fieldset>
+          @if (error()) { <p class="note" role="alert">{{ error() }}</p> }
+          @if (retryOperation()) {
+            <p class="note">Результат не получен. Повторите исходный запрос, чтобы проверить, сохранилась ли бронь.</p>
+            <button type="button" class="btn btn-ghost" (click)="retry()" [disabled]="busy()">Повторить запрос</button>
+          }
+        </form>
+      </div>
+    }
+  }
+}

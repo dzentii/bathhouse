@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.4.0
+  version: 1.7.0
   description: 'Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
     суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner/admin),
     история, предпросмотры, PDF. Все PATCH требуют version и хотя бы одно изменение; при конфликте версии — 409.
@@ -1755,7 +1755,8 @@ paths:
       operationId: get__api_v1_admin_orders
       tags:
       - Администрирование
-      description: from включительно, until исключительно; фильтруют начало посещения. Все суммы тестовые.
+      description: from включительно, until исключительно; фильтруют начало посещения. Все суммы тестовые. При недоступности
+        Payment заказы возвращаются с ограниченной платёжной сводкой.
       responses:
         '200':
           description: Успешный результат или безопасный повтор
@@ -1841,6 +1842,13 @@ paths:
           minimum: 0
           maximum: 10000
           default: 0
+      - name: bath_id
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+        description: Фильтрует баню до пагинации.
       - name: department_id
         in: query
         required: false
@@ -1869,13 +1877,138 @@ paths:
         schema:
           type: string
           format: date-time
+  /api/v1/admin/orders/staff-bookings:
+    post:
+      summary: Создать подтверждённую ручную бронь
+      operationId: create_staff_booking
+      tags: [Администрирование]
+      description: Подтверждение сотрудником резервирует посещение. Операция не проводит оплату и не выпускает билет.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: X-Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-CSRF-Token
+        in: header
+        schema: {type: string}
+        description: Обязателен при cookie-аутентификации.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffBookingCreate'
+      responses:
+        '201':
+          description: Подтверждённое изменение или безопасный повтор
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '200':
+          description: Ранее сохранённая бронь после очистки квитанции повтора
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          description: Ошибка авторизации, валидации, версии, цены, занятости или выполнения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/orders/{orderID}/reschedule:
+    post:
+      summary: Перенести ручную бронь внутри отделения
+      operationId: reschedule_staff_booking
+      tags: [Администрирование]
+      description: Подтверждение сотрудником резервирует посещение. Операция не проводит оплату и не выпускает билет.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: X-Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-CSRF-Token
+        in: header
+        schema: {type: string}
+        description: Обязателен при cookie-аутентификации.
+      - name: orderID
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffBookingMove'
+      responses:
+        '200':
+          description: Подтверждённое изменение или безопасный повтор
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          description: Ошибка авторизации, валидации, версии, цены, занятости или выполнения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/orders/{orderID}/cancel:
+    post:
+      summary: Отменить ручную бронь до начала визита
+      operationId: cancel_staff_booking
+      tags: [Администрирование]
+      description: Подтверждение сотрудником резервирует посещение. Операция не проводит оплату и не выпускает билет.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: X-Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-CSRF-Token
+        in: header
+        schema: {type: string}
+        description: Обязателен при cookie-аутентификации.
+      - name: orderID
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffBookingCancel'
+      responses:
+        '200':
+          description: Подтверждённое изменение или безопасный повтор
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          description: Ошибка авторизации, валидации, версии, цены, занятости или выполнения
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/orders/{orderID}:
     get:
       summary: Просмотреть конкретный заказ
       operationId: get__api_v1_admin_orders_orderID
       tags:
       - Администрирование
-      description: ''
+      description: При недоступности Payment заказ возвращается с ограниченной платёжной сводкой.
       responses:
         '200':
           description: Успешный результат или безопасный повтор
@@ -2565,6 +2698,78 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/BlockInput'
+  /api/v1/admin/resource-blocks/release:
+    post:
+      summary: Атомарно снять блокировки выбранных мест на интервал
+      operationId: post__api_v1_admin_resource_blocks_release
+      tags:
+      - Администрирование
+      description: Удаляет пересечение выбранных ресурсов и полуоткрытого интервала со всеми действующими блокировками
+        отделения. Сохраняет другие места и время. При отсутствии пересечений возвращает ноль. Не меняет брони.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: X-Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: X-CSRF-Token
+        in: header
+        schema:
+          type: string
+        description: Обязателен при cookie-аутентификации.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [department_id, resource_ids, starts_at, ends_at]
+              properties:
+                department_id:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+                resource_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 100
+                starts_at:
+                  type: string
+                  format: date-time
+                ends_at:
+                  type: string
+                  format: date-time
+                  description: Конец периода, максимум 31 день после starts_at.
+      responses:
+        '200':
+          description: Число изменённых исходных блокировок
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [released_blocks]
+                properties:
+                  released_blocks:
+                    type: integer
+                    minimum: 0
+                    maximum: 100
+        default:
+          description: Ошибка авторизации, проверки запроса или выполнения операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/admin/resource-blocks/{blockID}:
     delete:
       summary: Снять всю запись блокировки с проверкой версии
@@ -5331,7 +5536,8 @@ paths:
       operationId: get__api_v1_admin_orders_orderID_history
       tags:
       - Администрирование
-      description: ''
+      description: При отказе Payment возвращает события Booking с payment_history_unavailable=true. Для такой страницы нет
+        курсора продолжения. После восстановления повторите запрос с исходным курсором.
       security:
       - adminBearer: []
       - adminCookie: []
@@ -5746,7 +5952,8 @@ paths:
       - Администрирование
       description: 'Admin/owner. Период отбирает starts_at в [from, until). Все фильтры соединяются AND. Сортировка
         created_at DESC,id DESC, до 100 заказов. Read-only POST: UUIDv4 обязателен, ответ вычисляется заново при
-        каждом повторе, receipt с контактами не сохраняется.'
+        каждом повторе, receipt с контактами не сохраняется. При недоступности Payment заказы возвращаются с ограниченной
+        платёжной сводкой.'
       responses:
         '400':
           description: Ошибка ввода
@@ -6789,9 +6996,58 @@ components:
       - bath_name
       - bath_address
       additionalProperties: false
+    StaffBookingCreate:
+      type: object
+      additionalProperties: false
+      required: [selection, buyer, channel, expected_amount_kopecks]
+      properties:
+        selection:
+          $ref: '#/components/schemas/Selection'
+        buyer:
+          $ref: '#/components/schemas/Buyer'
+        channel:
+          type: string
+          enum: [phone, front_desk]
+        expected_amount_kopecks: {type: integer, minimum: 1}
+    StaffBookingMove:
+      type: object
+      additionalProperties: false
+      required: [version, reason, placement]
+      properties:
+        version: {type: integer, minimum: 1}
+        reason: {type: string, minLength: 1, maxLength: 500}
+        placement:
+          type: object
+          additionalProperties: false
+          required: [resource_ids, starts_at, ends_at, expected_amount_kopecks]
+          properties:
+            resource_ids:
+              type: array
+              minItems: 1
+              maxItems: 100
+              uniqueItems: true
+              items: {type: string, minLength: 1, maxLength: 100}
+            starts_at: {type: string, format: date-time}
+            ends_at: {type: string, format: date-time}
+            expected_amount_kopecks: {type: integer, minimum: 1}
+    StaffBookingCancel:
+      type: object
+      additionalProperties: false
+      required: [version, reason]
+      properties:
+        version: {type: integer, minimum: 1}
+        reason: {type: string, minLength: 1, maxLength: 500}
     Order:
       type: object
       properties:
+        booking_source:
+          type: string
+          enum: [web, phone, front_desk]
+          description: Для старых квитанций без поля подразумевается web.
+        staff_actor_id:
+          type: string
+          format: uuid
+          description: Сотрудник, создавший ручную бронь.
         id:
           type: string
           format: uuid
@@ -7347,6 +7603,7 @@ components:
           - accepted
           - declined
           - rejected
+          - unavailable
         paid_kopecks:
           type: integer
           minimum: 0
@@ -7356,6 +7613,10 @@ components:
         test_mode:
           type: boolean
           const: true
+        attempts_unavailable:
+          type: boolean
+          const: true
+          description: Отсутствует в обычном ответе. true означает, что данные о попытках временно недоступны.
         last_attempt:
           $ref: '#/components/schemas/Attempt'
       required:
@@ -7366,7 +7627,9 @@ components:
       additionalProperties: false
       description: Сводка только для администратора. paid_kopecks — полная тестовая сумма подтверждённого заказа,
         иначе 0. Последняя попытка может отличаться от успешно подтверждённой, например при позднем дубликате. При
-        недоступности payment запрос получает 503, данные не подменяются отсутствием оплаты.
+        недоступности Payment запрос возвращает заказ, attempts_unavailable=true и пропускает last_attempt. Booking
+        сохраняет accepted и подтверждённую сумму для подтверждённого заказа. Для остальных заказов статус unavailable
+        означает неизвестный результат, а none означает, что Payment доступен и попытка отсутствует.
     Employee:
       type: object
       properties:
@@ -8252,6 +8515,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/HistoryEntry'
+        payment_history_unavailable:
+          type: boolean
+          const: true
+          description: В ответе только события Booking, так как попытки оплаты временно недоступны.
         next_before:
           type: string
           format: date-time

@@ -13,7 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var deliveryFailures, deadLetters atomic.Uint64
+var deliveryFailures, deadLetters, paymentSummaryUnavailable atomic.Uint64
+
+func RecordPaymentSummaryUnavailable() {
+	paymentSummaryUnavailable.Add(1)
+}
 
 // Fixed buckets and status classes avoid labels derived from user input.
 type httpMetrics struct {
@@ -73,6 +77,7 @@ func (m *httpMetrics) serve(c Config, db *pgxpool.Pool) http.HandlerFunc {
 			{"banya_db_acquired", stats.AcquiredConns()}, {"banya_db_max", stats.MaxConns()},
 			{"banya_outbox_pending", pending}, {"banya_outbox_oldest_seconds", oldest},
 			{"banya_delivery_failures_total", deliveryFailures.Load()}, {"banya_dead_letters_total", deadLetters.Load()},
+			{"banya_payment_summary_unavailable_total", paymentSummaryUnavailable.Load()},
 		} {
 			_, _ = fmt.Fprintf(w, "%s %v\n", v.name, v.value)
 		}

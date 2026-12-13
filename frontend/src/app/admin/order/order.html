@@ -4,7 +4,7 @@
 } @else if ((order.hasValue() ? order.value() : undefined); as o) {
   <div class="head">
     <h1 class="admin-h1">Заказ {{ o.id }}</h1>
-    <span [class]="'badge badge-' + o.status">{{ label(o.status) }}</span>
+    <span [class]="'badge badge-' + o.status">{{ isStaff(o) && o.status === 'released' ? 'Отменён' : label(o.status) }}</span>
   </div>
   <div class="grid">
     <section class="card admin">
@@ -13,6 +13,7 @@
         <dt>Баня</dt><dd>{{ o.banya.name }} · {{ o.banya.shortAddress }}</dd>
         <dt>Отделение</dt><dd>{{ o.department.name }}</dd>
         <dt>Дата</dt><dd>{{ long(o.selection.date) }}</dd>
+        <dt>Канал</dt><dd>{{ o.bookingSource === 'phone' ? 'Телефон' : o.bookingSource === 'front_desk' ? 'Стойка' : 'Сайт' }}</dd>
         <dt>{{ o.selection.kind === 'session' ? 'Сеанс' : 'Время' }}</dt><dd>{{ o.selection.start }}–{{ o.selection.end }}</dd>
         @if (o.selection.kind === 'session') { <dt>Места</dt><dd>{{ o.selection.seats.join(', ') }}</dd> }
         @else { <dt>Помещение</dt><dd>Сауна целиком · {{ o.selection.hours }} ч</dd> }
@@ -34,18 +35,47 @@
         @if (o.quote.tariffName) { <dt>Тариф</dt><dd>{{ o.quote.tariffName }}</dd> }
         @for (l of o.quote.lines; track $index) { <dt>{{ l.label }}</dt><dd>{{ l.amount | money }}</dd> }
         <dt>Зафиксировано</dt><dd class="strong">{{ o.quote.total | money }} (полная)</dd>
-        <dt>Тестовая оплата</dt><dd>{{ payText(o.status) }}</dd>
+        <dt>Тестовая оплата</dt>
+        <dd>
+          @if (isStaff(o)) {
+            Бронь сотрудника · платёж не проводился.
+          } @else if (o.paymentAttemptsUnavailable) {
+            @if (o.status === 'confirmed') { Заказ подтверждён. }
+            Данные о попытках временно недоступны.
+          } @else { {{ payText(o.status) }} }
+        </dd>
       </dl>
       <span class="note">Сумма не пересчитывается при смене тарифа.</span>
     </section>
     <section class="card admin">
       <h2 class="ct">История</h2>
+      @if (o.historyUnavailable) {
+        <p class="note" role="status">{{ o.historyUnavailable === 'payment' ? 'Показаны действия с заказом. История попыток оплаты временно недоступна.' : 'История заказа временно недоступна.' }}</p>
+        <button class="btn btn-ghost btn-sm" type="button" (click)="order.reload()">Обновить историю</button>
+      }
       <ol class="hist">
         @for (h of o.history; track $index) { <li><span class="muted hist-time">{{ time(h.at) }}</span>{{ h.text }}</li> }
       </ol>
     </section>
   </div>
-  <span class="note">Просмотр без действий: отмена, перенос и возврат в первую версию не входят.</span>
+  @if (canChange(o)) {
+    <div class="cluster">
+      <a class="btn btn-ghost" routerLink="/admin/today" [queryParams]="{ move: o.id }">Перенести бронь</a>
+      <button class="btn btn-ghost" type="button" (click)="cancellation.set(!cancellation())" [disabled]="saving()">Отменить бронь</button>
+    </div>
+    @if (cancellation()) {
+      <form class="card admin" (ngSubmit)="cancelBooking(o)">
+        <label class="fl">Причина отмены<input class="sel" name="reason" maxlength="500" required [(ngModel)]="reason"></label>
+        <span class="note">После подтверждения места или время снова станут доступны.</span>
+        <button class="btn btn-primary" type="submit" [disabled]="saving() || !reason.trim()">Подтвердить отмену</button>
+      </form>
+    }
+  }
+  @if (actionError()) {
+    <p role="alert">{{ actionError() }}</p>
+    <button class="btn btn-ghost btn-sm" type="button" (click)="order.reload()">Обновить заказ</button>
+  }
+  @if (actionDone()) { <p role="status">Бронь отменена. Ресурсы освобождены.</p> }
 } @else {
   <span class="note">Загружаем заказ…</span>
 }

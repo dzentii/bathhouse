@@ -1,36 +1,65 @@
 package booking
 
 import (
-	"errors"
+	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"banya.local/backend/internal/platform"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
-func TestPaymentSummaryUnavailableIsExplicit(t *testing.T) {
-	for _, status := range []int{503, 200} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
+func TestLatestPaymentAttempts(t *testing.T) {
+	orderID := uuid.NewString()
+	for _, tt := range []struct {
+		name        string
+		status      int
+		body        string
+		unavailable bool
+	}{
+		{name: "upstream unavailable", status: 503, body: `{"items":{}}`, unavailable: true},
+		{name: "malformed response", status: 200, body: "invalid upstream response", unavailable: true},
+		{name: "missing attempts", status: 200, body: `{}`, unavailable: true},
+		{name: "unexpected order", status: 200, body: `{"items":{"unrequested":{}}}`, unavailable: true},
+		{name: "invalid payment ID", status: 200, body: `{"items":{"` + orderID + `":{"order_id":"` + orderID + `","id":"invalid","status":"pending"}}}`, unavailable: true},
+		{name: "no attempts", status: 200, body: `{"items":{}}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/internal/order-payment-summaries" {
-					t.Error("unexpected internal path")
+				if r.URL.Path != "/internal/order-payment-summaries" || r.Header.Get("X-Internal-Key") != "unit-internal-key" {
+					t.Error("unexpected internal request")
 				}
-				if r.Header.Get("X-Internal-Key") != "unit-internal-key" {
-					t.Error("missing internal authorization")
-				}
-				w.WriteHeader(status)
-				_, _ = w.Write([]byte("invalid upstream response"))
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
 			}))
 			defer server.Close()
 			s := Service{Config: platform.Config{PaymentURL: server.URL, InternalKey: "unit-internal-key"}}
-			err := s.paymentSummaries(httptest.NewRequest("GET", "/api/v1/admin/orders", nil), []Order{{ID: uuid.NewString()}})
-			var api *platform.APIError
-			require.True(t, errors.As(err, &api))
-			require.Equal(t, 503, api.Status)
-			require.NotContains(t, err.Error(), "upstream response")
+			attempts := s.latestPaymentAttempts(context.Background(), []string{orderID})
+			if tt.unavailable {
+				require.Nil(t, attempts)
+			} else {
+				require.NotNil(t, attempts)
+				require.Empty(t, attempts)
+			}
 		})
 	}
+}
+
+func TestLatestPaymentAttemptsTimesOutReadingBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"items":`)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	s := Service{Config: platform.Config{PaymentURL: server.URL}}
+	start := time.Now()
+	require.Nil(t, s.latestPaymentAttempts(context.Background(), []string{uuid.NewString()}))
+	require.Less(t, time.Since(start), 4*time.Second)
 }

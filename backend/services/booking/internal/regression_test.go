@@ -369,6 +369,26 @@ func TestRegressionAdminOrderSummaryQueryCount(t *testing.T) {
 	require.Equal(t, "rejected", orders[0].Payment.Status)
 	require.Equal(t, "pending", orders[1].Payment.Status)
 	t.Logf("100 orders with attempts: %d booking SQL calls", tr.n.Load()-n)
+
+	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unavailable.Close()
+	s.Config.PaymentURL = unavailable.URL
+	n = tr.n.Load()
+	require.NoError(t, s.paymentSummaries(httptest.NewRequest("GET", "/", nil), orders))
+	require.LessOrEqual(t, tr.n.Load()-n, int64(4))
+	for _, o := range orders {
+		require.Equal(t, prototype.Amount, o.Amount)
+		require.Equal(t, "unavailable", o.Payment.Status)
+		require.True(t, o.Payment.AttemptsUnavailable)
+		require.Nil(t, o.Payment.LastAttempt)
+	}
+
+	s.Config.PaymentURL = upstream.URL
+	require.NoError(t, s.paymentSummaries(httptest.NewRequest("GET", "/", nil), orders))
+	require.Equal(t, "none", orders[0].Payment.Status)
+	require.False(t, orders[0].Payment.AttemptsUnavailable)
 }
 
 func TestRegressionHistoryCursorDatabaseCollation(t *testing.T) {

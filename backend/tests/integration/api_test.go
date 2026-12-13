@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -419,7 +420,10 @@ func TestEndToEnd(t *testing.T) {
 
 		require.NotEmpty(t, o.TicketURL)
 		var ticket map[string]any
-		s.call("GET", strings.TrimPrefix(o.TicketURL, s.base), "", "", nil, 200, &ticket)
+		ticketURL, err := url.Parse(o.TicketURL)
+		require.NoError(t, err)
+		require.NotEmpty(t, ticketURL.Path)
+		s.call("GET", ticketURL.RequestURI(), "", "", nil, 200, &ticket)
 		require.Equal(t, true, ticket["test_mode"])
 		require.NotContains(t, ticket, "buyer")
 		s.call("GET", "/api/v1/tickets/"+strings.Repeat("0", 64), "", "", nil, 404, nil)

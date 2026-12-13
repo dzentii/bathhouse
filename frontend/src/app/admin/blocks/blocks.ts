@@ -30,6 +30,7 @@ export class AdminBlocksPage {
   readonly error = signal<string | null>(null);
   readonly done = signal<string | null>(null);
   reason = '';
+  private lastOperation?: { signature: string; key: string };
 
   readonly departments = computed(() => ((this.catalog.hasValue() ? this.catalog.value() : undefined) ?? []).find((c) => c.banya.id === this.banyaId())?.departments.filter((d) => d.mode === 'session') ?? []);
   readonly dates = rxResource({ params: () => this.departmentId() || undefined, stream: ({ params }) => this.api.getSaleDates(params) });
@@ -76,8 +77,12 @@ export class AdminBlocksPage {
     this.error.set(null);
     this.done.set(null);
     const seats = this.sorted();
-    this.api.adminSetBlock(this.auth.token, this.departmentId(), this.date(), this.sessionId(), seats, block, this.reason.trim(), uuidv4()).subscribe({
+    const reason = block ? this.reason.trim() : '';
+    const signature = JSON.stringify([this.departmentId(), this.sessionId(), seats, block, reason]);
+    if (this.lastOperation?.signature !== signature) this.lastOperation = { signature, key: uuidv4() };
+    this.api.adminSetBlock(this.auth.token, this.departmentId(), this.date(), this.sessionId(), seats, block, reason, this.lastOperation.key).subscribe({
       next: () => {
+        this.lastOperation = undefined;
         this.busy.set(false);
         this.done.set(block ? `Места ${seats.join(', ')} закрыты для продажи.` : `Блокировка мест ${seats.join(', ')} снята.`);
         this.picked.set([]);

@@ -81,7 +81,7 @@ func (s *Service) searchOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args = append(args, in.Limit, in.Offset)
-	rows, err := s.DB.Query(r.Context(), "SELECT o.id::text FROM orders o JOIN departments d ON d.id=o.department_id"+where+fmt.Sprintf(" ORDER BY o.created_at DESC,o.id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
+	rows, err := s.DB.Query(r.Context(), "SELECT o.id::text,o.staff_actor_id::text FROM orders o JOIN departments d ON d.id=o.department_id"+where+fmt.Sprintf(" ORDER BY o.created_at DESC,o.id DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
 	if err != nil {
 		platform.Fail(w, err)
 		return
@@ -89,7 +89,7 @@ func (s *Service) searchOrders(w http.ResponseWriter, r *http.Request) {
 	items := []Order{}
 	for rows.Next() {
 		var o Order
-		if err = rows.Scan(&o.ID); err != nil {
+		if err = rows.Scan(&o.ID, &o.StaffActorID); err != nil {
 			rows.Close()
 			platform.Fail(w, err)
 			return

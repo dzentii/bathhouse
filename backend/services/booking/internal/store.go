@@ -42,11 +42,11 @@ func department(ctx context.Context, db queryer, id string, lock bool) (Departme
 	return d, err
 }
 
-const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp()"
+const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text"
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var o Order
-	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime)
+	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -71,7 +71,7 @@ func (s *Service) decorate(o *Order) {
 	}
 }
 func authorize(o Order, token string) error {
-	if !o.ServerTime.Before(o.AccessExpiresAt) || len(token) != 64 || !platform.Equal(o.AccessHash, platform.Hash(token)) {
+	if o.StaffActorID != nil || !o.ServerTime.Before(o.AccessExpiresAt) || len(token) != 64 || !platform.Equal(o.AccessHash, platform.Hash(token)) {
 		return platform.Err(404, "not_found", "Заказ не найден")
 	}
 	return nil
@@ -264,4 +264,43 @@ func availability(ctx context.Context, db queryer, d Department, start, end time
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func requireAvailable(ctx context.Context, tx pgx.Tx, d Department, sel Selection) error {
+	states, err := availability(ctx, tx, d, sel.StartsAt, spanEnd(d, sel))
+	if err != nil {
+		return err
+	}
+	free := make(map[string]bool, len(states))
+	for _, resource := range states {
+		free[resource.ID] = resource.State == "free"
+	}
+	var unavailable []string
+	for _, id := range sel.ResourceIDs {
+		if !free[id] {
+			unavailable = append(unavailable, id)
+		}
+	}
+	if len(unavailable) > 0 {
+		return &platform.APIError{
+			Status:  http.StatusConflict,
+			Code:    "resource_unavailable",
+			Message: "Часть выбора недоступна; ни один ресурс не удержан",
+			Details: &platform.ErrorDetails{ResourceIDs: unavailable},
+		}
+	}
+	return nil
+}
+
+func allocateOrder(ctx context.Context, tx pgx.Tx, d Department, id string, sel Selection) error {
+	for _, resource := range sel.ResourceIDs {
+		_, err := tx.Exec(ctx, `INSERT INTO allocations(order_id,resource_id,span)
+			VALUES($1,$2,tstzrange($3,$4,'[)'))
+			ON CONFLICT (order_id,resource_id) DO UPDATE SET span=EXCLUDED.span,active=true`,
+			id, resource, sel.StartsAt, spanEnd(d, sel))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

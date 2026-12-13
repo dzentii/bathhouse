@@ -34,3 +34,5 @@ Thumbs.db
 *.local
 *.secret
 secrets/
+
+PROJECT_CONTEXT.md

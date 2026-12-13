@@ -82,6 +82,8 @@ export interface WPriceLine { description: string; tariff_id: string; minutes: n
 export interface WQuote {
   department_id: string;
   bath_id: number;
+  bath_name: string;
+  bath_address: string;
   department_name: string;
   mode: string;
   starts_at: string;
@@ -95,9 +97,14 @@ export interface WQuote {
 }
 
 export type WOrderStatus = 'draft' | 'held' | 'confirmed' | 'released' | 'expired';
-export interface WPaymentSummary { status: 'none' | 'pending' | 'accepted' | 'declined' | 'rejected'; paid_kopecks: number }
+export interface WPaymentSummary {
+  status: 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
+  paid_kopecks: number;
+  attempts_unavailable?: true;
+}
 export interface WOrder {
   id: string;
+  booking_source?: 'web' | 'phone' | 'front_desk';
   department_id: string;
   status: WOrderStatus;
   selection: WSelection;
@@ -124,7 +131,7 @@ export interface WTicket { order_id: string; status: 'confirmed'; paid_at: strin
 export interface WSession { access_token: string; csrf_token: string; expires_at: string }
 export interface WProfile { employee: { username: string; display_name: string; role: 'owner' | 'admin' } }
 
-export interface WHistoryEntry { id: string; source: string; action: string; created_at: string }
+export interface WHistoryEntry { id: string; source: string; action: string; created_at: string; details?: { reason?: string } }
 
 export interface WBlock { id: string; department_id: string; resource_ids: string[]; starts_at: string; ends_at: string; reason: string; version: number; active: boolean }
 

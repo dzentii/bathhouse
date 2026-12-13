@@ -134,6 +134,63 @@ func TestAnalystBackendReview(t *testing.T) {
 		require.NoError(t, errs[1])
 		require.ElementsMatch(t, []int{200, 409}, codes)
 	})
+	t.Run("release_selection_across_two_blocks", func(t *testing.T) {
+		s.t = t
+		dep := reviewDepartment(s, "session")
+		sel := s.find(dep.ID, 2)
+		mid := sel.StartsAt.Add(30 * time.Minute)
+		s.call("POST", "/api/v1/admin/resource-blocks", s.admin, "", map[string]any{
+			"department_id": dep.ID, "resource_ids": sel.ResourceIDs, "starts_at": sel.StartsAt.Add(-time.Hour), "ends_at": mid, "reason": "first block",
+		}, 201, nil)
+		s.call("POST", "/api/v1/admin/resource-blocks", s.admin, "", map[string]any{
+			"department_id": dep.ID, "resource_ids": sel.ResourceIDs[:1], "starts_at": mid, "ends_at": sel.EndsAt.Add(time.Hour), "reason": "second block",
+		}, 201, nil)
+		path := "/api/v1/admin/resource-blocks/release"
+		body := map[string]any{
+			"department_id": dep.ID, "resource_ids": []string{sel.ResourceIDs[0], "unknown"}, "starts_at": sel.StartsAt, "ends_at": sel.EndsAt,
+		}
+		s.call("POST", path, "", "", body, 401, nil)
+		s.call("POST", path, s.admin, "", body, 400, nil)
+		body["resource_ids"] = sel.ResourceIDs[:1]
+		key := uuid.NewString()
+		var result struct {
+			ReleasedBlocks int `json:"released_blocks"`
+		}
+		s.call("POST", path, s.admin, key, body, 200, &result)
+		require.Equal(t, 2, result.ReleasedBlocks)
+		s.call("POST", path, s.admin, key, body, 200, &result)
+		require.Equal(t, 2, result.ReleasedBlocks)
+		s.call("POST", path, s.admin, "", body, 200, &result)
+		require.Zero(t, result.ReleasedBlocks)
+		for _, check := range []struct {
+			resource string
+			at       time.Time
+			want     int
+		}{
+			{sel.ResourceIDs[0], sel.StartsAt.Add(-time.Second), 1},
+			{sel.ResourceIDs[0], sel.StartsAt, 0},
+			{sel.ResourceIDs[0], mid, 0},
+			{sel.ResourceIDs[0], sel.EndsAt, 1},
+			{sel.ResourceIDs[1], sel.StartsAt, 1},
+		} {
+			var n int
+			require.NoError(t, s.db.QueryRow(context.Background(), "SELECT count(*) FROM resource_blocks WHERE active AND department_id=$1 AND $2=ANY(resource_ids) AND starts_at<=$3 AND ends_at>$3", dep.ID, check.resource, check.at).Scan(&n))
+			require.Equal(t, check.want, n)
+		}
+		var filtered struct {
+			Items []order `json:"items"`
+		}
+		created := s.create(selection{
+			DepartmentID: dep.ID,
+			ResourceIDs:  sel.ResourceIDs[:1],
+			StartsAt:     sel.StartsAt,
+			EndsAt:       sel.EndsAt,
+			Guests:       []map[string]any{{"category": "adult", "count": 1}},
+		})
+		s.call("GET", fmt.Sprintf("/api/v1/admin/orders?bath_id=%d", dep.BathID), s.admin, "", nil, 200, &filtered)
+		require.Len(t, filtered.Items, 1)
+		require.Equal(t, created.Order.ID, filtered.Items[0].ID)
+	})
 	t.Run("sauna_minutes_snapshot_and_pagination", func(t *testing.T) {
 		s.t = t
 		dep := reviewDepartment(s, "sauna")

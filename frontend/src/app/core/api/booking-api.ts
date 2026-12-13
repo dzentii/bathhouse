@@ -1,8 +1,8 @@
 import { Observable } from 'rxjs';
 import {
-  AdminOrderFilter, AdminSeatState, Banya, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
+  AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, Banya, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
   DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderView, ProfilePatch, Quote, SaunaDay, ScheduleException, Selection, SessionAvailability, SessionSlot,
-  TariffRule, TestPaymentOutcome, WeekScheduleDay,
+  StaffBookingChannel, TariffRule, TestPaymentOutcome, WeekScheduleDay,
 } from '../models';
 
 /**
@@ -30,7 +30,7 @@ export abstract class BookingApi {
   abstract getSaleDates(departmentId: string): Observable<DateAvailability[]>;
   abstract getSessions(departmentId: string, date: string): Observable<SessionSlot[]>;
   abstract getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability>;
-  abstract getSaunaDay(departmentId: string, date: string): Observable<SaunaDay>;
+  abstract getSaunaDay(departmentId: string, date: string, hours?: number): Observable<SaunaDay>;
 
   // Расчёт, удержание, оплата
   abstract quote(selection: Selection, guests: Guests): Observable<Quote>;
@@ -57,8 +57,12 @@ export abstract class BookingApi {
   // Администратор
   abstract adminLogin(login: string, password: string): Observable<{ token: string; name: string }>;
   abstract adminLogout(token: string): Observable<void>;
-  abstract adminOrders(token: string, filter: AdminOrderFilter): Observable<OrderView[]>;
+  abstract adminOrders(token: string, filter: AdminOrderFilter): Observable<AdminOrdersResult>;
   abstract adminOrder(token: string, orderId: string): Observable<OrderView>;
+  abstract adminOccupancy(token: string, departmentId: string, date: string, offset: number): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }>;
+  abstract createStaffBooking(token: string, selection: Selection, guests: Guests, buyer: Buyer, channel: StaffBookingChannel, amount: number, key: string): Observable<OrderView>;
+  abstract rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView>;
+  abstract cancelStaffBooking(token: string, order: OrderView, reason: string, key: string): Observable<OrderView>;
   abstract adminWeekSchedule(token: string, departmentId: string, weekStart: string): Observable<{ days: WeekScheduleDay[]; exceptions: ScheduleException[] }>;
   abstract adminCancelSession(token: string, departmentId: string, date: string, sessionId: string, idempotencyKey: string): Observable<void>;
   abstract adminTariffs(token: string, departmentId: string): Observable<TariffRule[]>;

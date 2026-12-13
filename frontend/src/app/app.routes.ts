@@ -36,6 +36,7 @@ export const routes: Routes = [
     loadComponent: () => import('./admin/layout/layout').then((m) => m.AdminLayout),
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'orders' },
+      { path: 'today', loadComponent: () => import('./admin/today/today').then((m) => m.AdminTodayPage), title: 'Сегодня · админка' },
       { path: 'orders', loadComponent: () => import('./admin/orders/orders').then((m) => m.AdminOrdersPage), title: 'Заказы · админка' },
       { path: 'orders/:orderId', loadComponent: () => import('./admin/order/order').then((m) => m.AdminOrderPage), title: 'Заказ · админка' },
       { path: 'schedule', loadComponent: () => import('./admin/schedule/schedule').then((m) => m.AdminSchedulePage), title: 'Расписание · админка' },

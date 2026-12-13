@@ -60,10 +60,10 @@ export interface SessionAvailability {
 }
 
 export interface SaunaDay {
-  open: number;   // час открытия
-  close: number;  // час закрытия (24 = полночь)
-  busy: number[]; // занятые часы, включая перерывы
+  /** Часы аренды, дробная часть соответствует минутам. */
+  duration: number;
   durations: number[];
+  slots: { start: string; end: string; free: boolean }[];
 }
 
 export interface TariffLine { label: string; weekday: string; weekend: string }
@@ -113,9 +113,12 @@ export interface Quote { lines: QuoteLine[]; total: Kopecks; tariffName: string 
 
 /** draft — черновик без удержания (бывает после конфликта при переходе к оплате). */
 export type OrderStatus = 'draft' | 'held' | 'confirmed' | 'declined' | 'expired' | 'released' | 'pending';
+export type StaffBookingChannel = 'phone' | 'front_desk';
 
 export interface OrderView {
   id: string;
+  version?: number;
+  bookingSource?: 'web' | StaffBookingChannel;
   status: OrderStatus;
   banya: Banya;
   department: Department;
@@ -129,9 +132,11 @@ export interface OrderView {
   newTotalConfirmed?: boolean;
   holdExpiresAt?: string; // ISO, задаёт сервер
   paidAt?: string;
+  paymentAttemptsUnavailable?: true;
   createdAt: string;
   ticketToken?: string;
   history: { at: string; text: string }[];
+  historyUnavailable?: 'payment' | 'all';
 }
 
 export interface HoldResult {
@@ -178,7 +183,29 @@ export interface CustomerSession { token: string; profile: CustomerProfile }
 
 /* ---------- Админка ---------- */
 
-export interface AdminOrderFilter { banyaId?: string; departmentId?: string; from?: string; to?: string; status?: OrderStatus }
+export interface AdminOrderFilter {
+  banyaId?: string;
+  departmentId?: string;
+  from?: string;
+  to?: string;
+  phone?: string;
+  orderId?: string;
+  offset: number;
+}
+
+export const ADMIN_ORDER_PAGE_SIZE = 40;
+export interface AdminOrdersResult { items: OrderView[]; hasNext: boolean }
+
+export interface AdminOccupancyItem {
+  id: string;
+  resource_label: string;
+  state: 'held' | 'booked' | 'blocked';
+  starts_at: string;
+  ends_at: string;
+  visit_ends_at?: string;
+  order_id?: string;
+  reason?: string;
+}
 
 export interface WeekScheduleDay {
   date: string;

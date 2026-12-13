@@ -4,20 +4,21 @@ import { Observable, catchError, defer, forkJoin, map, of, shareReplay, switchMa
 import { environment } from '../../../environments/environment';
 import { BookingApi } from './booking-api';
 import {
-  AdminOrderFilter, AdminSeatState, ApiError, Banya, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
+  ADMIN_ORDER_PAGE_SIZE, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, ApiError, Banya, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
   DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderStatus, OrderView, Quote, SaunaDay, ScheduleException,
-  Selection, SessionAvailability, SessionSlot, TariffLine, TariffRule, TestPaymentOutcome, WeekScheduleDay,
+  Selection, SessionAvailability, SessionSlot, StaffBookingChannel, TariffLine, TariffRule, TestPaymentOutcome, WeekScheduleDay,
 } from '../models';
 import { TIME_ZONE, addDays, formatMoney, sortSeats, todayEkb, uuidv4 } from '../format';
 import {
-  WAttempt, WAvailability, WBath, WBlock, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WDepartments, WError, WGuest,
+  WAttempt, WAvailability, WBath, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WDepartments, WError, WGuest,
   WHeldOrder, WHistoryEntry, WLayout, WList, WOrder, WProfile, WQuote, WSelection, WSession, WSlot, WTariff, WTicket,
 } from './wire';
 
 /** Смещение Екатеринбурга: перехода на летнее время нет. */
 const EKB_OFFSET = '+05:00';
 const SESSION_SALE_DAYS = 7;
-const SAUNA_SALE_DAYS = 14;
+// In the last seven days of a month Booking can also open the entire following month.
+const SAUNA_CALENDAR_DAYS = 38;
 const CACHE_MS = 30_000;
 const OPEN_END = '2100-01-01';
 const PRICE_CHANGES = 'sb-price-changes';
@@ -33,7 +34,6 @@ const STRICT_CODEC: HttpParameterCodec = {
   decodeValue: (v) => decodeURIComponent(v),
 };
 
-interface DeptCtx { dept: WDepartment; banya: Banya; department: Department }
 interface PriceChange { previous: number; confirmed: boolean }
 
 /* ---------- Время ---------- */
@@ -194,17 +194,6 @@ export class HttpBookingApi extends BookingApi {
     return this.get<WAvailability>(`/departments/${encodeURIComponent(id)}/availability`, { date, duration_minutes: durationMinutes });
   }
 
-  /** Отделение с баней и моделью интерфейса — для разбора заказов и билетов. */
-  private ctx(deptId: string): Observable<DeptCtx> {
-    return this.cached(`ctx:${deptId}`, () => this.dept(deptId).pipe(
-      switchMap((d) => forkJoin({
-        banya: this.bath(String(d.bath_id)),
-        cfg: d.mode === 'info' ? of(undefined) : this.config(d.id).pipe(catchError(() => of(undefined))),
-        layout: d.mode === 'session' ? this.layout(d.id).pipe(catchError(() => of(undefined))) : of(undefined),
-      }).pipe(map(({ banya, cfg, layout }) => ({ dept: d, banya, department: toDepartment(d, cfg, layout) })))),
-    ));
-  }
-
   /* ---------- Каталог ---------- */
 
   getBanyas(): Observable<Banya[]> { return this.baths(); }
@@ -244,9 +233,16 @@ export class HttpBookingApi extends BookingApi {
   getSaleDates(departmentId: string): Observable<DateAvailability[]> {
     return this.dept(departmentId).pipe(switchMap((d) => {
       const from = todayEkb();
-      const to = addDays(from, (d.mode === 'sauna' ? SAUNA_SALE_DAYS : SESSION_SALE_DAYS) - 1);
-      return this.get<WCalendar>(`/departments/${encodeURIComponent(departmentId)}/availability-calendar`, { from, to });
-    }), map((c) => c.items.map((i) => ({ date: i.date, hasSessions: i.status === 'available' }))));
+      const path = `/departments/${encodeURIComponent(departmentId)}/availability-calendar`;
+      const page = (first: number, last: number) => this.get<WCalendar>(path, { from: addDays(from, first), to: addDays(from, last) });
+      return d.mode === 'sauna'
+        ? page(0, 30).pipe(switchMap((first) => first.items.at(-1)?.status === 'out_of_sale'
+          ? of([first])
+          : page(31, SAUNA_CALENDAR_DAYS - 1).pipe(map((last) => [first, last]))))
+        : page(0, SESSION_SALE_DAYS - 1).pipe(map((p) => [p]));
+    }), map((pages) => pages.flatMap((p) => p.items)
+      .filter((i) => i.status !== 'out_of_sale')
+      .map((i) => ({ date: i.date, hasSessions: i.status === 'available' }))));
   }
 
   getSessions(departmentId: string, date: string): Observable<SessionSlot[]> {
@@ -280,23 +276,24 @@ export class HttpBookingApi extends BookingApi {
     }));
   }
 
-  getSaunaDay(departmentId: string, date: string): Observable<SaunaDay> {
+  getSaunaDay(departmentId: string, date: string, hours?: number): Observable<SaunaDay> {
     return this.config(departmentId).pipe(switchMap((cfg) => {
       const slots = cfg.schedule.exceptions[date] ?? cfg.schedule.week[String(weekday(date))] ?? [];
-      if (!slots.length) return of({ open: 0, close: 0, busy: [], durations: [] });
-      const open = Math.floor(Math.min(...slots.map((s) => minutesOf(s.start))) / 60);
-      const close = Math.ceil(Math.max(...slots.map(slotEnd)) / 60);
-      const step = Math.max(60, Math.ceil((cfg.duration_step_minutes || 60) / 60) * 60);
-      const min = Math.max(60, cfg.min_duration_minutes || 60);
-      const durations: number[] = [];
-      for (let m = min; m <= (close - open) * 60; m += step) durations.push(m / 60);
-      // Час свободен, если с него можно начать минимальную аренду (сервер учитывает перерыв после брони).
-      return this.availability(departmentId, date, 60).pipe(map((a) => {
-        const freeStarts = new Set(a.items.filter((i) => i.resources.some((r) => r.state === 'free')).map((i) => ekb(i.starts_at).time));
-        const busy: number[] = [];
-        for (let h = open; h < close; h++) if (!freeStarts.has(hm(h * 60))) busy.push(h);
-        return { open, close, busy, durations };
-      }));
+      const maximum = Math.min(1440, Math.max(0, ...slots.map((s) => slotEnd(s) - minutesOf(s.start))));
+      const minutes: number[] = [];
+      for (let m = cfg.min_duration_minutes; m <= maximum; m += cfg.duration_step_minutes) minutes.push(m);
+      const requested = Math.round((hours ?? 0) * 60);
+      const duration = minutes.includes(requested) ? requested : minutes[0];
+      if (duration === undefined) return of({ duration: 0, durations: [], slots: [] });
+      return this.availability(departmentId, date, duration).pipe(map((a) => ({
+        duration: duration / 60,
+        durations: minutes.map((m) => m / 60),
+        slots: a.items.map((i) => ({
+          start: ekb(i.starts_at).time,
+          end: ekb(i.ends_at).time,
+          free: i.resources.some((r) => r.state === 'free'),
+        })),
+      })));
     }));
   }
 
@@ -315,7 +312,7 @@ export class HttpBookingApi extends BookingApi {
         const start = minutesOf(sel.start);
         const room = layout.resources.find((r) => r.active !== false) ?? layout.resources[0];
         if (!room) throw { code: 'not_found', message: 'Сауна не найдена.' } satisfies ApiError;
-        return { department_id: sel.departmentId, resource_ids: [room.id], starts_at: ekbIso(sel.date, start), ends_at: ekbIso(sel.date, start + sel.hours * 60), guests: g };
+        return { department_id: sel.departmentId, resource_ids: [room.id], starts_at: ekbIso(sel.date, start), ends_at: ekbIso(sel.date, start + Math.round(sel.hours * 60)), guests: g };
       }));
     });
   }
@@ -332,7 +329,7 @@ export class HttpBookingApi extends BookingApi {
       // Тот же ключ и то же тело при повторе вернут уже созданный черновик, а не второй заказ.
       switchMap((s) => this.send<WCreatedOrder>('POST', '/orders', { selection: s, buyer }, { key: idempotencyKey })),
       switchMap((created) => this.send<WHeldOrder>('POST', `/orders/${created.order.id}/hold`, {}, { token: created.order_token, key: uuidv4() }).pipe(
-        switchMap((held) => {
+        map((held) => {
           if (held.order.amount_kopecks !== expectedTotal || held.price_changed) this.savePriceChange(held.order.id, { previous: expectedTotal, confirmed: false });
           return this.view(held.order);
         }),
@@ -363,7 +360,7 @@ export class HttpBookingApi extends BookingApi {
   getOrder(orderId: string, accessToken: string): Observable<OrderView> {
     return this.get<WOrder>(`/orders/${encodeURIComponent(orderId)}`, undefined, accessToken).pipe(
       catchError((e: ApiError) => throwError(() => (e.code === 'unauthorized' ? { code: 'not_found', message: 'Оформление не найдено или доступ к нему истёк.' } : e))),
-      switchMap((o) => this.view(o)),
+      map((o) => this.view(o)),
     );
   }
 
@@ -413,19 +410,18 @@ export class HttpBookingApi extends BookingApi {
   /** Принятая оплата подтверждает заказ асинхронно — ждём статус confirmed. */
   private waitConfirmed(orderId: string, token: string, tries = 15): Observable<OrderView> {
     return this.get<WOrder>(`/orders/${orderId}`, undefined, token).pipe(switchMap((o) => {
-      if (o.status !== 'held' && o.status !== 'draft') return this.view(o);
+      if (o.status !== 'held' && o.status !== 'draft') return of(this.view(o));
       if (tries <= 0) return throwError(() => ({ code: 'network', message: 'Подтверждение заказа ещё не получено.' } satisfies ApiError));
       return timer(1000).pipe(switchMap(() => this.waitConfirmed(orderId, token, tries - 1)));
     }));
   }
 
   getTicket(ticketToken: string): Observable<OrderView> {
-    return this.get<WTicket>(`/tickets/${encodeURIComponent(ticketToken)}`).pipe(switchMap((t) => this.ctx(t.visit.department_id).pipe(map((c): OrderView => ({
+    return this.get<WTicket>(`/tickets/${encodeURIComponent(ticketToken)}`).pipe(map((t): OrderView => ({
       id: t.order_id,
       status: 'confirmed',
-      banya: c.banya,
-      department: c.department,
-      selection: toSelection(t.visit, c),
+      ...visitDetails(t.visit),
+      selection: toSelection(t.visit),
       guests: fromWireGuests(t.visit.guests),
       buyer: { name: '', phone: '' },
       quote: toQuote(t.visit),
@@ -433,11 +429,11 @@ export class HttpBookingApi extends BookingApi {
       createdAt: t.paid_at,
       ticketToken,
       history: [],
-    })))));
+    })));
   }
 
-  private view(o: WOrder, status?: OrderStatus): Observable<OrderView> {
-    return this.ctx(o.department_id).pipe(map((c) => toOrderView(o, c, this.priceChanges()[o.id], status)));
+  private view(o: WOrder, status?: OrderStatus): OrderView {
+    return toOrderView(o, status ? undefined : this.priceChanges()[o.id], status);
   }
 
   private priceChanges(): Record<string, PriceChange> {
@@ -475,29 +471,70 @@ export class HttpBookingApi extends BookingApi {
     return this.send<void>('DELETE', '/admin/sessions/current', undefined, { token }).pipe(catchError(() => of(undefined)));
   }
 
-  adminOrders(token: string, filter: AdminOrderFilter): Observable<OrderView[]> {
+  adminOrders(token: string, filter: AdminOrderFilter): Observable<AdminOrdersResult> {
     const params = {
-      limit: 100,
+      limit: ADMIN_ORDER_PAGE_SIZE + 1,
+      offset: filter.offset,
+      bath_id: filter.banyaId ? Number(filter.banyaId) : undefined,
       department_id: filter.departmentId,
       from: filter.from ? ekbIso(filter.from, 0) : undefined,
       until: filter.to ? ekbIso(addDays(filter.to, 1), 0) : undefined,
     };
-    return this.get<WList<WOrder>>('/admin/orders', params, token).pipe(
-      switchMap((r) => (r.items.length ? forkJoin(r.items.map((o) => this.view(o, adminStatus(o)))) : of([]))),
-      map((list) => list.filter((o) => !filter.banyaId || o.banya.id === filter.banyaId)
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))),
-    );
+    const orders = filter.phone || filter.orderId
+      ? this.send<WList<WOrder>>('POST', '/admin/orders/search',
+        { ...params, order_id: filter.orderId, phone: filter.phone }, { token, key: uuidv4() })
+      : this.get<WList<WOrder>>('/admin/orders', params, token);
+    return orders.pipe(map((r) => ({
+      items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE).map((o) => this.view(o, adminStatus(o))),
+      hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && filter.offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
+    })));
   }
 
   adminOrder(token: string, orderId: string): Observable<OrderView> {
     const id = encodeURIComponent(orderId);
+    type History = { items: WHistoryEntry[]; payment_history_unavailable?: true; unavailable?: true };
     return forkJoin({
       o: this.get<WOrder>(`/admin/orders/${id}`, undefined, token),
-      h: this.get<{ items: WHistoryEntry[] }>(`/admin/orders/${id}/history`, { limit: 100 }, token).pipe(catchError(() => of({ items: [] }))),
-    }).pipe(switchMap(({ o, h }) => this.view(o, adminStatus(o)).pipe(map((v) => ({
-      ...v,
+      h: this.get<History>(`/admin/orders/${id}/history`, { limit: 100 }, token)
+        .pipe(catchError(() => of<History>({ items: [], unavailable: true }))),
+    }).pipe(map(({ o, h }) => ({
+      ...this.view(o, adminStatus(o)),
       history: [...h.items].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).map((x) => ({ at: x.created_at, text: historyText(x) })),
-    })))));
+      historyUnavailable: h.unavailable ? 'all' : h.payment_history_unavailable ? 'payment' : undefined,
+    })));
+  }
+
+  adminOccupancy(token: string, departmentId: string, date: string, offset: number): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }> {
+    return this.get<WList<AdminOccupancyItem>>(`/admin/departments/${encodeURIComponent(departmentId)}/occupancy`, {
+      from: ekbIso(date, 0), until: ekbIso(addDays(date, 1), 0), limit: ADMIN_ORDER_PAGE_SIZE + 1, offset,
+    }, token).pipe(map((r) => ({
+      items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE),
+      hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
+    })));
+  }
+
+  createStaffBooking(token: string, selection: Selection, guests: Guests, buyer: Buyer, channel: StaffBookingChannel, amount: number, key: string): Observable<OrderView> {
+    return this.toWireSelection(selection, guests).pipe(
+      switchMap((s) => this.send<WOrder>('POST', '/admin/orders/staff-bookings', {
+        selection: s, buyer, channel, expected_amount_kopecks: amount,
+      }, { token, key })),
+      map((o) => this.view(o, adminStatus(o))),
+    );
+  }
+
+  rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView> {
+    return this.toWireSelection(selection, order.guests).pipe(
+      switchMap(({ resource_ids, starts_at, ends_at }) => this.send<WOrder>('POST', `/admin/orders/${encodeURIComponent(order.id)}/reschedule`, {
+        version: order.version, reason, placement: { resource_ids, starts_at, ends_at, expected_amount_kopecks: amount },
+      }, { token, key })),
+      map((o) => this.view(o, adminStatus(o))),
+    );
+  }
+
+  cancelStaffBooking(token: string, order: OrderView, reason: string, key: string): Observable<OrderView> {
+    return this.send<WOrder>('POST', `/admin/orders/${encodeURIComponent(order.id)}/cancel`, {
+      version: order.version, reason,
+    }, { token, key }).pipe(map((o) => this.view(o, adminStatus(o))));
   }
 
   private adminConfig(token: string, departmentId: string, kind: 'schedules' | 'tariffs'): Observable<WConfig> {
@@ -544,7 +581,7 @@ export class HttpBookingApi extends BookingApi {
         version: cfg.schedule_version,
         schedule: { ...s, exceptions: { ...s.exceptions, [date]: next } },
       }, { token, key: idempotencyKey });
-    }), map(() => { this.invalidate(`cfg:${departmentId}`); this.invalidate(`ctx:${departmentId}`); }));
+    }), map(() => { this.invalidate(`cfg:${departmentId}`); }));
   }
 
   adminTariffs(token: string, departmentId: string): Observable<TariffRule[]> {
@@ -559,7 +596,6 @@ export class HttpBookingApi extends BookingApi {
         version: cfg.tariff_version, tariffs: { rules: plan.rules },
       }, { token, key: idempotencyKey }).pipe(map((): TariffRule => {
         this.invalidate(`cfg:${rule.departmentId}`);
-        this.invalidate(`ctx:${rule.departmentId}`);
         return { ...rule, id: plan.highlight };
       }));
     }));
@@ -583,23 +619,15 @@ export class HttpBookingApi extends BookingApi {
   adminSetBlock(token: string, departmentId: string, date: string, sessionId: string, seats: string[], block: boolean, reason: string, idempotencyKey: string): Observable<void> {
     const [starts_at, ends_at] = sessionId.split('|');
     return this.layout(departmentId).pipe(switchMap((layout) => {
-      const ids = seats.map((l) => layout.resources.find((r) => r.label === l)?.id).filter((x): x is string => !!x);
-      if (block) {
-        return this.send<WBlock>('POST', '/admin/resource-blocks', {
-          department_id: departmentId, resource_ids: ids, starts_at, ends_at, reason: reason || 'Закрыто администратором',
-        }, { token, key: idempotencyKey }).pipe(map(() => undefined));
+      const ids = seats.map((l) => layout.resources.find((r) => r.label === l && r.active !== false)?.id);
+      if (!ids.length || ids.some((id) => !id)) {
+        return throwError(() => ({ code: 'conflict', message: 'Список мест изменился. Обновите сеанс и выберите места заново.' } satisfies ApiError));
       }
-      // Снятие: удаляем действующие блокировки этих мест, пересекающие сеанс.
-      return this.get<WList<WBlock>>('/admin/resource-blocks', { department_id: departmentId, active: true, from: starts_at, until: ends_at, limit: 100 }, token).pipe(
-        switchMap((r) => {
-          // Сервер отдаёт время в UTC (…Z), поэтому сравниваем моменты, а не строки.
-          const [s0, e0] = [Date.parse(starts_at), Date.parse(ends_at)];
-          const hits = r.items.filter((b) => b.active && b.resource_ids.some((x) => ids.includes(x)) && Date.parse(b.starts_at) < e0 && s0 < Date.parse(b.ends_at));
-          if (!hits.length) return throwError(() => ({ code: 'not_found', message: 'Для выбранных мест нет действующей блокировки.' } satisfies ApiError));
-          return forkJoin(hits.map((b) => this.send<WBlock>('DELETE', `/admin/resource-blocks/${b.id}?version=${b.version}`, undefined, { token })));
-        }),
-        map(() => undefined),
-      );
+      const selection = { department_id: departmentId, resource_ids: ids, starts_at, ends_at };
+      return this.send<unknown>('POST', block ? '/admin/resource-blocks' : '/admin/resource-blocks/release', {
+        ...selection,
+        ...(block ? { reason: reason || 'Закрыто администратором' } : {}),
+      }, { token, key: idempotencyKey }).pipe(map(() => undefined));
     }));
   }
 }
@@ -687,33 +715,56 @@ function toQuote(q: WQuote): Quote {
   };
 }
 
-function toSelection(q: { starts_at: string; ends_at: string; resources: { label: string }[] }, c: DeptCtx): Selection {
+function visitDetails(q: WQuote): { banya: Banya; department: Department } {
+  const banyaId = String(q.bath_id);
+  return {
+    banya: {
+      id: banyaId,
+      name: q.bath_name,
+      address: q.bath_address,
+      shortAddress: q.bath_address.replace(/^[^,]*Екатеринбург,\s*/, ''),
+      description: '',
+    },
+    department: {
+      id: q.department_id,
+      banyaId,
+      name: q.department_name,
+      mode: q.mode === 'sauna' ? 'sauna' : 'session',
+      description: '',
+      tags: [],
+      rules: [],
+    },
+  };
+}
+
+function toSelection(q: WQuote): Selection {
   const s = ekb(q.starts_at), e = ekb(q.ends_at);
-  const base = { banyaId: c.banya.id, departmentId: c.dept.id, date: s.date, start: s.time, end: e.time };
-  if (c.dept.mode === 'sauna') {
-    return { kind: 'sauna', ...base, hours: Math.round((Date.parse(q.ends_at) - Date.parse(q.starts_at)) / 3_600_000) };
+  const base = { banyaId: String(q.bath_id), departmentId: q.department_id, date: s.date, start: s.time, end: e.time };
+  if (q.mode === 'sauna') {
+    return { kind: 'sauna', ...base, hours: (Date.parse(q.ends_at) - Date.parse(q.starts_at)) / 3_600_000 };
   }
   return { kind: 'session', ...base, sessionId: `${q.starts_at}|${q.ends_at}`, seats: sortSeats(q.resources.map((r) => r.label)) };
 }
 
-function toOrderView(o: WOrder, c: DeptCtx, change: PriceChange | undefined, status?: OrderStatus): OrderView {
-  const visit = { starts_at: o.selection.starts_at, ends_at: o.selection.ends_at, resources: o.quote.resources };
+function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderStatus): OrderView {
   // Срок удержания пересчитываем по часам сервера: часы устройства могут спешить или отставать.
   const skew = Date.now() - Date.parse(o.server_time);
   const ticket = o.ticket_url ? decodeURIComponent(o.ticket_url.replace(/\/+$/, '').split('/').pop() ?? '') : undefined;
   return {
     id: o.id,
+    version: o.version,
+    bookingSource: o.booking_source,
     status: status ?? publicStatus(o.status),
-    banya: c.banya,
-    department: c.department,
-    selection: toSelection(visit, c),
+    ...visitDetails(o.quote),
+    selection: toSelection(o.quote),
     guests: fromWireGuests(o.selection.guests),
     buyer: { name: o.buyer.name ?? '', phone: o.buyer.phone ?? '' },
     quote: toQuote({ ...o.quote, amount_kopecks: o.amount_kopecks }),
     previousTotal: change && change.previous !== o.amount_kopecks ? change.previous : undefined,
     newTotalConfirmed: change?.confirmed,
     holdExpiresAt: o.expires_at ? new Date(Date.parse(o.expires_at) + skew).toISOString() : undefined,
-    paidAt: o.confirmed_at,
+    paidAt: o.booking_source === 'phone' || o.booking_source === 'front_desk' ? undefined : o.confirmed_at,
+    paymentAttemptsUnavailable: o.payment?.attempts_unavailable,
     createdAt: o.created_at,
     ticketToken: ticket || undefined,
     history: [],
@@ -736,11 +787,15 @@ function historyText(h: WHistoryEntry): string {
     'order.released': 'Удержание снято покупателем',
     'order.expired': 'Удержание истекло',
     'order.confirmed': 'Заказ подтверждён, билет выпущен',
+    'order.staff_confirmed': 'Бронь подтверждена сотрудником',
+    'order.staff_cancelled': 'Бронь отменена сотрудником',
+    'order.staff_rescheduled': 'Бронь перенесена сотрудником',
     'payment.created': 'Создана попытка тестовой оплаты',
     'payment.accepted': 'Тестовая оплата принята',
     'payment.declined': 'Тестовая оплата отклонена',
   };
-  return known[h.action] ?? h.action;
+  const label = known[h.action] ?? h.action;
+  return h.action.startsWith('order.staff_') && h.details?.reason ? `${label}. Причина: ${h.details.reason}` : label;
 }
 
 /* ---------- Админка: тарифы ---------- */

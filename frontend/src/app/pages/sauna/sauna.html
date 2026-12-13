@@ -17,54 +17,55 @@
     <div class="main">
       <section class="card section">
         <span class="label-caps">Дата</span>
-        <div class="cluster">
-          @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) {
+        @if (months().length > 1) {
+          <div class="cluster" role="group" aria-label="Месяц">
+            @for (m of months(); track m) {
+              <button class="chip compact" type="button" [class.on]="shownMonth() === m"
+                      [attr.aria-pressed]="shownMonth() === m" (click)="pickMonth(m)">{{ monthLabel(m) }}</button>
+            }
+          </div>
+        }
+        <div class="cluster" role="group" aria-label="Дата посещения">
+          @for (d of monthDates(); track d.date) {
             <button class="chip compact" type="button" [class.on]="d.date === date()" [disabled]="!d.hasSessions"
                     [attr.aria-pressed]="d.date === date()" (click)="pickDate(d.date)">{{ wd(d.date) }}, {{ dm(d.date) }}</button>
           }
         </div>
-        @if (dates.error()) { <app-load-error (retry)="dates.reload()" /> }
+        @if (dates.error(); as e) { <app-load-error [message]="msg(e)" (retry)="dates.reload()" /> }
+        @else if (dates.isLoading()) { <span class="note">Загружаем даты…</span> }
+        @else if (!monthHasAvailability()) { <span class="note">Доступных дат пока нет.</span> }
+        @else if (!date()) { <span class="note">Выберите дату посещения.</span> }
+      </section>
 
-        <span class="label-caps sub-label">Занятость в этот день</span>
-        @if ((day.hasValue() ? day.value() : undefined); as dv) {
-          <div class="timeline" [style.--cols]="hours().length">
-            @for (h of hours(); track h) {
-              <div class="hcell">
-                <div class="bar" [class.busy]="dv.busy.includes(h)" [class.sel]="inRange(h)" [class.clash]="inRange(h) && dv.busy.includes(h)"></div>
-                <span>{{ h }}</span>
-              </div>
+      @if (date(); as selectedDate) {
+        <section class="card section">
+          <span class="label-caps">Длительность</span>
+          <div class="cluster" role="group" aria-label="Длительность аренды">
+            @for (d of durations(); track d) {
+              <button class="chip compact" type="button" [class.on]="d === hoursCount()"
+                      [attr.aria-pressed]="d === hoursCount()" (click)="duration.set(d)">{{ durationLabel(d) }}</button>
             }
           </div>
-          <div class="legend">
-            <span><span class="lg bar-lg"></span>Свободно</span>
-            <span><span class="lg bar-lg busy"></span>Занято / перерыв</span>
-            <span><span class="lg bar-lg sel"></span>Ваш интервал</span>
-          </div>
-        } @else if (day.error()) {
-          <app-load-error (retry)="day.reload()" />
-        } @else {
-          <span class="note">Загружаем расписание…</span>
-        }
-      </section>
-
-      <section class="card section">
-        <span class="label-caps">Начало</span>
-        <div class="cluster">
-          @for (s of starts(); track s.h) {
-            <button class="chip compact" type="button" [class.on]="s.h === start()" [disabled]="s.busy" [attr.aria-pressed]="s.h === start()" (click)="start.set(s.h)">{{ s.label }}</button>
+          <span class="label-caps">Начало · {{ dm(selectedDate) }}</span>
+          @if (availableDay(); as dv) {
+            <div class="cluster" role="group" aria-label="Начало аренды">
+              @for (s of dv.slots; track s.start) {
+                <button class="chip compact" type="button" [class.on]="s.start === start()" [disabled]="!s.free"
+                        [attr.aria-pressed]="s.start === start()" (click)="start.set(s.start)">{{ s.start }}</button>
+              }
+            </div>
+            @if (!selection()) {
+              <span class="note" role="status">На эту длительность свободного времени нет. Выберите другую длительность или дату.</span>
+            } @else {
+              <span class="note">Кнопки с недоступным временем учитывают брони и перерывы.</span>
+            }
+          } @else if (day.error(); as e) {
+            <app-load-error [message]="msg(e)" (retry)="day.reload()" />
+          } @else {
+            <span class="note" role="status">Проверяем свободное время…</span>
           }
-        </div>
-        <span class="label-caps mt-8">Длительность</span>
-        <div class="cluster">
-          @for (d of (day.hasValue() ? day.value() : undefined)?.durations ?? []; track d) {
-            <button class="chip compact" type="button" [class.on]="d === hoursCount()" [attr.aria-pressed]="d === hoursCount()" (click)="hoursCount.set(d)">{{ d }} ч</button>
-          }
-        </div>
-        @if (conflict(); as c) {
-          <div class="clash-msg" role="alert"><app-icon name="warn" [size]="20" [stroke]="1.8" class="clash-icon" />{{ c }}</div>
-        }
-        <span class="note">Шаг времени, минимальная длительность и перерыв между арендами — на согласовании.</span>
-      </section>
+        </section>
+      }
 
       <section class="card">
         <span class="label-caps">Состав компании</span>
@@ -95,8 +96,8 @@
       <h2 class="price-lg">Аренда сауны</h2>
       <dl class="sum">
         <dt>Дата</dt><dd>{{ date() ? long(date()!) : '—' }}</dd>
-        <dt>Время</dt><dd class="strong">{{ start() != null ? rangeLabel() : '—' }}</dd>
-        <dt>Длительность</dt><dd>{{ hoursCount() }} ч</dd>
+        <dt>Время</dt><dd class="strong">@if (selection(); as s) { {{ s.start }} – {{ s.end }} } @else { — }</dd>
+        <dt>Длительность</dt><dd>{{ selection() ? durationLabel(selection()!.hours) : '—' }}</dd>
         <dt>Гости</dt><dd>{{ guestsLabel() }}</dd>
       </dl>
       @if (q(); as q) {

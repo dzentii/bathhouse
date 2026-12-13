@@ -4,8 +4,8 @@ import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { BookingApi } from '../../core/api/booking-api';
 import { AdminAuth } from '../../core/admin-auth.service';
-import { OrderStatus, OrderView } from '../../core/models';
-import { STATUS_LABEL, addDays, dateLong, guestsText, resourcesText, todayEkb } from '../../core/format';
+import { ADMIN_ORDER_PAGE_SIZE, OrderStatus, OrderView } from '../../core/models';
+import { STATUS_LABEL, dateLong, guestsText, isValidPhone, normalizePhone, resourcesText, todayEkb } from '../../core/format';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Notice } from '../../shared/notice';
 import { LoadError } from '../../shared/load-error';
@@ -26,7 +26,12 @@ export class AdminOrdersPage {
   readonly banyaId = signal('');
   readonly departmentId = signal('');
   readonly from = signal(todayEkb());
-  readonly to = signal(addDays(todayEkb(), 6));
+  readonly to = signal(todayEkb());
+  readonly offset = signal(0);
+  readonly lookup = signal<{ phone?: string; orderId?: string }>({});
+  readonly searching = computed(() => !!(this.lookup().phone || this.lookup().orderId));
+  readonly searchError = signal('');
+  searchText = '';
   readonly status = signal<OrderStatus | 'all'>('all');
 
   readonly departments = computed(() => {
@@ -35,18 +40,60 @@ export class AdminOrdersPage {
   });
 
   readonly orders = rxResource({
-    params: () => ({ banyaId: this.banyaId() || undefined, departmentId: this.departmentId() || undefined, from: this.from() || undefined, to: this.to() || undefined }),
+    params: () => ({
+      banyaId: this.banyaId() || undefined,
+      departmentId: this.departmentId() || undefined,
+      from: this.searching() ? undefined : this.from() || undefined,
+      to: this.searching() ? undefined : this.to() || undefined,
+      ...this.lookup(),
+      offset: this.offset(),
+    }),
     stream: ({ params }) => this.api.adminOrders(this.auth.token, params),
   });
 
+  readonly list = computed(() => this.orders.hasValue() ? this.orders.value().items : []);
+  readonly page = computed(() => this.offset() / ADMIN_ORDER_PAGE_SIZE + 1);
+  readonly hasNext = computed(() => this.orders.hasValue() && this.orders.value().hasNext);
+
   readonly tabs = computed(() => {
-    const list = (this.orders.hasValue() ? this.orders.value() : undefined) ?? [];
+    const list = this.list();
     const keys: (OrderStatus | 'all')[] = ['all', 'confirmed', 'held', 'pending', 'declined', 'expired', 'released', 'draft'];
     return keys.map((k) => ({ key: k, label: k === 'all' ? 'Все' : STATUS_LABEL[k], count: k === 'all' ? list.length : list.filter((o) => o.status === k).length }))
       .filter((t) => t.key === 'all' || t.count > 0 || t.key === this.status());
   });
 
-  readonly rows = computed(() => ((this.orders.hasValue() ? this.orders.value() : undefined) ?? []).filter((o) => this.status() === 'all' || o.status === this.status()));
+  readonly rows = computed(() => this.list().filter((o) => this.status() === 'all' || o.status === this.status()));
+
+  search(): void {
+    const term = this.searchText.trim();
+    this.searchError.set('');
+    if (!term) {
+      this.lookup.set({});
+    } else if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(term)) {
+      this.lookup.set({ orderId: term });
+    } else if (isValidPhone(term)) {
+      this.lookup.set({ phone: normalizePhone(term) });
+    } else {
+      this.searchError.set('Введите номер телефона или полный номер заказа.');
+      return;
+    }
+    this.resetPage();
+  }
+
+  clearSearch(): void {
+    this.searchText = '';
+    this.search();
+  }
+
+  resetPage(): void {
+    this.offset.set(0);
+    this.status.set('all');
+  }
+
+  goPage(delta: number): void {
+    this.offset.update((n) => Math.max(0, n + delta * ADMIN_ORDER_PAGE_SIZE));
+    this.status.set('all');
+  }
 
   label(s: OrderStatus): string { return STATUS_LABEL[s]; }
   long(d: string): string { return dateLong(d); }

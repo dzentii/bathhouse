@@ -28,7 +28,7 @@ for service in ['catalog','booking','payment','identity']:
         table={'catalog':'departments','booking':'resources','payment':'attempts','identity':'admins'}[service]
         assert int(psql(f'SELECT count(*) FROM {table}',name)) >= {'catalog':16,'booking':149,'payment':0,'identity':1}[service]
         if service=='booking':
-            assert psql("SELECT NOT EXISTS(SELECT 1 FROM orders WHERE status='confirmed' AND ticket_hash IS NULL)",name)=='t'
+            assert psql("SELECT NOT EXISTS(SELECT 1 FROM orders WHERE status='confirmed' AND booking_source='web' AND ticket_hash IS NULL)",name)=='t'
         if service in {'catalog','booking','payment'}:
             before=int(psql('SELECT count(*) FROM outbox',name))
             psql('UPDATE outbox SET delivered_at=NULL,next_attempt_at=clock_timestamp()',name)

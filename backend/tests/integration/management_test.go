@@ -112,6 +112,7 @@ type managedBath struct {
 }
 type managedDepartment struct {
 	ID      string `json:"id"`
+	BathID  int    `json:"bath_id"`
 	Version int64  `json:"version"`
 	Sync    string `json:"sync_status"`
 	Error   string `json:"sync_error"`

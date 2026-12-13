@@ -33,6 +33,9 @@ func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(platform.AdminOnly(s.Config), platform.RequireIdempotency(s.Config.InternalKey))
 		r.Get("/api/v1/admin/orders", s.adminOrders)
+		r.Post("/api/v1/admin/orders/staff-bookings", s.createStaffBooking)
+		r.Post("/api/v1/admin/orders/{orderID}/reschedule", s.rescheduleStaffBooking)
+		r.Post("/api/v1/admin/orders/{orderID}/cancel", s.cancelStaffBooking)
 		r.Post("/api/v1/admin/orders/search", s.searchOrders)
 		r.Get("/api/v1/admin/departments/{departmentID}/occupancy", s.occupancy)
 		r.Get("/api/v1/admin/orders/{orderID}", func(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +57,7 @@ func (s *Service) Routes(r chi.Router) {
 		r.Put("/api/v1/admin/tariffs/{departmentID}", s.saveTariffs)
 		r.Get("/api/v1/admin/resource-blocks", s.listBlocks)
 		r.Post("/api/v1/admin/resource-blocks", s.block)
+		r.Post("/api/v1/admin/resource-blocks/release", s.releaseBlockSelection)
 		r.Delete("/api/v1/admin/resource-blocks/{blockID}", s.unblock)
 		r.Post("/api/v1/admin/resource-blocks/{blockID}/release", s.releaseBlock)
 		r.Get("/api/v1/admin/audit", s.auditList)

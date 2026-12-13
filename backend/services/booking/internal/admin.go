@@ -429,6 +429,15 @@ func (s *Service) adminOrders(w http.ResponseWriter, r *http.Request) {
 	if v := r.URL.Query().Get("department_id"); v != "" {
 		add("department_id", v)
 	}
+	if v := r.URL.Query().Get("bath_id"); v != "" {
+		id, err := strconv.Atoi(v)
+		if err != nil || id < 1 || id > 2147483647 {
+			platform.Fail(w, platform.Bad("Некорректный bath_id"))
+			return
+		}
+		args = append(args, id)
+		where += fmt.Sprintf(" AND department_id IN (SELECT id FROM departments WHERE bath_id=$%d)", len(args))
+	}
 	if v := r.URL.Query().Get("status"); v != "" {
 		switch v {
 		case "draft", "held", "confirmed", "released", "expired":
@@ -454,30 +463,26 @@ func (s *Service) adminOrders(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	args = append(args, limit, offset)
-	rows, e := s.DB.Query(r.Context(), "SELECT id::text FROM orders"+where+fmt.Sprintf(" ORDER BY created_at DESC,id LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
+	rows, e := s.DB.Query(r.Context(), "SELECT id::text,staff_actor_id::text FROM orders"+where+fmt.Sprintf(" ORDER BY created_at DESC,id LIMIT $%d OFFSET $%d", len(args)-1, len(args)), args...)
 	if e != nil {
 		platform.Fail(w, e)
 		return
 	}
-	ids := []string{}
+	items := []Order{}
 	for rows.Next() {
-		var id string
-		if e = rows.Scan(&id); e != nil {
+		var o Order
+		if e = rows.Scan(&o.ID, &o.StaffActorID); e != nil {
 			rows.Close()
 			platform.Fail(w, e)
 			return
 		}
-		ids = append(ids, id)
+		items = append(items, o)
 	}
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
 		platform.Fail(w, e)
 		return
-	}
-	items := make([]Order, len(ids))
-	for i, id := range ids {
-		items[i].ID = id
 	}
 	if e = s.paymentSummaries(r, items); e != nil {
 		platform.Fail(w, e)

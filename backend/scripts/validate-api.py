@@ -182,6 +182,26 @@ block = call('PATCH', f'/api/v1/admin/resource-blocks/{block["id"]}', '/api/v1/a
 call('DELETE', f'/api/v1/admin/resource-blocks/{block["id"]}?version={block["version"]}', '/api/v1/admin/resource-blocks/{blockID}', token=admin)
 release_block = call('POST', '/api/v1/admin/resource-blocks', body={'department_id': block_selection['department_id'], 'resource_ids': block_selection['resource_ids'], 'starts_at': block_selection['starts_at'], 'ends_at': block_selection['ends_at'], 'reason': 'Адресное снятие API'}, token=admin, want=201)
 call('POST', f'/api/v1/admin/resource-blocks/{release_block["id"]}/release', '/api/v1/admin/resource-blocks/{blockID}/release', body={'version': release_block['version'], 'resource_ids': release_block['resource_ids'], 'starts_at': release_block['starts_at'], 'ends_at': release_block['ends_at']}, token=admin)
+selection_block_inputs = {k: block_selection[k] for k in ('department_id', 'resource_ids', 'starts_at', 'ends_at')}
+call('POST', '/api/v1/admin/resource-blocks', body={**selection_block_inputs, 'reason': 'Снятие блока в выборе'}, token=admin, want=201)
+assert call('POST', '/api/v1/admin/resource-blocks/release', body=selection_block_inputs, token=admin)['released_blocks'] == 1
+staff_selection = public_free_selection()
+staff_price = call('POST', '/api/v1/quotes', body=staff_selection)
+staff_order = call('POST', '/api/v1/admin/orders/staff-bookings', body={
+    'selection': staff_selection, 'buyer': {'name': 'Ручная проверка API', 'phone': '+79000000043'},
+    'channel': 'front_desk', 'expected_amount_kopecks': staff_price['amount_kopecks'],
+}, token=admin, want=201)
+staff_path = '/api/v1/admin/orders/' + staff_order['id']
+new_selection = public_free_selection()
+new_price = call('POST', '/api/v1/quotes', body=new_selection)
+moved = call('POST', staff_path + '/reschedule', '/api/v1/admin/orders/{orderID}/reschedule', body={
+    'version': staff_order['version'], 'reason': 'Синтетическая проверка переноса',
+    'placement': {**{k: new_selection[k] for k in ('resource_ids', 'starts_at', 'ends_at')}, 'expected_amount_kopecks': new_price['amount_kopecks']},
+}, token=admin)
+cancelled = call('POST', staff_path + '/cancel', '/api/v1/admin/orders/{orderID}/cancel', body={
+    'version': moved['version'], 'reason': 'Синтетическая проверка отмены',
+}, token=admin)
+assert cancelled['status'] == 'released' and cancelled['booking_source'] == 'front_desk' and 'ticket_url' not in cancelled
 info_path = '/api/v1/admin/departments/b2-shower-large/info'
 info_template = '/api/v1/admin/departments/{departmentID}/info'
 info = call('GET', info_path, info_template, token=admin)
