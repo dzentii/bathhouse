@@ -1,0 +1,3 @@
+.bath-list { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.bath-row { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
+.bath-info { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }

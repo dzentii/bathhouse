@@ -1,0 +1,49 @@
+<header class="spread">
+  <h1 class="admin-h1">Бани</h1>
+  @if (!demo) {
+    <a class="btn btn-primary" routerLink="/admin/baths/new">Создать баню</a>
+  }
+</header>
+
+@if (demo) {
+  <p class="note">Управление банями доступно при подключении к серверу.</p>
+} @else if (banyas.error(); as error) {
+  <app-load-error [message]="err(error)" (retry)="banyas.reload()" />
+  @if (page() > 1) {
+    <button class="btn btn-ghost self-start" type="button" (click)="changePage(-1)">Предыдущая страница</button>
+  }
+} @else if (banyas.isLoading()) {
+  <p class="note" role="status">Загружаем бани…</p>
+} @else if (banyas.hasValue()) {
+  <ul class="bath-list">
+    @for (bath of banyas.value().items; track bath.id) {
+      <li class="card admin bath-row">
+        <div class="bath-info">
+          <h2 class="ct">{{ bath.name }}</h2>
+          <span>{{ bath.address }}</span>
+          <div class="cluster">
+            <span class="badge" [class.badge-confirmed]="bath.active" [class.badge-draft]="!bath.active">
+              {{ bath.active ? 'Активна' : 'В архиве' }}
+            </span>
+            @if (bath.syncStatus === 'pending') {
+              <span class="badge badge-pending">Синхронизация</span>
+            } @else if (bath.syncStatus === 'error') {
+              <span class="badge badge-declined">Ошибка синхронизации</span>
+            }
+          </div>
+        </div>
+        <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id]"
+           [attr.aria-label]="'Редактировать: ' + bath.name">Редактировать</a>
+      </li>
+    } @empty {
+      <li class="card admin">На этой странице пока нет бань.</li>
+    }
+  </ul>
+  @if (page() > 1 || banyas.value().hasNext) {
+    <nav class="cluster" aria-label="Страницы списка бань">
+      <button class="btn btn-ghost" type="button" [disabled]="page() === 1" (click)="changePage(-1)">Назад</button>
+      <span>Страница {{ page() }}</span>
+      <button class="btn btn-ghost" type="button" [disabled]="!banyas.value().hasNext" (click)="changePage(1)">Далее</button>
+    </nav>
+  }
+}

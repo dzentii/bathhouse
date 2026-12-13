@@ -1,0 +1,7 @@
+.bath-form { width: min(100%, 680px); }
+.bath-fields { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.bath-fields legend { margin-bottom: 12px; }
+.bath-description { height: auto; min-height: 120px; padding-block: 10px; resize: vertical; }
+.bath-visible { display: flex; align-items: center; gap: 10px; }
+.bath-visible input { accent-color: var(--green); }
+.field-error { margin: 0; color: var(--error-strong); }

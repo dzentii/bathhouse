@@ -1,17 +1,17 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParameterCodec, HttpParams } from '@angular/common/http';
-import { Observable, catchError, defer, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, throwError, timeout, timer, toArray } from 'rxjs';
+import { Observable, catchError, defer, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, tap, throwError, timeout, timer, toArray } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { BookingApi } from './booking-api';
 import {
-  ADMIN_ORDER_PAGE_SIZE, AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, ApiError, Banya, BlockRelease, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
+  ADMIN_BANYA_PAGE_SIZE, ADMIN_ORDER_PAGE_SIZE, AdminBanya, AdminBanyaFields, AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, ApiError, Banya, BlockRelease, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
   DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderStatus, OrderView, PaymentCheck, Quote, ReleaseOutcome, SaunaDay, ScheduleException,
   Selection, SessionAvailability, SessionSlot, StaffBookingChannel, TariffLine, TariffRule, TestPaymentOutcome, WeekScheduleDay,
 } from '../models';
 import { TIME_ZONE, addDays, formatMoney, sortSeats, todayEkb, uuidv4 } from '../format';
 import {
   WAttempt, WAvailability, WBath, WBlock, WBlockRelease, WBlockReleaseRequest, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WDepartments, WEmployee, WError, WGuest,
-  WHeldOrder, WHistoryEntry, WLayout, WList, WOrder, WPaymentRequest, WProfile, WQuote, WSelection, WSession, WSlot, WTariff, WTicket,
+  WHeldOrder, WHistoryEntry, WLayout, WList, WManagedBath, WOrder, WPaymentRequest, WProfile, WQuote, WSelection, WSession, WSlot, WTariff, WTicket,
 } from './wire';
 
 /** Смещение Екатеринбурга: перехода на летнее время нет. */
@@ -545,6 +545,37 @@ export class HttpBookingApi extends BookingApi {
     return this.send<void>('DELETE', '/admin/sessions/current', undefined, { token }).pipe(catchError(() => of(undefined)));
   }
 
+  adminBanyas(token: string, offset: number): Observable<{ items: AdminBanya[]; hasNext: boolean }> {
+    const limit = ADMIN_BANYA_PAGE_SIZE + 1;
+    return this.get<WList<WManagedBath>>('/admin/baths', { limit, offset }, token).pipe(map(({ items }) => ({
+      items: items.slice(0, ADMIN_BANYA_PAGE_SIZE).map(toAdminBanya),
+      hasNext: items.length >= limit && offset + ADMIN_BANYA_PAGE_SIZE <= 10000,
+    })));
+  }
+
+  adminBanya(token: string, id: string): Observable<AdminBanya> {
+    return this.get<WManagedBath>(`/admin/baths/${encodeURIComponent(id)}`, undefined, token).pipe(map(toAdminBanya));
+  }
+
+  adminCreateBanya(token: string, fields: AdminBanyaFields, key: string): Observable<AdminBanya> {
+    return this.saveBanya('POST', '/admin/baths', token, fields, key);
+  }
+
+  adminUpdateBanya(token: string, id: string, version: number, fields: Partial<AdminBanyaFields>, key: string): Observable<AdminBanya> {
+    return this.saveBanya('PATCH', `/admin/baths/${encodeURIComponent(id)}`, token, { ...fields, version }, key);
+  }
+
+  private saveBanya(method: 'POST' | 'PATCH', path: string, token: string, body: unknown, key: string): Observable<AdminBanya> {
+    return this.send<WManagedBath>(method, path, body, { token, key }).pipe(
+      timeout({
+        first: 15_000,
+        with: () => throwError(() => ({ code: 'network', message: 'Сервер не подтвердил сохранение.' } satisfies ApiError)),
+      }),
+      tap(() => this.invalidate('baths')),
+      map(toAdminBanya),
+    );
+  }
+
   adminOrders(token: string, filter: AdminOrderFilter): Observable<AdminOrdersResult> {
     const params = {
       limit: ADMIN_ORDER_PAGE_SIZE + 1,
@@ -798,6 +829,13 @@ export class HttpBookingApi extends BookingApi {
 
 function toBanya(b: WBath): Banya {
   return { id: String(b.id), name: b.name, address: b.address, shortAddress: b.address.replace(/^[^,]*Екатеринбург,\s*/, ''), description: b.description };
+}
+
+function toAdminBanya(b: WManagedBath): AdminBanya {
+  return {
+    id: String(b.id), name: b.name, address: b.address, description: b.description,
+    active: b.active, version: b.version, syncStatus: b.sync_status,
+  };
 }
 
 function toDepartment(d: WDepartment, cfg?: WConfig, layout?: WLayout): Department {

@@ -1,6 +1,6 @@
 import { Observable, of } from 'rxjs';
 import {
-  AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, Banya, BlockRelease, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
+  AdminBanya, AdminBanyaFields, AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, Banya, BlockRelease, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
   DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderView, PaymentCheck, ProfilePatch, Quote, ReleaseOutcome, SaunaDay, ScheduleException, Selection, SessionAvailability, SessionSlot,
   StaffBookingChannel, TariffRule, TestPaymentOutcome, WeekScheduleDay,
 } from '../models';
@@ -69,6 +69,10 @@ export abstract class BookingApi {
   // Администратор
   abstract adminLogin(login: string, password: string): Observable<{ token: string; name: string }>;
   abstract adminLogout(token: string): Observable<void>;
+  abstract adminBanyas(token: string, offset: number): Observable<{ items: AdminBanya[]; hasNext: boolean }>;
+  abstract adminBanya(token: string, id: string): Observable<AdminBanya>;
+  abstract adminCreateBanya(token: string, fields: AdminBanyaFields, key: string): Observable<AdminBanya>;
+  abstract adminUpdateBanya(token: string, id: string, version: number, fields: Partial<AdminBanyaFields>, key: string): Observable<AdminBanya>;
   abstract adminOrders(token: string, filter: AdminOrderFilter): Observable<AdminOrdersResult>;
   abstract adminOrder(token: string, orderId: string): Observable<OrderView>;
   adminHistoryAuthors(_token: string, _actorIds: string[]): Observable<Record<string, string>> { return of({}); }

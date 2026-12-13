@@ -227,6 +227,21 @@ export interface CustomerSession { token: string; profile: CustomerProfile }
 
 /* ---------- Админка ---------- */
 
+export const ADMIN_BANYA_PAGE_SIZE = 20;
+
+export interface AdminBanyaFields {
+  name: string;
+  address: string;
+  description: string;
+  active: boolean;
+}
+
+export interface AdminBanya extends AdminBanyaFields {
+  id: string;
+  version: number;
+  syncStatus: 'ready' | 'pending' | 'error';
+}
+
 export interface AdminOrderFilter {
   banyaId?: string;
   departmentId?: string;

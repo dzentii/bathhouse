@@ -37,6 +37,9 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', redirectTo: 'orders' },
       { path: 'today', loadComponent: () => import('./admin/today/today').then((m) => m.AdminTodayPage), title: 'Сегодня · админка' },
+      { path: 'baths', loadComponent: () => import('./admin/baths/baths').then((m) => m.AdminBanyasPage), title: 'Бани · админка' },
+      { path: 'baths/new', loadComponent: () => import('./admin/baths/bath-form').then((m) => m.AdminBanyaFormPage), title: 'Новая баня · админка' },
+      { path: 'baths/:banyaId', loadComponent: () => import('./admin/baths/bath-form').then((m) => m.AdminBanyaFormPage), title: 'Редактирование бани · админка' },
       { path: 'orders', loadComponent: () => import('./admin/orders/orders').then((m) => m.AdminOrdersPage), title: 'Заказы · админка' },
       { path: 'orders/:orderId', loadComponent: () => import('./admin/order/order').then((m) => m.AdminOrderPage), title: 'Заказ · админка' },
       { path: 'schedule', loadComponent: () => import('./admin/schedule/schedule').then((m) => m.AdminSchedulePage), title: 'Расписание · админка' },

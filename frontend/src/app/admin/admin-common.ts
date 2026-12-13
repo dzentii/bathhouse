@@ -1,6 +1,6 @@
 import { inject } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { forkJoin, switchMap } from 'rxjs';
+import { forkJoin, of, switchMap } from 'rxjs';
 import { BookingApi } from '../core/api/booking-api';
 import { AdminAuth } from '../core/admin-auth.service';
 import { Banya, Department, OrderView } from '../core/models';
@@ -31,7 +31,7 @@ export function canChangeStaffBooking(order: OrderView): boolean {
 export function catalogResource() {
   const api = inject(BookingApi);
   return rxResource<CatalogEntry[], void>({
-    stream: () => api.getBanyas().pipe(switchMap((bs) => forkJoin(bs.map((b) => api.getBanya(b.id))))),
+    stream: () => api.getBanyas().pipe(switchMap((bs) => bs.length ? forkJoin(bs.map((b) => api.getBanya(b.id))) : of([]))),
   });
 }
 

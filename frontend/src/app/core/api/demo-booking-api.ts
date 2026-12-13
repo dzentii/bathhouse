@@ -821,6 +821,15 @@ export class DemoBookingApi extends BookingApi {
     return this.ok<void>(undefined, 100);
   }
 
+  private serverCatalogOnly(): Observable<never> {
+    return err('validation', 'Управление банями доступно при подключении к серверу.');
+  }
+
+  adminBanyas(): Observable<never> { return this.serverCatalogOnly(); }
+  adminBanya(): Observable<never> { return this.serverCatalogOnly(); }
+  adminCreateBanya(): Observable<never> { return this.serverCatalogOnly(); }
+  adminUpdateBanya(): Observable<never> { return this.serverCatalogOnly(); }
+
   adminOrders(token: string, f: AdminOrderFilter): Observable<AdminOrdersResult> {
     const a = this.checkAdmin(token);
     if (a) return err(a.code, a.message);

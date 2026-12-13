@@ -6,6 +6,7 @@
 export interface WList<T> { items: T[]; limit: number; offset: number }
 
 export interface WBath { id: number; name: string; address: string; description: string; version: number }
+export interface WManagedBath extends WBath { active: boolean; sync_status: 'ready' | 'pending' | 'error' }
 
 export type WMode = 'session' | 'sauna' | 'info';
 export interface WDepartment { id: string; bath_id: number; name: string; mode: WMode; description: string; version: number }

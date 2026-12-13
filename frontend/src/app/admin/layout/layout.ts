@@ -15,6 +15,7 @@ export class AdminLayout {
   readonly links = [
     { path: '/admin/today', label: 'Сегодня' },
     { path: '/admin/orders', label: 'Заказы' },
+    { path: '/admin/baths', label: 'Бани' },
     { path: '/admin/schedule', label: 'Расписание' },
     { path: '/admin/tariffs', label: 'Тарифы' },
     { path: '/admin/blocks', label: 'Блокировки' },

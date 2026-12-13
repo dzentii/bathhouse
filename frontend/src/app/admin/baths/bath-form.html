@@ -1,0 +1,70 @@
+<a class="back-link self-start" routerLink="/admin/baths"><span aria-hidden="true">←</span> К списку бань</a>
+<h1 class="admin-h1">{{ editing() ? 'Редактирование бани' : 'Новая баня' }}</h1>
+
+@if (demo) {
+  <p class="note">Управление банями доступно при подключении к серверу.</p>
+} @else {
+  @if (record.error(); as loadError) {
+    <app-load-error [message]="err(loadError)" (retry)="record.reload()" />
+  } @else if (record.isLoading()) {
+    <p class="note" role="status">Загружаем данные бани…</p>
+  }
+
+  @if (!editing() || bath()) {
+    @if (notice()) { <p class="note" role="status">{{ notice() }}</p> }
+
+    @if (bath(); as saved) {
+      @if (saved.syncStatus !== 'ready') {
+        <div class="cluster">
+          <span class="note" role="status">{{ saved.syncStatus === 'pending'
+            ? 'Изменения каталога ещё синхронизируются с системой бронирования.'
+            : 'Система бронирования сообщила об ошибке синхронизации.' }}</span>
+          <button type="button" class="btn btn-ghost btn-sm" [disabled]="locked()" (click)="record.reload()">Обновить статус</button>
+        </div>
+      }
+    }
+
+    <form class="card admin bath-form" (ngSubmit)="save()">
+      <fieldset [disabled]="locked()" class="bath-fields">
+        <legend class="ct">Данные бани</legend>
+        <label class="fl">Название
+          <input class="sel" name="name" required maxlength="200" [ngModel]="draft().name" (ngModelChange)="setField('name', $event)"
+                 [attr.aria-invalid]="attempted() && nameError() ? 'true' : null"
+                 [attr.aria-describedby]="attempted() && nameError() ? 'bath-name-error' : null">
+        </label>
+        @if (attempted() && nameError()) { <span class="field-error" id="bath-name-error">{{ nameError() }}</span> }
+        <label class="fl">Адрес
+          <input class="sel" name="address" required maxlength="500" [ngModel]="draft().address" (ngModelChange)="setField('address', $event)"
+                 [attr.aria-invalid]="attempted() && addressError() ? 'true' : null"
+                 [attr.aria-describedby]="attempted() && addressError() ? 'bath-address-error' : null">
+        </label>
+        @if (attempted() && addressError()) { <span class="field-error" id="bath-address-error">{{ addressError() }}</span> }
+        <label class="fl">Описание
+          <textarea class="sel bath-description" name="description" rows="5" maxlength="12000"
+                    [ngModel]="draft().description" (ngModelChange)="setField('description', $event)"
+                    [attr.aria-invalid]="attempted() && descriptionError() ? 'true' : null"
+                    [attr.aria-describedby]="attempted() && descriptionError() ? 'bath-description-error' : null"></textarea>
+        </label>
+        @if (attempted() && descriptionError()) { <span class="field-error" id="bath-description-error">{{ descriptionError() }}</span> }
+        <label class="bath-visible">
+          <input type="checkbox" name="active" [ngModel]="draft().active" (ngModelChange)="setField('active', $event)"
+                 aria-describedby="bath-visibility-hint">
+          Показывать в каталоге
+        </label>
+        <p class="note" id="bath-visibility-hint">Бани в архиве скрыты из каталога. Оформленные заказы сохраняются.</p>
+        <button type="submit" class="btn btn-primary self-start" [disabled]="locked() || !hasChanges()">
+          {{ saving() ? 'Сохраняем…' : editing() ? 'Сохранить изменения' : 'Создать баню' }}
+        </button>
+      </fieldset>
+
+      @if (error()) { <p class="field-error" role="alert">{{ error() }}</p> }
+      @if (needsRefresh()) {
+        <button type="button" class="btn btn-ghost self-start" [disabled]="record.isLoading()" (click)="record.reload()">Загрузить актуальные данные</button>
+      }
+      @if (retryRequest()) {
+        <p class="note">Результат сохранения неизвестен. Повторите исходный запрос.</p>
+        <button type="button" class="btn btn-ghost self-start" [disabled]="saving()" (click)="retrySave()">Повторить запрос</button>
+      }
+    </form>
+  }
+}
