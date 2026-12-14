@@ -10,7 +10,7 @@
 </div>
 <div class="body">
   <nav aria-label="Разделы" class="side">
-    @for (l of links; track l.path) {
+    @for (l of links(); track l.path) {
       <a class="nav" [routerLink]="l.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{ l.label }}</a>
     }
   </nav>

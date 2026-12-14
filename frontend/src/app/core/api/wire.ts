@@ -1,11 +1,13 @@
+import type { BathContact, Employee, LayoutElement, Profile } from './contract';
+
 /**
- * Типы ответов бекенда MVP (backend/api/openapi.yaml, версия 1.7.0).
+ * Типы ответов бекенда MVP (backend/api/openapi.yaml, версия 1.15.0).
  * Только те поля, которые использует фронтенд. Имена — как в контракте (snake_case).
  */
 
 export interface WList<T> { items: T[]; limit: number; offset: number }
 
-export interface WBath { id: number; name: string; address: string; description: string; version: number }
+export interface WBath { contacts?: BathContact[]; id: number; name: string; address: string; description: string; version: number }
 export interface WManagedBath extends WBath { active: boolean; sync_status: 'ready' | 'pending' | 'error' }
 
 export type WMode = 'session' | 'sauna' | 'info';
@@ -24,7 +26,7 @@ export interface WSelection {
 
 export type WResourceState = 'free' | 'held' | 'booked' | 'blocked';
 export interface WResource { id: string; label: string; x: number; y: number; state?: WResourceState; version?: number; active?: boolean }
-export interface WLayout { version: number; width: number; height: number; resources: WResource[] }
+export interface WLayout { elements?: LayoutElement[]; version: number; width: number; height: number; resources: WResource[] }
 
 export type WGender = 'male' | 'female' | 'mixed';
 export interface WSlot { start: string; end: string; gender: WGender }
@@ -106,8 +108,11 @@ export interface WPaymentSummary {
   attempts_unavailable?: true;
 }
 export interface WOrder {
+  cancellation_requested_at?: string;
+  cancellation_reviewed_at?: string;
+  payment_link_status?: string;
   id: string;
-  booking_source?: 'web' | 'phone' | 'front_desk';
+  booking_source?: 'cashier' | 'web' | 'phone' | 'front_desk';
   department_id: string;
   status: WOrderStatus;
   selection: WSelection;
@@ -130,11 +135,11 @@ export type WAttemptStatus = 'pending' | 'accepted' | 'declined' | 'rejected';
 export interface WAttempt { id: string; order_id: string; status: WAttemptStatus; reason: string }
 export interface WPaymentRequest { amount_kopecks: number; currency: 'RUB'; price_hash: string; outcome: 'success' | 'declined' }
 
-export interface WTicket { order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
+export interface WTicket { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
 
 export interface WSession { access_token: string; csrf_token: string; expires_at: string }
-export interface WEmployee { id: string; username: string; display_name: string; role: 'owner' | 'admin' }
-export interface WProfile { employee: WEmployee }
+export type WEmployee = Employee;
+export type WProfile = Profile;
 
 export interface WHistoryEntry {
   id: string;
@@ -142,8 +147,9 @@ export interface WHistoryEntry {
   action: string;
   created_at: string;
   actor_id?: string;
+  actor_name?: string;
   actor_display_name?: string;
-  details?: { reason?: string };
+  details?: { note_id?: number; replaces?: number; text?: string; reason?: string };
 }
 
 export interface WBlock { id: string; department_id: string; resource_ids: string[]; starts_at: string; ends_at: string; reason: string; version: number; active: boolean }

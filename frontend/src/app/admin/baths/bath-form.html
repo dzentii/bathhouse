@@ -46,6 +46,20 @@
                     [attr.aria-describedby]="attempted() && descriptionError() ? 'bath-description-error' : null"></textarea>
         </label>
         @if (attempted() && descriptionError()) { <span class="field-error" id="bath-description-error">{{ descriptionError() }}</span> }
+        <div class="work">
+          <h2 class="ct">Контакты</h2>
+          @for (c of draft().contacts; track $index; let i = $index) {
+            <div class="work-row">
+              <label>Подпись<input required maxlength="100" [name]="'label'+i" [ngModel]="c.label" (ngModelChange)="contact(i,'label',$event)"></label>
+              <label>Телефон<input type="tel" maxlength="33" [name]="'phone'+i" [ngModel]="c.phone" (ngModelChange)="contact(i,'phone',$event)"></label>
+              <label>Почта<input type="email" maxlength="254" [name]="'email'+i" [ngModel]="c.email" (ngModelChange)="contact(i,'email',$event)"></label>
+              <button type="button" (click)="remove(i)">Удалить</button>
+            </div>
+          }
+          @if ((draft().contacts?.length ?? 0) < 20) {
+            <button type="button" (click)="contact(draft().contacts?.length ?? 0, 'label', '')">Добавить контакт</button>
+          }
+        </div>
         <label class="bath-visible">
           <input type="checkbox" name="active" [ngModel]="draft().active" (ngModelChange)="setField('active', $event)"
                  aria-describedby="bath-visibility-hint">

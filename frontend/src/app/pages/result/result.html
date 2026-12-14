@@ -10,6 +10,9 @@
           <div class="ico ico-success"><app-icon name="check" [size]="30" [stroke]="2" /></div>
           <h1 class="ttl">Заказ оплачен</h1>
           <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
+          @if(o?.canRequest){<button class="btn btn-ghost" (click)="cancel(o!)" [disabled]="sending()">Запросить отмену</button>}
+          @if(o?.cancelledAt){<p>Заявка отправлена {{dt(o!.cancelledAt!)}}. @if(o?.reviewedAt){Рассмотрена {{dt(o!.reviewedAt!)}}.} Билет действует. Возврат не выполнен.</p>}
+          @if(error()){<p role="alert">{{error()}}</p>}
           @if (o?.ticketToken; as ticketToken) {
             <div class="actions">
               <a class="btn btn-primary" [routerLink]="['/ticket', ticketToken]">Открыть билет</a>

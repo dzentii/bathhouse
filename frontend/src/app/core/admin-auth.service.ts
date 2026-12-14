@@ -1,54 +1,183 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { CanActivateFn, Router } from '@angular/router';
-import { Observable, tap } from 'rxjs';
+import { HttpClient, HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { CanActivateFn, CanActivateChildFn, Router } from '@angular/router';
+import { Subject, retry, takeUntil, timer, catchError, map, of, switchMap, tap, throwError } from 'rxjs';
 import { BookingApi } from './api/booking-api';
+import { Employee, Profile } from './api/contract';
+import { environment } from '../../environments/environment';
 
+type Role = Employee['role'];
+export const roles: Record<Role, string> = {
+  owner: 'Владелец',
+  admin: 'Администратор',
+  manager: 'Заведующий',
+  cashier: 'Кассир',
+  accountant: 'Бухгалтер',
+};
+const main: Role[] = ['owner', 'admin'],
+  manage: Role[] = [...main, 'manager'],
+  sell: Role[] = [...main, 'cashier'];
+export const sections: [string, string, Role[]][] = [
+  ['today', 'Сегодня', [...manage, 'cashier']],
+  ['operations', 'Сводка', main],
+  ['orders', 'Заказы', main],
+  ['cashier', 'Касса', sell],
+  ['shifts', 'Смены', [...sell, 'accountant']],
+  ['visits', 'Посещения', [...manage, 'cashier']],
+  ['baths', 'Бани', Object.keys(roles) as Role[]],
+  ['departments', 'Отделения', manage],
+  ['schedule', 'Расписание', [...manage, 'cashier']],
+  ['tariffs', 'Тарифы', manage],
+  ['blocks', 'Блокировки', manage],
+  ['hall', 'Схема зала', manage],
+  ['reports', 'Отчёты', [...main, 'accountant']],
+  ['logs', 'Журналы', manage],
+  ['employees', 'Сотрудники', ['owner']],
+  ['profile', 'Профиль', Object.keys(roles) as Role[]],
+];
+export function allowed(role: Role, path: string, all: boolean) {
+  if (path === 'baths/new') return main.includes(role) && all;
+  if (path.startsWith('baths/')) return manage.includes(role);
+  return !!sections.find(([key]) => key === path.split('/')[0])?.[2].includes(role);
+}
 const KEY = 'sb-admin-session';
-
-/**
- * Клиентская сторона сессии администратора. Защита маршрута — только удобство:
- * права проверяет сервер при каждом закрытом запросе.
- */
+type Session = { token: string; name: string; profile?: Profile };
 @Injectable({ providedIn: 'root' })
 export class AdminAuth {
+  readonly ended = new Subject<void>();
   private api = inject(BookingApi);
   private router = inject(Router);
-  readonly session = signal<{ token: string; name: string } | null>(this.restore());
-  readonly isLoggedIn = computed(() => this.session() !== null);
-
-  private restore(): { token: string; name: string } | null {
-    try { const raw = sessionStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch { return null; }
+  private http = inject(HttpClient);
+  readonly session = signal<Session | null>(this.restore());
+  readonly employee = computed(() => this.session()?.profile?.employee);
+  readonly role = computed(() => this.employee()?.role ?? (this.api.isDemo ? 'owner' : ''));
+  readonly isLoggedIn = computed(() => !!this.token);
+  readonly home = computed(
+    () =>
+      ({ manager: 'baths', cashier: 'cashier', accountant: 'reports', owner: 'today', admin: 'today', '': 'login' })[
+        this.role()
+      ],
+  );
+  readonly can = (path: string) => {
+    const r = this.role();
+    return (
+      !!r &&
+      allowed(r, path, this.employee()?.bath_ids == null) &&
+      (!this.api.isDemo || ['today', 'orders', 'baths', 'schedule', 'tariffs', 'blocks'].includes(path.split('/')[0]))
+    );
+  };
+  private restore(): Session | null {
+    try {
+      const t = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+      return t?.token ? { token: t.token, name: t.name } : null;
+    } catch {
+      return null;
+    }
   }
-
-  get token(): string { return this.session()?.token ?? ''; }
-
-  login(login: string, password: string): Observable<{ token: string; name: string }> {
-    return this.api.adminLogin(login, password).pipe(tap((s) => {
-      this.session.set(s);
-      try { sessionStorage.setItem(KEY, JSON.stringify(s)); } catch { /* */ }
-    }));
+  get token() {
+    return this.session()?.token ?? '';
   }
-
-  logout(): void {
-    const t = this.token;
+  private save(s: Session) {
+    this.session.set(s);
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify({ name: s.name, token: s.token }));
+    } catch {}
+  }
+  login(login: string, password: string) {
+    return this.api.adminLogin(login, password).pipe(
+      tap((s) => {
+        this.clear();
+        this.save(s);
+      }),
+      switchMap(() => this.validate()),
+    );
+  }
+  validate(force = false) {
+    const token = this.token;
+    if (!token) return of(false);
+    if (this.api.isDemo || (!force && this.employee())) return of(true);
+    return this.http
+      .get<Profile>(environment.apiBaseUrl + '/admin/me', { headers: { Authorization: 'Bearer ' + token } })
+      .pipe(
+        map((profile) => {
+          if (this.token !== token) return false;
+          const prev = this.employee(),
+            e = profile.employee;
+          if (!e.active) {
+            this.expired();
+            return false;
+          }
+          if (
+            prev &&
+            (e.id !== prev.id || prev.role !== e.role || JSON.stringify(prev.bath_ids) !== JSON.stringify(e.bath_ids))
+          ) {
+            this.expired();
+            return false;
+          }
+          this.save({ token, name: e.display_name || e.username, profile });
+          return true;
+        }),
+      );
+  }
+  logout() {
+    const token = this.token;
     this.clear();
-    if (t) this.api.adminLogout(t).subscribe();
-    this.router.navigate(['/admin/login']);
+    if (token) this.api.adminLogout(token).subscribe();
+    void this.router.navigate(['/admin/login']);
   }
-
-  /** Вызывается, когда сервер ответил «нет доступа». */
-  expired(): void {
+  expired() {
     this.clear();
-    this.router.navigate(['/admin/login'], { queryParams: { expired: 1 } });
+    void this.router.navigate(['/admin/login'], { queryParams: { expired: 1 } });
   }
-
-  private clear(): void {
+  private clear() {
+    this.ended.next();
     this.session.set(null);
-    try { sessionStorage.removeItem(KEY); } catch { /* */ }
+    this.api.clearCache();
+    try {
+      sessionStorage.removeItem(KEY);
+      for (const k of Object.keys(sessionStorage)) if (k.startsWith('sb-staff:')) sessionStorage.removeItem(k);
+    } catch {}
   }
 }
-
 export const adminGuard: CanActivateFn = () => {
+  const auth = inject(AdminAuth),
+    url = inject(Router).createUrlTree(['/admin/login']);
+  return auth.validate().pipe(
+    map((ok) => ok || url),
+    catchError(() => of(url)),
+  );
+};
+export const sectionGuard: CanActivateChildFn = (route) => {
   const auth = inject(AdminAuth);
-  return auth.isLoggedIn() ? true : inject(Router).createUrlTree(['/admin/login']);
+  return auth.can(route.routeConfig?.path ?? '') || inject(Router).createUrlTree(['/admin', auth.home()]);
+};
+// Retry reads only. A failed write is retried explicitly with its original operation key.
+export const retryReadInterceptor: HttpInterceptorFn = (req, next) => {
+  if (req.method !== 'GET' || !req.url.startsWith(environment.apiBaseUrl + '/')) return next(req);
+  return next(req).pipe(
+    retry({
+      count: 1,
+      delay: (e: HttpErrorResponse) => {
+        const h = e.headers?.get('Retry-After');
+        if (!h || ![429, 503].includes(e.status)) return throwError(() => e);
+        const ms = Number.isFinite(+h) ? Number(h) * 1000 : Date.parse(h) - Date.now();
+        return ms >= 0 && ms <= 15000 ? timer(ms) : throwError(() => e);
+      },
+    }),
+  );
+};
+export const staffInterceptor: HttpInterceptorFn = (req, next) => {
+  if (!req.url.startsWith(environment.apiBaseUrl + '/admin/') || !req.headers.has('Authorization')) return next(req);
+  const auth = inject(AdminAuth),
+    token = req.headers.get('Authorization');
+  // The profile fetched during login already uses the new token. Clearing the previous
+  // session must only cancel requests that belong to that previous session.
+  if (token !== 'Bearer ' + auth.token) return next(req);
+  return next(req).pipe(
+    takeUntil(auth.ended),
+    catchError((e: HttpErrorResponse) => {
+      if (e.status === 401 && token === 'Bearer ' + auth.token) auth.expired();
+      return throwError(() => e);
+    }),
+  );
 };

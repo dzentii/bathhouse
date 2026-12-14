@@ -1,4 +1,4 @@
-import { Observable, of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import {
   AdminBanya, AdminBanyaFields, AdminBlock, AdminOccupancyItem, AdminOrderFilter, AdminOrdersResult, AdminSeatState, Banya, BlockRelease, Buyer, CustomerProfile, CustomerSession, DateAvailability, Department,
   DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderView, PaymentCheck, ProfilePatch, Quote, ReleaseOutcome, SaunaDay, ScheduleException, Selection, SessionAvailability, SessionSlot,
@@ -14,6 +14,18 @@ import {
  * Ошибки приходят как ApiError (см. models.ts) через throwError.
  */
 export abstract class BookingApi {
+  checkoutOrder(id: string, token: string) { return this.getOrder(id, token); }
+  resumeDraft(): Observable<OrderView | null> { return of(null); }
+  claim(id: string, secret: string, key: string): Observable<string> {
+    return throwError(() => new Error('В деморежиме нет ссылок на оплату.'));
+  }
+  requestCancellation(id: string, token: string, version: number, key: string): Observable<OrderView> {
+    return throwError(() => new Error('В деморежиме нет заявок на отмену.'));
+  }
+  previewMove(token: string, order: OrderView, selection: Selection): Observable<import('./contract').MovePreview> {
+    return throwError(() => new Error('Для проверки переноса требуется подключение к API.'));
+  }
+  clearCache(): void {}
   /** true — данные демонстрационные, не с сервера. */
   abstract readonly isDemo: boolean;
   /** Сервер поддерживает личный кабинет покупателя (вход по SMS). В бекенде MVP его нет. */
@@ -31,7 +43,7 @@ export abstract class BookingApi {
    * Календарь продаж. Без from/to — первая порция: 7 дней для сеансов, до 31 дня для сауны.
    * Доступность даты определяет сервер (status), клиент своё правило не вводит. Один запрос — не больше 31 дня.
    */
-  abstract getSaleDates(departmentId: string, from?: string, to?: string): Observable<DateAvailability[]>;
+  abstract getSaleDates(departmentId: string, from?: string, to?: string, durationMinutes?: number): Observable<DateAvailability[]>;
   abstract getSessions(departmentId: string, date: string): Observable<SessionSlot[]>;
   abstract getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability>;
   /** Интервалы сауны для выбранной длительности (минуты); без неё — минимальная длительность отделения. */
@@ -76,7 +88,7 @@ export abstract class BookingApi {
   abstract adminOrders(token: string, filter: AdminOrderFilter): Observable<AdminOrdersResult>;
   abstract adminOrder(token: string, orderId: string): Observable<OrderView>;
   adminHistoryAuthors(_token: string, _actorIds: string[]): Observable<Record<string, string>> { return of({}); }
-  abstract adminOccupancy(token: string, departmentId: string, date: string, offset: number): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }>;
+  abstract adminOccupancy(token: string, departmentId: string, date: string, offset: number, resource?: string, until?: string): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }>;
   abstract createStaffBooking(token: string, selection: Selection, guests: Guests, buyer: Buyer, channel: StaffBookingChannel, amount: number, key: string): Observable<OrderView>;
   abstract rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView>;
   abstract cancelStaffBooking(token: string, order: OrderView, reason: string, key: string): Observable<OrderView>;

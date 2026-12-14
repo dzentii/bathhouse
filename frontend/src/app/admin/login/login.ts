@@ -23,12 +23,20 @@ export class AdminLoginPage {
   readonly error = signal<string | null>(null);
 
   submit(): void {
-    if (!this.login.trim() || !this.password) { this.error.set('Введите логин и пароль'); return; }
+    if (this.busy()) return;
+    if (!this.login.trim() || !this.password) {
+      this.error.set('Введите логин и пароль');
+      return;
+    }
     this.busy.set(true);
     this.error.set(null);
     this.auth.login(this.login.trim(), this.password).subscribe({
-      next: () => this.router.navigate(['/admin/orders']),
-      error: (e: unknown) => { this.busy.set(false); this.password = ''; this.error.set(asApiError(e).message); },
+      next: () => this.router.navigate(['/admin', this.auth.home()]),
+      error: (e: unknown) => {
+        this.busy.set(false);
+        this.password = '';
+        this.error.set(asApiError(e).message);
+      },
     });
   }
 }

@@ -1,0 +1,27 @@
+<section>
+  <h2>Готовность к продаже</h2>
+  @if (check.hasValue()) {
+    @let r = check.value();
+    <p>
+      {{ r.ready ? 'Настройка готова' : 'Нужна настройка' }} ·
+      {{ r.sales_enabled ? 'Продажи открыты' : 'Продажи закрыты' }}
+    </p>
+    <p>
+      Активных мест {{ r.active_resources }} · с ценой {{ r.priced_intervals }} из {{ r.checked_intervals }} интервалов.
+      Выборочная проверка ближайших дат для базового визита.
+    </p>
+    @if (r.first_unpriced_at) {
+      <p>Первый пробел {{ dt(r.first_unpriced_at) }}</p>
+    }
+    @for (code of r.issues; track code) {
+      <a
+        [routerLink]="['/admin', issues[code]?.[1] || 'departments']"
+        [queryParams]="{ bath_id: bath(), department_id: dep() }"
+        >{{ issues[code]?.[0] || 'Проверить настройки' }}</a
+      >
+    }
+  } @else if (check.error()) {
+    <p role="alert">Проверка недоступна</p>
+  }
+  <button (click)="check.reload()" [disabled]="check.isLoading()">Проверить готовность</button>
+</section>

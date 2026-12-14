@@ -1,4 +1,5 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {SeatMap} from '../../shared/seat-map';
+import {HostListener, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
@@ -13,7 +14,7 @@ import { MoneyPipe } from '../../shared/money.pipe';
 
 @Component({
   selector: 'app-seans',
-  imports: [RouterLink, SiteHeader, Notice, LoadError, MoneyPipe],
+  imports: [SeatMap,RouterLink, SiteHeader, Notice, LoadError, MoneyPipe],
   templateUrl: './seans.html',
   styleUrl: './seans.scss',
 })
@@ -79,6 +80,7 @@ export class SeansPage {
   /** Итог без исключения: в состоянии ошибки value() ресурса бросает. */
   readonly q = computed(() => (this.quote.hasValue() ? this.quote.value() : undefined));
 
+  @HostListener('document:visibilitychange') refresh(){if(!document.hidden){this.dates.reload();this.sessions.reload();this.avail.reload()}}
   constructor() {
     // Восстанавливаем прежний выбор этого отделения (например, после «Изменить выбор»).
     const d = this.store.draft();

@@ -4,6 +4,7 @@
     <h1 class="h1-sm">Оформление заказа</h1>
     <p class="text-2 subtitle">Регистрация и SMS-подтверждение не нужны.</p>
 
+    @if(restored();as r){<p class="work-note">Сохранённый черновик · {{r.buyer.name}} · {{r.buyer.phone}} · {{r.selection.date}} {{r.selection.start}} · {{r.department.name}}. При продолжении сохраним изменения в этом заказе.</p>}
     <div class="split mt-32">
       <form class="main" (ngSubmit)="submit()" novalidate id="order-form">
         <section class="card">

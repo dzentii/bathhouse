@@ -26,7 +26,15 @@ export class OrderPage {
 
   readonly draft = this.store.draft;
 
+  readonly restored=signal<import('../../core/models').OrderView|null>(null);
   constructor() {
+    this.resume();
+  }
+  private resume(){
+    this.api.resumeDraft().subscribe({next:o=>{
+      if(o?.status==='held'||o?.status==='confirmed')void this.router.navigate(['/payment',o.id],{replaceUrl:true});
+      else this.restored.set(o?.status==='draft'?o:null);
+    },error:e=>this.error.set(asApiError(e))})
     // Вошедшему покупателю подставляем имя и телефон из кабинета, если поля ещё пустые.
     const p = this.customer.profile();
     const d = this.draft();
@@ -140,6 +148,7 @@ export class OrderPage {
           this.router.navigate(this.backLink(), { state: { conflict: err.message, conflictSeats: err.conflictSeats ?? [] } });
           return;
         }
+        if(err.conflictKind==='version')this.resume();
         if (err.conflictKind === 'idempotency') this.idemKey = null;
         this.error.set(err);
       },

@@ -1,0 +1,125 @@
+<div class="work">
+  <h1 class="admin-h1">Отделения</h1>
+  <work-scope [p]="this" (changed)="change()" />
+  <work-status [page]="this" />
+  @if (bath) {
+    <div class="work-row">
+      <button (click)="create()" [disabled]="busy()">Новое отделение</button>
+      @if (dep) {
+        <button [disabled]="busy()" (click)="reload()">Загрузить с сервера</button>
+        <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: dep }">История</a>
+      }
+    </div>
+    @if (conflict) {
+      <p class="work-note">На сервере · {{ conflict }}</p>
+    }
+    @if (record || !dep) {
+      <section (input)="dirty = true">
+        <h2>{{ record ? 'Карточка отделения' : 'Новое отделение' }}</h2>
+        <div class="work-row">
+          <label>Название<input [(ngModel)]="name" maxlength="200" /></label>
+          <label
+            >Формат<select [(ngModel)]="mode" [disabled]="!!record">
+              <option value="session">Сеансы</option>
+              <option value="sauna">Сауна</option>
+              <option value="info">На месте без выбора места</option>
+            </select></label
+          >
+          <label><input type="checkbox" [(ngModel)]="active" />Активно</label>
+        </div>
+        <label>Описание услуг<textarea [(ngModel)]="description" rows="4" maxlength="12000"></textarea></label>
+        @if (!record && mode !== 'info') {
+          <p>Начальный график на каждый день, смешанное посещение. После создания настройте дни, перерывы и цены.</p>
+          <div class="work-row">
+            <label>Начало<input type="time" [(ngModel)]="start" /></label
+            ><label>Конец<input type="time" [(ngModel)]="end" /></label>
+            @if (mode === 'session') {
+              <label>Мест<input type="number" min="1" max="500" [(ngModel)]="places" /></label>
+            }
+            <label>Максимум гостей<input type="number" [(ngModel)]="max" /></label>
+            <label
+              >{{ mode === 'sauna' ? 'За час, ₽' : 'Взрослый и ребёнок, ₽'
+              }}<input type="number" min="0.01" step=".01" [(ngModel)]="price"
+            /></label>
+          </div>
+        }
+        <div class="work-row">
+          <button class="primary" [disabled]="busy() || !name.trim()" (click)="save('record')">
+            {{ record ? 'Сохранить карточку' : 'Создать' }}
+          </button>
+          @if (info) {
+            <button
+              [disabled]="busy() || !description.trim() || description === info.description"
+              (click)="save('info')"
+            >
+              Сохранить только описание
+            </button>
+          }
+        </div>
+        @if (record; as d) {
+          <p>Версия {{ d.version }} · {{ d.active ? 'Активно' : 'В архиве' }} · {{ names[d.sync_status] }}</p>
+          @if (d.sync_status !== 'ready') {
+            <p>Дождитесь синхронизации. Повторно создавать отделение не нужно.</p>
+            <div class="work-row">
+              <label>Причина повтора<input maxlength="300" [(ngModel)]="syncReason" /></label
+              ><button [disabled]="busy() || !syncReason.trim()" (click)="save('retry')">
+                Повторить синхронизацию
+              </button>
+            </div>
+          }
+        }
+      </section>
+    }
+    @if (walk && setup) {
+      <section (input)="editSettings()">
+        <h2>Продажа на месте</h2>
+        <p>
+          {{ walk.active ? 'Активно' : 'Недоступно' }} · занято {{ walk.occupied }} · осталось {{ walk.available }}.
+          Предварительной продажи нет.
+        </p>
+        <div class="work-row">
+          <label><input type="checkbox" [(ngModel)]="setup.enabled" />Включить</label>
+          <label>Цена за человека, ₽<input type="number" [(ngModel)]="price" step=".01" min=".01" /></label>
+          <label>Минут<input type="number" min="1" max="1440" [(ngModel)]="setup.duration_minutes" /></label>
+          <label>Вместимость<input type="number" min="1" max="10000" [(ngModel)]="setup.capacity" /></label>
+        </div>
+        <button
+          [disabled]="
+            busy() ||
+            !price ||
+            setup.duration_minutes < 1 ||
+            setup.duration_minutes > 1440 ||
+            setup.capacity < 1 ||
+            setup.capacity > 10000
+          "
+          (click)="save('walk')"
+        >
+          Сохранить тариф
+        </button>
+      </section>
+    }
+    @if (policy; as p) {
+      <section (input)="editSettings()">
+        <h2>Правила продажи</h2>
+        <div class="work-row">
+          <label>Включено гостей<input type="number" [(ngModel)]="p.base_guests" /></label
+          ><label>Максимум гостей<input type="number" [(ngModel)]="p.max_guests" /></label>
+          <label>Минимум, мин<input type="number" [(ngModel)]="p.min_duration_minutes" /></label>
+          <label>Шаг начала, мин<input type="number" [(ngModel)]="p.start_step_minutes" /></label>
+          <label>Шаг длительности, мин<input type="number" [(ngModel)]="p.duration_step_minutes" /></label>
+          @if (mode === 'sauna') {
+            <label>Уборка, мин<input type="number" min="0" max="240" [(ngModel)]="p.buffer_minutes" /></label>
+          }
+          <label><input type="checkbox" [(ngModel)]="p.online_sales_enabled" />Онлайн-продажа</label>
+        </div>
+        @if (!p.online_sales_enabled) {
+          <label>Публичная причина паузы<input maxlength="500" [(ngModel)]="p.sales_pause_reason" /></label
+          ><label>Возобновить по Екатеринбургу<input type="datetime-local" [(ngModel)]="pause" /></label>
+          <p>Оформленные заказы продолжают действовать.</p>
+        }
+        <button [disabled]="busy()" (click)="save('policy')">Сохранить правила</button>
+      </section>
+      <sales-readiness [dep]="dep" [bath]="bath" [revision]="p.version" />
+    }
+  }
+</div>

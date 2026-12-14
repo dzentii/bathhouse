@@ -1,6 +1,6 @@
 <header class="spread">
   <h1 class="admin-h1">Бани</h1>
-  @if (!demo) {
+  @if (!demo && auth.can("baths/new")) {
     <a class="btn btn-primary" routerLink="/admin/baths/new">Создать баню</a>
   }
 </header>
@@ -32,11 +32,13 @@
             }
           </div>
         </div>
+        @if (auth.can('departments')) {
+          <a class="btn btn-ghost" routerLink="/admin/departments" [queryParams]="{bath_id:bath.id}">Отделения</a>
         <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id]"
-           [attr.aria-label]="'Редактировать: ' + bath.name">Редактировать</a>
+           [attr.aria-label]="'Редактировать: ' + bath.name">Редактировать</a> }
       </li>
     } @empty {
-      <li class="card admin">На этой странице пока нет бань.</li>
+      <li class="card admin">Нет доступных бань. Обратитесь к владельцу для настройки доступа.</li>
     }
   </ul>
   @if (page() > 1 || banyas.value().hasNext) {

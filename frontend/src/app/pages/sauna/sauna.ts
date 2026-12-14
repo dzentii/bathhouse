@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import {HostListener, Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
@@ -55,8 +55,8 @@ export class SaunaPage {
     stream: ({ params }) => this.api.getDepartment(params.b, params.d),
   });
   readonly dates = rxResource({
-    params: () => ({ d: this.departmentId(), from: this.from(), to: this.to() }),
-    stream: ({ params }) => this.api.getSaleDates(params.d, params.from, params.to),
+    params: () => this.dept.hasValue()?{ d: this.departmentId(), from: this.from(), to: this.to(),duration:this.minutes()??this.dept.value().department.minDuration }:undefined,
+    stream: ({ params }) => this.api.getSaleDates(params.d, params.from, params.to,params.duration),
   });
   readonly date = computed(() => {
     if (!this.dates.hasValue() || this.dates.isLoading()) return null;
@@ -66,7 +66,7 @@ export class SaunaPage {
   readonly day = rxResource({
     params: () => {
       const date = this.date();
-      return date ? { d: this.departmentId(), date, minutes: this.minutes() } : undefined;
+      return date ? { d: this.departmentId(), date, minutes: this.minutes()??(this.dept.hasValue()?this.dept.value().department.minDuration:undefined) } : undefined;
     },
     stream: ({ params }) => this.api.getSaunaDay(params.d, params.date, params.minutes),
   });
@@ -104,6 +104,7 @@ export class SaunaPage {
 
   readonly canContinue = computed(() => !!this.selection() && !!this.q() && !this.quote.error() && !this.quote.isLoading());
 
+  @HostListener('document:visibilitychange') refresh(){if(!document.hidden)this.dates.reload()}
   constructor() {
     effect(() => {
       const guests = this.previous() ? this.draft?.guests : undefined;

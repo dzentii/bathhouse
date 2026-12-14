@@ -4,6 +4,7 @@ export const TIME_ZONE = 'Asia/Yekaterinburg';
 
 /** Сумма в копейках → «4 200 ₽» / «4 200,50 ₽». */
 export function formatMoney(value: Kopecks): string {
+  if (value < 0) return '−' + formatMoney(-value);
   const rub = Math.trunc(value / 100);
   const kop = Math.abs(value % 100);
   const rubStr = new Intl.NumberFormat('ru-RU').format(rub);

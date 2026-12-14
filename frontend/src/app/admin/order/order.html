@@ -13,21 +13,21 @@
         <dt>Баня</dt><dd>{{ o.banya.name }} · {{ o.banya.shortAddress }}</dd>
         <dt>Отделение</dt><dd>{{ o.department.name }}</dd>
         <dt>Дата</dt><dd>{{ long(o.selection.date) }}</dd>
-        <dt>Канал</dt><dd>{{ o.bookingSource === 'phone' ? 'Телефон' : o.bookingSource === 'front_desk' ? 'Стойка' : 'Сайт' }}</dd>
+        <dt>Канал</dt><dd>{{ o.bookingSource === 'phone' ? 'Телефон' : o.bookingSource === 'front_desk' ? 'Стойка' : o.bookingSource==='cashier'?'Касса':'Сайт' }}</dd>
         <dt>{{ o.selection.kind === 'session' ? 'Сеанс' : 'Время' }}</dt><dd>{{ o.selection.start }}–{{ o.selection.end }}</dd>
-        @if (o.selection.kind === 'session') { <dt>Места</dt><dd>{{ o.selection.seats.join(', ') }}</dd> }
+        @if (o.selection.kind === 'session') { <dt>Места</dt><dd>{{o.department.mode==='info'?'Без выбора места':o.selection.seats.join(', ')}}</dd> }
         @else { <dt>Помещение</dt><dd>{{ o.selection.resourceLabel || 'Сауна целиком' }} · {{ duration(o.selection.minutes) }}</dd> }
       </dl>
     </section>
     <section class="card admin">
       <h2 class="ct">Покупатель и гости</h2>
       <dl class="dl">
-        <dt>Имя</dt><dd>{{ o.buyer.name }}</dd>
-        <dt>Телефон</dt><dd>{{ o.buyer.phone }}</dd>
+        @if (o.buyer.name) { <dt>Имя</dt><dd>{{ o.buyer.name }}</dd> }
+        @if (o.buyer.phone) { <dt>Телефон</dt><dd>{{ o.buyer.phone }}</dd> }
         <dt>Взрослые</dt><dd>{{ o.guests.adults }}</dd>
         @if (o.guests.children.length) { <dt>Дети</dt><dd>{{ kids(o) }}</dd> }
       </dl>
-      <span class="note">Объём контактных данных для сотрудника — на согласовании.</span>
+
     </section>
     <section class="card admin">
       <h2 class="ct">Стоимость и оплата</h2>
@@ -40,7 +40,7 @@
           @if (isStaff(o)) {
             Бронь сотрудника · платёж не проводился.
           } @else if (o.paymentAttemptsUnavailable) {
-            @if (o.status === 'confirmed') { Заказ подтверждён. }
+            @if (o.status === 'confirmed') { Заказ подтверждён. @if(o.paidAmount!=null){Оплата {{o.paidAmount|money}}.} }
             Данные о попытках временно недоступны.
           } @else { {{ payText(o) }} }
         </dd>
@@ -68,6 +68,7 @@
       </ol>
     </section>
   </div>
+  @if(!api.isDemo){<order-support [order]="o" (reload)="reloadOrder()"/>}
   @if (canChange(o)) {
     <div class="cluster">
       @if (!saving() && !retryCancellation() && !needsRefresh() && !order.isLoading()) {

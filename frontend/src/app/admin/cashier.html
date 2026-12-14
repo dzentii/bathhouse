@@ -1,0 +1,216 @@
+<div class="work">
+  <h1 class="admin-h1">Касса</h1>
+  <p>Тестовая оплата · время Екатеринбурга. Ручная бронь на стойке оплату не фиксирует.</p>
+  <work-scope [p]="this" (changed)="change()" />
+  <work-status [page]="this" />
+  @if (pending; as p) {
+    <section>
+      <b>Нужно уточнить результат операции · {{ bathName(p.bath) }}</b>
+      <button [disabled]="busy() || bath !== p.bath" (click)="retry()">Повторить исходный запрос</button>
+    </section>
+  }
+  @if (bath) {
+    <section>
+      @if (shift; as s) {
+        <h2>Смена с {{ dt(s.opened_at) }}</h2>
+        <p>
+          Начало {{ money(s.opening_kopecks) }} · {{ s.count }} продаж · наличные {{ money(s.cash_kopecks) }} · карта
+          {{ money(s.card_kopecks) }} · в кассе {{ money(s.expected_kopecks) }}
+        </p>
+        <a routerLink="/admin/shifts" [queryParams]="{ bath_id: bath, shift: s.id }">Сверить и закрыть смену</a>
+      } @else {
+        <div class="work-row">
+          <label>Наличные на начало, ₽<input type="number" min="0" step=".01" [(ngModel)]="opening" /></label>
+          <button class="primary" [disabled]="busy() || opening == null || opening < 0" (click)="open()">
+            Открыть смену
+          </button>
+        </div>
+      }
+      <div class="work-row">
+        <button (click)="refresh()" [disabled]="busy()">Обновить</button>
+        <label
+          >Способ оплаты<select [(ngModel)]="tender">
+            <option value="cash">Наличные</option>
+            <option value="card">Карта</option>
+          </select></label
+        >
+      </div>
+    </section>
+    <section>
+      <h2>Проверка билета</h2>
+      <div class="work-row">
+        <label
+          >Код с билета<input
+            autocomplete="off"
+            [disabled]="busy()"
+            [(ngModel)]="code"
+            (ngModelChange)="ticket = undefined"
+            (keyup.enter)="verify(code)"
+        /></label>
+        <button [disabled]="busy() || !code" (click)="verify(code)">Проверить</button
+        ><qr-scanner (found)="verify($event)" />
+      </div>
+      @if (ticket; as t) {
+        <strong>Подтверждён · {{ t.visit.department_name }} · {{ seats(t.visit) }}</strong>
+        <p>{{ dt(t.visit.starts_at) }} — {{ dt(t.visit.ends_at) }} · Тестовая регистрация всей группы</p>
+        <div class="work-row">
+          <button [disabled]="busy()" (click)="visit('enter')">Вход</button
+          ><button [disabled]="busy()" (click)="visit('exit')">Выход</button>
+        </div>
+      }
+    </section>
+    @if (link; as l) {
+      <section>
+        <strong>Ссылка открывает доступ к заказу. Передайте её покупателю лично.</strong>
+        <p>{{ money(l.amount_kopecks) }} · до {{ dt(l.expires_at) }}</p>
+        <input aria-label="Адрес оплаты" readonly [value]="url" /><button (click)="copy()">Скопировать ссылку</button>
+        <a [routerLink]="['/admin/orders', l.order_id]">Карточка заказа</a>
+      </section>
+    }
+    <section>
+      <h2>Удержания</h2>
+      <div class="work-row">
+        @for (h of holds; track h.id) {
+          <button [disabled]="busy()" (click)="restore(h.id)">
+            {{ h.quote.department_name }} · {{ seats(h.quote) }} · {{ money(h.amount_kopecks) }} · {{ h.id }}
+          </button>
+        } @empty {
+          Нет активных удержаний
+        }
+      </div>
+      @if (order; as o) {
+        <strong>{{ names[o.status] }} · {{ o.id }} · {{ money(o.amount_kopecks) }}</strong>
+        <p>
+          {{ o.quote.department_name }} · {{ dt(o.quote.starts_at) }} — {{ dt(o.quote.ends_at) }} · {{ seats(o.quote) }}
+        </p>
+        <p>
+          @for (g of o.quote.guests; track $index) {
+            {{ g.age ?? 'Взрослые' }} × {{ g.count }} ·
+          }
+        </p>
+        @if (o.status === 'held') {
+          <p>Удержание до {{ dt(o.expires_at!) }} · {{ remaining ? 'осталось ' + remaining + ' с' : 'срок вышел' }}</p>
+          <div class="work-row">
+            <button class="primary" [disabled]="busy() || !remaining || !shift || !!pending" (click)="finish(o, false)">
+              Подтвердить · {{ names[tender] }}
+            </button>
+            <button [disabled]="busy() || !!pending" (click)="finish(o, true)">Освободить</button>
+          </div>
+        }
+        @if (o.status === 'confirmed' && ticketToken) {
+          <div class="work-row">
+            <a [routerLink]="['/ticket', ticketToken]" target="_blank" rel="noopener">Открыть билет</a
+            ><a [href]="ticketPdf">Скачать PDF</a>
+          </div>
+        }
+      }
+    </section>
+    @if (current; as d) {
+      <section>
+        <h2>{{ d.name }}</h2>
+        @if (!d.active || d.sync_status !== 'ready') {
+          <p>Отделение в архиве или ожидает синхронизации.</p>
+        } @else if (config && !config.online_sales_enabled) {
+          <p>
+            Продажи приостановлены {{ config.sales_paused_until ? 'до ' + dt(config.sales_paused_until) : '' }} ·
+            {{ config.sales_pause_reason }}
+          </p>
+        } @else if (walk || config) {
+          @if (config) {
+            @if (admin) {
+              <div class="work-row">
+                <button [attr.aria-pressed]="mode === 'sale'" (click)="mode = 'sale'">Кассовая продажа</button
+                ><button [attr.aria-pressed]="mode === 'link'" (click)="mode = 'link'">Новый заказ по ссылке</button>
+              </div>
+            }
+            <div class="work-row">
+              <label
+                >День<input type="date" [(ngModel)]="day" [min]="today" (change)="updateDay()" [disabled]="busy()"
+              /></label>
+              @if (config.mode === 'sauna') {
+                <label
+                  >Визит, мин<input
+                    type="number"
+                    [min]="config.min_duration_minutes"
+                    [step]="config.duration_step_minutes"
+                    [(ngModel)]="duration"
+                    (change)="updateDay()"
+                    [disabled]="busy()"
+                /></label>
+              }
+              <label
+                >Интервал<select [(ngModel)]="index" (change)="resources = []; quote = undefined">
+                  <option [ngValue]="-1">Выберите время</option>
+                  @for (i of slots; track $index) {
+                    <option [ngValue]="$index">{{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}</option>
+                  }
+                </select></label
+              >
+            </div>
+            <details>
+              <summary>Занятость за день · {{ occupancy.length }}</summary>
+              @for (i of occupancy; track i.id) {
+                <p>{{ i.resource_label }} · {{ names[i.state] }} · {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}</p>
+              }
+            </details>
+            @if (slot && layout) {
+              <seat-map [plan]="layout" [state]="state" [selected]="labels" (choose)="toggle($event)" />
+            }
+            <div class="work-row">
+              <label>Имя<input (input)="dirty = true" [(ngModel)]="name" /></label
+              ><label>Телефон<input type="tel" (input)="dirty = true" [(ngModel)]="phone" /></label>
+              @if (mode === 'sale') {
+                <label
+                  >Удержание до начала визита, мин<input type="number" min="1" max="30" [(ngModel)]="minutes"
+                /></label>
+              }
+            </div>
+          }
+          @if (walk) {
+            <p>
+              Без выбора места · занято {{ walk.occupied }} · свободно {{ walk.available }} ·
+              {{ money(walk.policy.unit_kopecks) }} за человека · {{ walk.policy.duration_minutes }} мин
+            </p>
+          }
+          @if (!walk || (walk.active && walk.policy.enabled)) {
+            @for (g of guests; track $index) {
+              <div class="work-row">
+                <label>Возраст<input type="number" [(ngModel)]="g.age" min="0" max="120" /></label
+                ><label>Гостей<input type="number" [(ngModel)]="g.count" min="1" max="100" /></label>
+                <button [disabled]="guests.length === 1" (click)="guests.splice($index, 1)">Убрать</button>
+              </div>
+            }
+            <button (click)="guests.push({ age: 7, count: 1 })">Добавить возраст</button>
+            @if (!validGroup) {
+              <p>Укажите возраст от 0 до 120 лет и от 1 до 100 гостей.</p>
+            }
+            @if (walk && order?.status === 'confirmed') {
+              <button (click)="order = undefined; guests = [{ age: 30, count: 1 }]; refresh()">Новая продажа</button>
+            } @else if (walk) {
+              <button
+                class="primary"
+                [disabled]="busy() || !!pending || !shift || !validGroup || count > walk.available"
+                (click)="walkSale()"
+              >
+                Продать сейчас · {{ money(walk.policy.unit_kopecks * count) }} · {{ names[tender] }}
+              </button>
+            } @else {
+              <button (click)="price()" [disabled]="!selection || busy()">Рассчитать стоимость</button>
+              @if (quoted; as q) {
+                <button
+                  class="primary"
+                  [disabled]="busy() || !!pending || (mode === 'sale' && (minutes < 1 || minutes > 30))"
+                  (click)="create()"
+                >
+                  {{ mode === 'link' ? 'Создать ссылку' : 'Удержать до оплаты' }} · {{ money(q.amount_kopecks) }}
+                </button>
+              }
+            }
+          } @else {
+            <p>Продажа на месте отключена.</p>
+          }
+        }
+      </section>
+    }
+  }
+</div>

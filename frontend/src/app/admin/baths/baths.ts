@@ -15,7 +15,7 @@ import { adminErrorHandler } from '../admin-common';
 })
 export class AdminBanyasPage {
   private readonly api = inject(BookingApi);
-  private readonly auth = inject(AdminAuth);
+  readonly auth = inject(AdminAuth);
   readonly err = adminErrorHandler();
   readonly demo = this.api.isDemo;
   private readonly offset = signal(0);

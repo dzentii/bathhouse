@@ -46,6 +46,11 @@ export class CheckoutStore {
   }
 
   /** Секрет доступа к оформлению хранится локально: номер заказа сам по себе доступа не даёт. */
+  private readonly claimed = signal(new Map<string, string>());
+  saveClaim(id: string, token: string): void {
+    write(() => sessionStorage, 'sb-claimed:' + id, token);
+    this.claimed.update((items) => new Map(items).set(id, token));
+  }
   saveAccess(orderId: string, token: string): void {
     const all = read<Record<string, string>>(() => localStorage, TOKENS) ?? {};
     all[orderId] = token;
@@ -53,6 +58,9 @@ export class CheckoutStore {
   }
 
   access(orderId: string): string | null {
-    return (read<Record<string, string>>(() => localStorage, TOKENS) ?? {})[orderId] ?? null;
+    return this.claimed().get(orderId)
+      ?? read<string>(() => sessionStorage, 'sb-claimed:' + orderId)
+      ?? (read<Record<string, string>>(() => localStorage, TOKENS) ?? {})[orderId]
+      ?? null;
   }
 }

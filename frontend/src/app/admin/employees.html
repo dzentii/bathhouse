@@ -1,0 +1,83 @@
+<div class="work">
+  <h1 class="admin-h1">Сотрудники</h1>
+  <button (click)="edit()" [disabled]="busy()">Новый сотрудник</button>
+  <work-status [page]="this" />
+  @if (form; as e) {
+    <section (input)="dirty = true">
+      <h2>{{ e.id ? 'Изменить сотрудника' : 'Создать сотрудника' }}</h2>
+      <div class="work-row">
+        <label>Логин<input [(ngModel)]="e.username" autocomplete="off" [disabled]="!!e.id" maxlength="80" /></label>
+        <label>Имя<input [(ngModel)]="e.display_name" maxlength="100" /></label>
+        <label
+          >Роль<select [(ngModel)]="e.role" (change)="roleChanged()">
+            @for (r of keys; track r) {
+              <option [value]="r">{{ roles[r] }}</option>
+            }
+          </select></label
+        >
+        @if (e.id) {
+          <label><input type="checkbox" [(ngModel)]="e.active" />Активен</label>
+        }
+        <label
+          >Новый пароль · 12–72 байта<input type="password" autocomplete="new-password" [(ngModel)]="password"
+        /></label>
+      </div>
+      <label
+        >Доступ<select [disabled]="e.role === 'owner'" [(ngModel)]="access" (change)="scopeChanged()">
+          <option value="none">Нет доступа к баням</option>
+          <option value="some">Выбранные бани</option>
+          <option value="all">Все, включая будущие</option>
+        </select></label
+      >
+      @if (access === 'some') {
+        <div class="work-row">
+          @for (b of baths; track b.id) {
+            <label
+              ><input type="checkbox" [checked]="e.bath_ids?.includes(b.id)" (change)="toggle(b.id)" />{{
+                b.name
+              }}</label
+            >
+          }
+        </div>
+      }
+      @if (e.id) {
+        <p>
+          Изменения могут отозвать действующие сессии. Последнего активного владельца нельзя отключить или понизить.
+        </p>
+      }
+      @if (conflict && original) {
+        <p>
+          На сервере · {{ original.display_name }} · {{ roles[original.role] }} ·
+          {{ original.active ? 'активен' : 'отключён' }} · бани {{ original.bath_ids?.join(', ') ?? 'все' }}. Проверьте
+          поля и сохраните ещё раз.
+        </p>
+      }
+      <button
+        class="primary"
+        [disabled]="
+          busy() ||
+          !e.display_name.trim() ||
+          e.username.length < 3 ||
+          (!e.id && !password) ||
+          (access === 'some' && !e.bath_ids?.length)
+        "
+        (click)="save(e)"
+      >
+        Сохранить
+      </button>
+    </section>
+  }
+  <div class="work-list">
+    @for (e of rows; track e.id) {
+      <div class="work-row">
+        <button (click)="edit(e)" [disabled]="busy()">{{ e.display_name }} · {{ e.username }}</button
+        ><span
+          >{{ roles[e.role] }} · {{ e.active ? 'Активен' : 'Отключён' }} ·
+          {{
+            e.bath_ids == null ? 'Все бани' : e.bath_ids.length ? 'Бань — ' + e.bath_ids.length : 'Доступ закрыт'
+          }}</span
+        >
+      </div>
+    }
+  </div>
+</div>

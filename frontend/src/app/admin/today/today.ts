@@ -1,3 +1,9 @@
+import { SeatMap } from '../../shared/seat-map';
+import { Staff } from '../../core/api/staff';
+import {addDays,daysBetween} from '../../core/format';
+import {HostListener} from '@angular/core';
+import {Order} from '../../core/api/contract';
+import {names} from '../workspace';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { rxResource, toSignal } from '@angular/core/rxjs-interop';
@@ -20,18 +26,18 @@ interface StaffBookingOperation {
 
 @Component({
   selector: 'app-admin-today',
-  imports: [FormsModule, RouterLink, LoadError, MoneyPipe],
+  imports: [FormsModule, RouterLink, LoadError, MoneyPipe, SeatMap],
   templateUrl: './today.html',
   styleUrl: './today.scss',
 })
 export class AdminTodayPage {
   private api = inject(BookingApi);
-  private auth = inject(AdminAuth);
+  readonly auth = inject(AdminAuth);
   private router = inject(Router);
   readonly err = adminErrorHandler();
   readonly demo = this.api.isDemo;
   readonly catalog = catalogResource();
-  readonly moveId = toSignal(inject(ActivatedRoute).queryParamMap.pipe(map((params) => params.get('move'))));
+  readonly moveId = toSignal(inject(ActivatedRoute).queryParamMap.pipe(map((params) => this.auth.can('orders')?params.get('move'):null)));
   readonly move = rxResource({
     params: () => this.moveId() || undefined,
     stream: ({ params }) => this.api.adminOrder(this.auth.token, params),
@@ -42,9 +48,15 @@ export class AdminTodayPage {
     return !!o && canChangeStaffBooking(o);
   });
 
-  readonly bath = signal('');
+  private staff=inject(Staff);
+  private saved=JSON.parse(sessionStorage.getItem('sb-staff:today')||'{}');
+  readonly bath = signal<string>(this.saved.bath||'');
+  readonly until=signal<string>(this.saved.until||'');
+  readonly resource=signal<string>(this.saved.resource||'');
+  readonly valid=computed(()=>!this.until()||daysBetween(this.date(),this.until())>=0&&daysBetween(this.date(),this.until())<31);
+  @HostListener('document:visibilitychange') refresh(){if(!document.hidden){this.occupancy.reload();this.channels.reload();this.hall.reload();this.sauna.reload()}}
   readonly departmentId = signal('');
-  readonly date = signal(todayEkb());
+  readonly date = signal<string>(this.saved.date||todayEkb());
   readonly offset = signal(0);
   readonly sessionId = signal('');
   readonly seats = signal<string[]>([]);
@@ -69,14 +81,18 @@ export class AdminTodayPage {
     : []);
   readonly department = computed(() => this.departments().find((d) => d.id === this.departmentId()));
 
+  readonly channels=rxResource({
+   params:()=>this.auth.can('orders')&&!this.demo&&this.department()&&this.valid()&&this.date()?{bath_id:this.bath(),department_id:this.departmentId(),from:this.date()+'T00:00:00+05:00',until:addDays(this.until()||this.date(),1)+'T00:00:00+05:00'}:undefined,
+   stream:({params})=>this.staff.pages<Order>('orders',params).pipe(map(rows=>Object.fromEntries(rows.map(o=>[o.id,names[o.booking_source||'web']]))))
+  });
   readonly occupancy = rxResource({
-    params: () => !this.demo && this.departmentId() && this.date()
-      ? { departmentId: this.departmentId(), date: this.date(), offset: this.offset() } : undefined,
-    stream: ({ params }) => this.api.adminOccupancy(this.auth.token, params.departmentId, params.date, params.offset),
+    params: () => !this.demo && this.department() && this.date()&&this.valid()
+      ? { departmentId: this.departmentId(), date: this.date(), offset: this.offset(),resource:this.resource(),until:this.until() } : undefined,
+    stream: ({ params }) => this.api.adminOccupancy(this.auth.token, params.departmentId, params.date, params.offset,params.resource,params.until),
   });
   readonly occupancyPage = computed(() => this.offset() / ADMIN_ORDER_PAGE_SIZE + 1);
   readonly sessions = rxResource({
-    params: () => !this.demo && this.department()?.mode === 'session' && this.date()
+    params: () => !this.demo && this.auth.can('orders') && this.department()?.mode === 'session' && this.date()
       ? { departmentId: this.departmentId(), date: this.date() } : undefined,
     stream: ({ params }) => this.api.getSessions(params.departmentId, params.date),
   });
@@ -86,7 +102,7 @@ export class AdminTodayPage {
     stream: ({ params }) => this.api.getSessionAvailability(params.departmentId, params.date, params.sessionId),
   });
   readonly sauna = rxResource({
-    params: () => !this.demo && this.department()?.mode === 'sauna' && this.date()
+    params: () => !this.demo && this.auth.can('orders') && this.department()?.mode === 'sauna' && this.date()
       ? { departmentId: this.departmentId(), date: this.date(), minutes: this.minutes() } : undefined,
     stream: ({ params }) => this.api.getSaunaDay(params.departmentId, params.date, params.minutes),
   });
@@ -123,11 +139,15 @@ export class AdminTodayPage {
     }
     return undefined;
   });
+  readonly preview=rxResource({
+   params:()=>this.original()&&this.selection()?{o:this.original()!,s:this.selection()!}:undefined,
+   stream:({params})=>this.api.previewMove(this.auth.token,params.o,params.s)
+  })
   readonly quote = rxResource({
     params: () => {
       const selection = this.selection();
       const guests = this.guests();
-      return selection && guests ? { selection, guests } : undefined;
+      return !this.moveId()&&selection && guests ? { selection, guests } : undefined;
     },
     stream: ({ params }) => this.api.quote(params.selection, params.guests),
   });
@@ -137,16 +157,27 @@ export class AdminTodayPage {
     return change?.quoteKey === this.quoteKey() ? change.previousAmount : undefined;
   });
 
+  dirty(): boolean {
+    return !!(this.name.trim() || this.phone.trim() || this.reason.trim() || this.seats().length || this.saunaStart() || this.retryOperation());
+  }
+  @HostListener('window:beforeunload', ['$event']) leave(e: BeforeUnloadEvent) {
+    if (this.dirty()) e.preventDefault();
+  }
+
   constructor() {
     effect(() => {
       if (!this.catalog.hasValue() || this.moveId()) return;
       const catalog = this.catalog.value();
       const selected = untracked(this.bath);
-      if (!catalog.some((b) => b.banya.id === selected)) {
+      const match=catalog.find(c=>c.banya.id===selected);
+      if(match){
+        if(!untracked(this.department)&&match.departments.some(d=>d.mode!=='info'))untracked(()=>this.selectDepartment(this.departments().find(d=>d.id===this.saved.dep)?.id||this.departments()[0]?.id||''))
+      }else{
         const first = catalog.find((b) => b.departments.some((d) => d.mode !== 'info'));
         if (first) untracked(() => this.selectBath(first.banya.id));
       }
     });
+    effect(()=>{if(this.department()&&!this.moveId()&&this.auth.token)sessionStorage.setItem('sb-staff:today',JSON.stringify({bath:this.bath(),dep:this.departmentId(),date:this.date(),until:this.until(),resource:this.resource()}))})
     let prefilled = '';
     effect(() => {
       const original = this.original();
@@ -194,7 +225,7 @@ export class AdminTodayPage {
 
   selectBath(id: string): void {
     if (this.busy()) return;
-    this.bath.set(id);
+    this.bath.set(id);this.resource.set('');
     this.selectDepartment(this.departments()[0]?.id ?? '');
   }
 
@@ -204,7 +235,7 @@ export class AdminTodayPage {
   }
 
   selectDate(date: string): void {
-    this.date.set(date);
+    this.date.set(date);this.until.set('');
     this.resetSelection();
   }
 
@@ -227,7 +258,8 @@ export class AdminTodayPage {
     const selection = this.selection();
     const guests = this.guests();
     const original = this.original();
-    if (this.busy() || this.retryOperation() || !selection || !guests || this.quote.isLoading() || !this.quote.hasValue()) return;
+    if(!this.auth.can('orders')||this.busy()||this.retryOperation()||!selection||!guests)return;
+    if(original?this.preview.isLoading()||!this.preview.hasValue()||!this.preview.value().manual_move_allowed:this.quote.isLoading()||!this.quote.hasValue())return;
     if (this.moveId() && (!this.mayMove() || this.moveNeedsRefresh() || this.move.isLoading())) return;
     const buyer = { name: this.name.trim(), phone: normalizePhone(this.phone) };
     const reason = this.reason.trim();
@@ -235,7 +267,7 @@ export class AdminTodayPage {
       this.error.set(original ? 'Укажите причину переноса.' : 'Укажите имя и телефон покупателя.');
       return;
     }
-    const amount = this.quote.value().total;
+    const amount = original?this.preview.value()!.proposed_quote.amount_kopecks:this.quote.value()!.total;
     const key = uuidv4();
     const request = original
       ? this.api.rescheduleStaffBooking(this.auth.token, original, selection, reason, amount, key)
@@ -260,6 +292,8 @@ export class AdminTodayPage {
       next: (o) => {
         this.retryOperation.set(undefined);
         this.busy.set(false);
+        this.name = this.phone = this.reason = '';
+        this.resetSelection();
         void this.router.navigate(['/admin/orders', o.id]);
       },
       error: (e: unknown) => {
@@ -272,7 +306,7 @@ export class AdminTodayPage {
         if (uncertain) return;
         if (error.conflictKind === 'price') {
           this.priceChange.set({ quoteKey: operation.quoteKey, previousAmount: operation.amount });
-          this.quote.reload();
+          this.quote.reload();this.preview.reload();
         } else if (operation.isMove && (error.conflictKind === 'version' || error.code === 'expired')) {
           this.moveNeedsRefresh.set(true);
         } else if (error.conflictKind === 'resource') {

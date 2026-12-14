@@ -1,0 +1,40 @@
+<div class="work">
+  <h1 class="admin-h1">Посещения</h1>
+  <work-scope [p]="this" [all]="true" [anyDep]="true" (changed)="load(0)" />
+  <div class="work-row">
+    <label
+      >Тестовая регистрация<select [(ngModel)]="status" (change)="load(0)">
+        <option value="">Все</option>
+        <option value="inside">Внутри</option>
+        <option value="exited">Вышли</option>
+      </select></label
+    >
+    <button (click)="refresh()">Обновить</button>
+  </div>
+  <work-status [page]="this" />
+  <p>На странице групп — {{ rows.length }}, гостей — {{ people }}</p>
+  @for (r of rows; track r.order_id) {
+    <section>
+      <strong>{{ bathName(r.bath_id) }} · {{ r.department_id }} · {{ r.guests }} чел.</strong>
+      <p>Заказ {{ r.order_id }}</p>
+      <p>
+        Вход {{ dt(r.entered_at) }} · план до {{ dt(r.scheduled_end) }} ·
+        {{ r.exited_at ? 'Выход ' + dt(r.exited_at) : 'Внутри' }} · превышение {{ r.overtime_seconds }} с
+      </p>
+      @if (admin && !r.exited_at) {
+        @if (manual === r.order_id) {
+          <label>Причина выхода без кода<input [(ngModel)]="reason" maxlength="300" /></label>
+          <button (click)="exit(r)" [disabled]="!reason.trim() || busy()">Подтвердить выход</button>
+        } @else {
+          <button (click)="manual = r.order_id; reason = ''">Выход без QR</button>
+        }
+      }
+    </section>
+  } @empty {
+    <p>Посещений нет</p>
+  }
+  <div class="work-row">
+    <button [disabled]="!off" (click)="load(off - 25)">Назад</button
+    ><button [disabled]="rows.length < 25" (click)="load(off + 25)">Далее</button>
+  </div>
+</div>

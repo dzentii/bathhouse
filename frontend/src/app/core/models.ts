@@ -1,3 +1,5 @@
+import type { BathContact, Layout, OrderSearch } from './api/contract';
+
 /**
  * Логическая модель данных по ФЗ (раздел II).
  * Поля и названия состояний — предварительные: окончательный контракт придёт вместе с бекендом.
@@ -9,6 +11,7 @@ export type VisitMode = 'session' | 'sauna' | 'info';
 export type Gender = 'male' | 'female';
 
 export interface Banya {
+  contacts?: BathContact[];
   id: string;
   name: string;
   address: string;
@@ -18,6 +21,9 @@ export interface Banya {
 }
 
 export interface Department {
+  pause?: string;
+  hours?: string[];
+  minDuration?: number;
   id: string;
   banyaId: string;
   name: string;
@@ -38,7 +44,7 @@ export interface Department {
 
 export interface SeatZone { name: string; seats: string[] }
 /** Места с координатами 0–1000 из готовой схемы зала (если сервер их отдаёт). */
-export interface SeatPlan { width: number; height: number; seats: { label: string; x: number; y: number }[] }
+export interface SeatPlan { layout?: Layout; width: number; height: number; seats: { label: string; x: number; y: number }[] }
 export interface SeatScheme { version: string; zones: SeatZone[]; plan?: SeatPlan }
 
 export interface SessionSlot {
@@ -149,7 +155,7 @@ export type OrderPaymentStatus = 'none' | 'pending' | 'accepted' | 'declined' | 
 export interface OrderView {
   id: string;
   version?: number;
-  bookingSource?: 'web' | StaffBookingChannel;
+  bookingSource?: 'web' | 'cashier' | StaffBookingChannel;
   status: OrderStatus;
   banya: Banya;
   department: Department;
@@ -168,7 +174,24 @@ export interface OrderView {
   paymentAttemptsUnavailable?: true;
   createdAt: string;
   ticketToken?: string;
-  history: { id?: string; at: string; text: string; actorId?: string; actorName?: string }[];
+  verificationCode?: string;
+  cancelledAt?: string;
+  reviewedAt?: string;
+  canRequest?: boolean;
+  paidAmount?: Kopecks;
+  linkStatus?: string;
+  serverTime?: string;
+  historyCursor?: { before: string; before_id: string };
+  history: {
+    id?: string;
+    at: string;
+    text: string;
+    actorId?: string;
+    actorName?: string;
+    noteId?: number;
+    replaces?: number;
+    content?: string;
+  }[];
   historyUnavailable?: 'payment' | 'all';
 }
 
@@ -230,6 +253,7 @@ export interface CustomerSession { token: string; profile: CustomerProfile }
 export const ADMIN_BANYA_PAGE_SIZE = 20;
 
 export interface AdminBanyaFields {
+  contacts?: BathContact[];
   name: string;
   address: string;
   description: string;
@@ -243,6 +267,7 @@ export interface AdminBanya extends AdminBanyaFields {
 }
 
 export interface AdminOrderFilter {
+  advanced?: OrderSearch;
   banyaId?: string;
   departmentId?: string;
   from?: string;
@@ -256,6 +281,8 @@ export const ADMIN_ORDER_PAGE_SIZE = 40;
 export interface AdminOrdersResult { items: OrderView[]; hasNext: boolean }
 
 export interface AdminOccupancyItem {
+  resource_id?: string;
+  block_id?: string;
   id: string;
   resource_label: string;
   state: 'held' | 'booked' | 'blocked';

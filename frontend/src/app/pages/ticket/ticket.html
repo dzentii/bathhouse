@@ -24,6 +24,7 @@
           </div>
         </div>
         <div class="cut"></div>
+        @if(qrImage();as src){<div class="stack" style="overflow-wrap:anywhere"><img [src]="src" alt="QR для проверки билета" width="220" height="220"><small>{{o.verificationCode}}</small></div>}
         <dl class="grid">
           <div><dt class="k">Дата</dt><dd class="v">{{ full(o.selection.date) }}</dd></div>
           <div><dt class="k">Время</dt><dd class="v v-lg">{{ o.selection.start }} – {{ o.selection.end }}</dd><span class="hint">окончание фиксировано, без дополнительного времени</span></div>

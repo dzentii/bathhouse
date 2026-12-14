@@ -31,6 +31,7 @@
             </button>
           }
         </div>
+        @if(!date()&&minutes()&&!dates.isLoading()){<button class="btn btn-ghost" (click)="minutes.set(undefined)">Показать минимальную длительность</button>}
         @if (dates.error(); as e) { <app-load-error [message]="msg(e)" (retry)="dates.reload()" /> }
         @else if (dates.isLoading()) { <span class="note">Загружаем календарь…</span> }
         @else if (!date()) { <span class="note">На эти даты нет доступного времени.</span> }

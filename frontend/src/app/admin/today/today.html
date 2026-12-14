@@ -34,7 +34,14 @@
       </label>
     </div>
 
-    @if (department() && date()) {
+    <div class="filters">
+    <label class="fl">Конец периода включительно<input type="date" class="sel" [ngModel]="until()" (ngModelChange)="until.set($event);offset.set(0)"></label>
+    <label class="fl">ID места<input class="sel" [ngModel]="resource()" (ngModelChange)="resource.set($event);offset.set(0)"></label>
+    @if(!valid()){<p role="alert">Выберите от 1 до 31 дня.</p>}
+    @if(auth.can('orders')){<a routerLink="/admin/cashier" [queryParams]="{bath_id:bath(),department_id:departmentId(),date:date(),link:1}">Новый заказ по ссылке</a>}
+    </div>
+    @if(catalog.hasValue()&&!catalog.value().length){<p>Нет доступных бань. Обратитесь к владельцу.</p>}
+    @if (department() && date()&&valid()) {
       <div class="grid">
         <section class="card admin">
           <div class="spread">
@@ -54,7 +61,10 @@
                   <li>
                     <strong>{{ row.resource_label }} · {{ state(row) }}</strong>
                     <span>{{ dateTime(row.starts_at) }} – {{ dateTime(row.visit_ends_at ?? row.ends_at) }}</span>
-                    @if (row.order_id) { <a [routerLink]="['/admin/orders', row.order_id]">Открыть бронь</a> }
+                    @if(row.visit_ends_at&&row.visit_ends_at!==row.ends_at){<span>Уборка {{dateTime(row.visit_ends_at)}} — {{dateTime(row.ends_at)}}</span>}
+                    @if(auth.can('cashier')){<a routerLink="/admin/cashier" [queryParams]="{bath_id:bath(),department_id:departmentId(),date:date(),resource_id:row.resource_id}">В кассу</a>}
+                    @if(auth.can('blocks')){<a routerLink="/admin/blocks" [queryParams]="{bath_id:bath(),department_id:departmentId(),date:date(),resource_id:row.resource_id}">Блокировки</a>}
+                    @if (row.order_id&&auth.can('orders')) { <a [routerLink]="['/admin/orders', row.order_id]">Открыть бронь {{channels.hasValue()?channels.value()[row.order_id]:''}}</a> }
                     @if (row.reason) { <span class="note">{{ row.reason }}</span> }
                   </li>
                 }
@@ -70,7 +80,7 @@
           }
         </section>
 
-        <form class="card admin" (ngSubmit)="submit()">
+        @if(auth.can('orders')){<form class="card admin" (ngSubmit)="submit()">
           <h2 class="ct">{{ moveId() ? 'Новое время и места' : 'Ручная бронь' }}</h2>
           <fieldset [disabled]="busy() || !!retryOperation() || moveNeedsRefresh() || move.isLoading()" class="booking-fields">
             @if (department()?.mode === 'session') {
@@ -91,6 +101,9 @@
                   @if (seatsRemoved().length) {
                     <p class="note" role="status">Больше недоступны места {{ seatsRemoved().join(', ') }}.</p>
                   }
+                  @if (hall.value().scheme.plan?.layout; as layout) {
+                    <seat-map [plan]="layout" [state]="hall.value().seats" [selected]="seats()" (choose)="toggleSeat($event)" />
+                  } @else {
                   <div class="cluster" role="group" aria-label="Места">
                     @for (zone of hall.value().scheme.zones; track zone.name) {
                       @for (seat of zone.seats; track seat) {
@@ -100,6 +113,7 @@
                       }
                     }
                   </div>
+                  }
                 } @else if (hall.isLoading()) { <span class="note">Проверяем места…</span> }
               } @else if (sessions.isLoading()) {
                 <span class="note">Загружаем сеансы…</span>
@@ -146,7 +160,11 @@
             @if (moveId() && selection(); as next) {
               <p>Новый визит: {{ long(next.date) }} · {{ next.start }}–{{ next.end }}.</p>
             }
-            @if (quote.isLoading()) { <span class="note" role="status">Рассчитываем стоимость…</span> }
+            @if(moveId()){
+              @if(preview.error();as e){<app-load-error [message]="err(e)" (retry)="preview.reload();move.reload()"/>}
+              @if(preview.hasValue()){<p>Новая цена {{preview.value().proposed_quote.amount_kopecks|money}} · разница {{preview.value().price_difference_kopecks|money}}</p>
+              @if(!preview.value().manual_move_allowed){<p>Ручной перенос недоступен.</p>}}
+            } @else if (quote.isLoading()) { <span class="note" role="status">Рассчитываем стоимость…</span> }
             @else if (quote.error(); as e) { <app-load-error [message]="err(e)" (retry)="quote.reload()" /> }
             @else if (quote.hasValue()) {
               @if (previousAmount() !== undefined) {
@@ -155,7 +173,7 @@
                 <strong>Стоимость по тарифу · {{ quote.value().total | money }}</strong>
               }
             }
-            <button class="btn btn-primary" type="submit" [disabled]="busy() || quote.isLoading() || !quote.hasValue() || !selection()">
+            <button class="btn btn-primary" type="submit" [disabled]="busy()||!selection()||(moveId()?preview.isLoading()||!preview.hasValue()||!preview.value().manual_move_allowed:quote.isLoading()||!quote.hasValue())">
               {{ previousAmount() !== undefined ? 'Подтвердить новую стоимость' : moveId() ? 'Подтвердить перенос' : 'Подтвердить бронь' }}
             </button>
           </fieldset>
@@ -167,7 +185,7 @@
             <p class="note">Результат не получен. Повторите исходный запрос, чтобы проверить, сохранилась ли бронь.</p>
             <button type="button" class="btn btn-ghost" (click)="retry()" [disabled]="busy()">Повторить запрос</button>
           }
-        </form>
+        </form>}
       </div>
     }
   }

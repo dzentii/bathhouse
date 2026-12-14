@@ -1,11 +1,23 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
+import { issues } from '../operations';
+import { OrderSearch } from '../../core/api/contract';
+import { compact } from '../../core/api/staff';
+import { HostListener, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { BookingApi } from '../../core/api/booking-api';
 import { AdminAuth } from '../../core/admin-auth.service';
 import { ADMIN_ORDER_PAGE_SIZE, OrderStatus, OrderView } from '../../core/models';
-import { STATUS_LABEL, dateLong, guestsText, isValidPhone, normalizePhone, resourcesText, todayEkb } from '../../core/format';
+import {
+  STATUS_LABEL,
+  dateLong,
+  guestsText,
+  isValidPhone,
+  normalizePhone,
+  resourcesText,
+  todayEkb,
+} from '../../core/format';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Notice } from '../../shared/notice';
 import { LoadError } from '../../shared/load-error';
@@ -23,10 +35,33 @@ export class AdminOrdersPage {
   readonly err = adminErrorHandler();
   readonly catalog = catalogResource();
 
-  readonly banyaId = signal('');
+  private params = inject(ActivatedRoute).snapshot.queryParams;
+  readonly demo = this.api.isDemo;
+  readonly issueLabels = issues;
+  readonly issueKeys = Object.keys(issues) as (keyof typeof issues)[];
+  readonly advanced = signal<OrderSearch>({ issue: this.issueKeys.find((k) => k === this.params['issue']) });
+  extra: OrderSearch = {};
+  filter(issue?: OrderSearch['issue']) {
+    this.advanced.set({ ...compact({ ...this.extra }), issue });
+    if (issue) {
+      this.from.set('');
+      this.to.set('');
+    }
+    this.resetPage();
+  }
+  reset() {
+    this.banyaId.set('');
+    this.departmentId.set('');
+    this.to.set('');
+    this.from.set('');
+    this.extra = {};
+    this.filter();
+    this.clearSearch();
+  }
+  readonly banyaId = signal<string>(this.params['bath_id'] || '');
   readonly departmentId = signal('');
-  readonly from = signal(todayEkb());
-  readonly to = signal(todayEkb());
+  readonly from = signal(this.advanced().issue ? '' : todayEkb());
+  readonly to = signal(this.advanced().issue ? '' : todayEkb());
   readonly offset = signal(0);
   readonly lookup = signal<{ phone?: string; orderId?: string }>({});
   readonly searching = computed(() => !!(this.lookup().phone || this.lookup().orderId));
@@ -36,29 +71,44 @@ export class AdminOrdersPage {
 
   readonly departments = computed(() => {
     const all = (this.catalog.hasValue() ? this.catalog.value() : undefined) ?? [];
-    return all.filter((c) => !this.banyaId() || c.banya.id === this.banyaId()).flatMap((c) => c.departments.filter((d) => d.mode !== 'info'));
+    return all.filter((c) => !this.banyaId() || c.banya.id === this.banyaId()).flatMap((c) => c.departments);
   });
 
   readonly orders = rxResource({
     params: () => ({
       banyaId: this.banyaId() || undefined,
       departmentId: this.departmentId() || undefined,
-      from: this.searching() ? undefined : this.from() || undefined,
-      to: this.searching() ? undefined : this.to() || undefined,
+      from: this.from() || undefined,
+      to: this.to() || undefined,
+      advanced: this.demo ? undefined : this.advanced(),
       ...this.lookup(),
       offset: this.offset(),
     }),
     stream: ({ params }) => this.api.adminOrders(this.auth.token, params),
   });
 
-  readonly list = computed(() => this.orders.hasValue() ? this.orders.value().items : []);
+  readonly list = computed(() => (this.orders.hasValue() ? this.orders.value().items : []));
   readonly page = computed(() => this.offset() / ADMIN_ORDER_PAGE_SIZE + 1);
   readonly hasNext = computed(() => this.orders.hasValue() && this.orders.value().hasNext);
 
   readonly tabs = computed(() => {
     const list = this.list();
-    const keys: (OrderStatus | 'all')[] = ['all', 'confirmed', 'held', 'pending', 'declined', 'expired', 'released', 'draft'];
-    return keys.map((k) => ({ key: k, label: k === 'all' ? 'Все' : STATUS_LABEL[k], count: k === 'all' ? list.length : list.filter((o) => o.status === k).length }))
+    const keys: (OrderStatus | 'all')[] = [
+      'all',
+      'confirmed',
+      'held',
+      'pending',
+      'declined',
+      'expired',
+      'released',
+      'draft',
+    ];
+    return keys
+      .map((k) => ({
+        key: k,
+        label: k === 'all' ? 'Все' : STATUS_LABEL[k],
+        count: k === 'all' ? list.length : list.filter((o) => o.status === k).length,
+      }))
       .filter((t) => t.key === 'all' || t.count > 0 || t.key === this.status());
   });
 
@@ -77,7 +127,11 @@ export class AdminOrdersPage {
       this.searchError.set('Введите номер телефона или полный номер заказа.');
       return;
     }
-    this.resetPage();
+    if (term || this.extra.ticket_id) {
+      this.from.set('');
+      this.to.set('');
+    }
+    this.filter(this.advanced().issue);
   }
 
   clearSearch(): void {
@@ -95,8 +149,17 @@ export class AdminOrdersPage {
     this.status.set('all');
   }
 
+  @HostListener('document:visibilitychange') refresh() {
+    if (!document.hidden) this.orders.reload();
+  }
   label = adminOrderStatusLabel;
-  long(d: string): string { return dateLong(d); }
-  res(o: OrderView): string { return resourcesText(o.selection); }
-  guests(o: OrderView): string { return guestsText(o.guests); }
+  long(d: string): string {
+    return dateLong(d);
+  }
+  res(o: OrderView): string {
+    return o.department.mode === 'info' ? 'Без выбора места' : resourcesText(o.selection);
+  }
+  guests(o: OrderView): string {
+    return guestsText(o.guests);
+  }
 }

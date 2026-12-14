@@ -1,3 +1,4 @@
+import { CheckoutStore } from '../checkout.store';
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParameterCodec, HttpParams } from '@angular/common/http';
 import { Observable, catchError, defer, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, tap, throwError, timeout, timer, toArray } from 'rxjs';
@@ -8,9 +9,9 @@ import {
   DepartmentDetails, Guests, HoldResult, LoginCodeRequest, OrderStatus, OrderView, PaymentCheck, Quote, ReleaseOutcome, SaunaDay, ScheduleException,
   Selection, SessionAvailability, SessionSlot, StaffBookingChannel, TariffLine, TariffRule, TestPaymentOutcome, WeekScheduleDay,
 } from '../models';
-import { TIME_ZONE, addDays, formatMoney, sortSeats, todayEkb, uuidv4 } from '../format';
+import { dateTimeEkb, TIME_ZONE, addDays, formatMoney, sortSeats, todayEkb, uuidv4 } from '../format';
 import {
-  WAttempt, WAvailability, WBath, WBlock, WBlockRelease, WBlockReleaseRequest, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WDepartments, WEmployee, WError, WGuest,
+  WAttempt, WAvailability, WBath, WBlock, WBlockRelease, WBlockReleaseRequest, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WEmployee, WError, WGuest,
   WHeldOrder, WHistoryEntry, WLayout, WList, WManagedBath, WOrder, WPaymentRequest, WProfile, WQuote, WSelection, WSession, WSlot, WTariff, WTicket,
 } from './wire';
 
@@ -113,7 +114,7 @@ function conditionOf(r: WTariff, f: PriceField, mode: string, base: number): str
 }
 function daysText(types: WDayType[]): string {
   const s = new Set(types);
-  if (s.has('weekday') && s.has('weekend')) return 'Все дни';
+  if (s.has('weekday') && s.has('weekend') && s.has('holiday')) return 'Все дни';
   const parts = [s.has('weekday') ? 'Пн–Пт' : '', s.has('weekend') ? 'Сб–Вс' : '', s.has('holiday') ? 'праздники' : ''].filter(Boolean);
   return parts.join(', ');
 }
@@ -121,7 +122,12 @@ function activeOn(r: WTariff, date: string): boolean { return r.valid_from <= da
 
 /* ---------- Ошибки ---------- */
 
-function toApiError(e: unknown): ApiError {
+export function retryMessage(e: HttpErrorResponse) {
+  const h = e.headers.get('Retry-After');
+  const seconds = h ? Number(h) || Math.ceil((Date.parse(h) - Date.now()) / 1000) : 0;
+  return seconds > 0 ? `Повторите через ${seconds} с.` : 'Сервис временно недоступен. Повторите позже.';
+}
+export function toApiError(e: unknown): ApiError {
   if (e && typeof e === 'object' && 'code' in e && 'message' in e && !(e instanceof HttpErrorResponse)) return e as ApiError;
   if (!(e instanceof HttpErrorResponse)) return { code: 'unknown', message: 'Непредвиденная ошибка. Попробуйте ещё раз.' };
   if (e.status === 0) return { code: 'network', message: 'Не удалось связаться с сервером. Проверьте соединение и попробуйте ещё раз.' };
@@ -133,7 +139,7 @@ function toApiError(e: unknown): ApiError {
     case 400: case 422: return { code: 'validation', message };
     case 401: return { code: 'unauthorized', message };
     case 403: return { code: 'forbidden', message };
-    case 404: case 410: return { code: 'not_found', message };
+    case 404: case 410: return { code: 'not_found', message:'Запись недоступна или больше не существует.' };
     // Здесь в conflictSeats пока внутренние id ресурсов; в номера мест их переводит createHold.
     case 409:
       if (code === 'request_in_progress') return { code: 'network', message };
@@ -143,7 +149,7 @@ function toApiError(e: unknown): ApiError {
         return { code: 'conflict', message, conflictKind: code === 'version_conflict' ? 'version' : 'idempotency' };
       }
       return { code: 'conflict', message };
-    case 429: return { code: 'unknown', message: `${message} Повторите чуть позже.` };
+    case 429: case 503: return { code:'network',message:retryMessage(e) };
     default: return { code: 'unknown', message: e.status >= 500 ? 'Сервис временно недоступен. Попробуйте ещё раз через несколько секунд.' : message };
   }
 }
@@ -156,6 +162,7 @@ function toApiError(e: unknown): ApiError {
 @Injectable()
 export class HttpBookingApi extends BookingApi {
   private http = inject(HttpClient);
+  private checkout = inject(CheckoutStore);
   private base = environment.apiBaseUrl;
 
   readonly isDemo = false;
@@ -171,14 +178,27 @@ export class HttpBookingApi extends BookingApi {
     if (opts.key) h = h.set('X-Idempotency-Key', opts.key);
     return h;
   }
-  private get<T>(path: string, params?: Record<string, string | number | boolean | undefined>, token?: string): Observable<T> {
+  private get<T>(
+    path: string,
+    params?: Record<string, string | number | boolean | undefined>,
+    token?: string,
+  ): Observable<T> {
     // Строгое кодирование: стандартный кодировщик не экранирует «+» в «+05:00», и сервер читает его как пробел.
     let p = new HttpParams({ encoder: STRICT_CODEC });
     for (const [k, v] of Object.entries(params ?? {})) if (v !== undefined && v !== '') p = p.set(k, String(v));
-    return this.http.get<T>(this.base + path, { params: p, headers: this.headers({ token }) }).pipe(catchError((e) => throwError(() => toApiError(e))));
+    return this.http
+      .get<T>(this.base + path, { timeout: 18000, params: p, headers: this.headers({ token }) })
+      .pipe(catchError((e) => throwError(() => toApiError(e))));
   }
-  private send<T>(method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body: unknown, opts: { token?: string; key?: string } = {}): Observable<T> {
-    return this.http.request<T>(method, this.base + path, { body, headers: this.headers(opts) }).pipe(catchError((e) => throwError(() => toApiError(e))));
+  private send<T>(
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+    path: string,
+    body: unknown,
+    opts: { token?: string; key?: string } = {},
+  ): Observable<T> {
+    return this.http
+      .request<T>(method, this.base + path, { timeout: 18000, body, headers: this.headers(opts) })
+      .pipe(catchError((e) => throwError(() => toApiError(e))));
   }
 
   /* ---------- Кэш справочников ---------- */
@@ -194,16 +214,25 @@ export class HttpBookingApi extends BookingApi {
     this.cache.set(key, { at: Date.now(), value });
     return value;
   }
+  override clearCache() {
+    this.cache.clear();
+  }
   private invalidate(prefix: string): void { for (const k of [...this.cache.keys()]) if (k.startsWith(prefix)) this.cache.delete(k); }
 
-  private baths(): Observable<Banya[]> {
-    return this.cached('baths', () => this.get<WList<WBath>>('/baths', { limit: 100 }).pipe(map((r) => r.items.map(toBanya))), 60_000);
+  private pages<T>(path: string, offset = 0): Observable<T[]> {
+    return this.get<WList<T>>(path, { limit: 100, offset }).pipe(
+      switchMap(({ items, limit }) =>
+        items.length < limit || !limit
+          ? of(items)
+          : this.pages<T>(path, offset + limit).pipe(map((rest) => [...items, ...rest])),
+      ),
+    );
   }
-  private bath(id: string): Observable<Banya> {
-    return this.baths().pipe(switchMap((list) => {
-      const b = list.find((x) => x.id === id);
-      return b ? of(b) : throwError(() => ({ code: 'not_found', message: 'Баня не найдена.' } satisfies ApiError));
-    }));
+  private baths() {
+    return this.cached('baths', () => this.pages<WBath>('/baths').pipe(map((rows) => rows.map(toBanya))), 60000);
+  }
+  private bath(id: string) {
+    return this.cached('bath:' + id, () => this.get<WBath>('/baths/' + encodeURIComponent(id)).pipe(map(toBanya)));
   }
   private dept(id: string): Observable<WDepartment> { return this.cached(`dept:${id}`, () => this.get<WDepartment>(`/departments/${encodeURIComponent(id)}`), 60_000); }
   private config(id: string): Observable<WConfig> { return this.cached(`cfg:${id}`, () => this.get<WConfig>(`/departments/${encodeURIComponent(id)}/booking-config`)); }
@@ -219,15 +248,23 @@ export class HttpBookingApi extends BookingApi {
   getBanya(banyaId: string): Observable<{ banya: Banya; departments: Department[] }> {
     return forkJoin({
       banya: this.bath(banyaId),
-      list: this.get<WDepartments>(`/baths/${encodeURIComponent(banyaId)}/departments`, { limit: 100 }),
-    }).pipe(switchMap(({ banya, list }) => {
-      if (!list.items.length) return of({ banya, departments: [] });
-      // Цена «от» и вместимость — из опубликованных правил отделения.
-      return forkJoin(list.items.map((d) => d.mode === 'info'
-        ? of(toDepartment(d))
-        : this.config(d.id).pipe(map((c) => toDepartment(d, c)), catchError(() => of(toDepartment(d))))))
-        .pipe(map((departments) => ({ banya, departments })));
-    }));
+      list: this.pages<WDepartment>(`/baths/${encodeURIComponent(banyaId)}/departments`).pipe(map((items) => ({ items }))),
+    }).pipe(
+      switchMap(({ banya, list }) => {
+        if (!list.items.length) return of({ banya, departments: [] });
+        // Цена «от» и вместимость — из опубликованных правил отделения.
+        return forkJoin(
+          list.items.map((d) =>
+            d.mode === 'info'
+              ? of(toDepartment(d))
+              : this.config(d.id).pipe(
+                  map((c) => toDepartment(d, c)),
+                  catchError(() => of(toDepartment(d))),
+                ),
+          ),
+        ).pipe(map((departments) => ({ banya, departments })));
+      }),
+    );
   }
 
   getDepartment(banyaId: string, departmentId: string): Observable<DepartmentDetails> {
@@ -248,12 +285,19 @@ export class HttpBookingApi extends BookingApi {
 
   /* ---------- Доступность ---------- */
 
-  getSaleDates(departmentId: string, from?: string, to?: string): Observable<DateAvailability[]> {
-    return this.dept(departmentId).pipe(switchMap((d) => {
-      const start = from ?? todayEkb();
-      const end = to ?? addDays(start, (d.mode === 'sauna' ? SAUNA_SALE_DAYS : SESSION_SALE_DAYS) - 1);
-      return this.get<WCalendar>(`/departments/${encodeURIComponent(departmentId)}/availability-calendar`, { from: start, to: end });
-    }), map((c) => c.items.map((i) => ({ date: i.date, status: i.status, hasSessions: i.status === 'available' }))));
+  getSaleDates(departmentId: string, from?: string, to?: string, durationMinutes?: number): Observable<DateAvailability[]> {
+    return this.dept(departmentId).pipe(
+      switchMap((d) => {
+        const start = from ?? todayEkb();
+        const end = to ?? addDays(start, (d.mode === 'sauna' ? SAUNA_SALE_DAYS : SESSION_SALE_DAYS) - 1);
+        return this.get<WCalendar>(`/departments/${encodeURIComponent(departmentId)}/availability-calendar`, {
+          from: start,
+          to: end,
+          duration_minutes: durationMinutes,
+        });
+      }),
+      map((c) => c.items.map((i) => ({ date: i.date, status: i.status, hasSessions: i.status === 'available' }))),
+    );
   }
 
   getSessions(departmentId: string, date: string): Observable<SessionSlot[]> {
@@ -266,25 +310,35 @@ export class HttpBookingApi extends BookingApi {
   }
 
   getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability> {
-    return forkJoin({ layout: this.layout(departmentId), a: this.availability(departmentId, date) }).pipe(switchMap(({ layout, a }) => {
-      const item = a.items.find((i) => `${i.starts_at}|${i.ends_at}` === sessionId);
-      if (!item) return throwError(() => ({ code: 'conflict', message: 'Этот сеанс больше недоступен. Выберите другой.' } satisfies ApiError));
-      const state = new Map(item.resources.map((r) => [r.id, r.state ?? 'free']));
-      const active = layout.resources.filter((r) => r.active !== false);
-      const seats: SessionAvailability['seats'] = {};
-      for (const r of active) {
-        const st = state.get(r.id);
-        seats[r.label] = st === 'free' ? 'free' : st === 'blocked' || st === undefined ? 'blocked' : 'occupied';
-      }
-      return of({
-        scheme: {
-          version: String(layout.version),
-          zones: [{ name: 'Места', seats: sortSeats(active.map((r) => r.label)) }],
-          plan: { width: layout.width, height: layout.height, seats: active.map((r) => ({ label: r.label, x: r.x, y: r.y })) },
-        },
-        seats,
-      });
-    }));
+    return forkJoin({ layout: this.layout(departmentId), a: this.availability(departmentId, date) }).pipe(
+      switchMap(({ layout, a }) => {
+        const item = a.items.find((i) => `${i.starts_at}|${i.ends_at}` === sessionId);
+        if (!item)
+          return throwError(
+            () => ({ code: 'conflict', message: 'Этот сеанс больше недоступен. Выберите другой.' }) satisfies ApiError,
+          );
+        const state = new Map(item.resources.map((r) => [r.id, r.state ?? 'free']));
+        const active = layout.resources.filter((r) => r.active !== false);
+        const seats: SessionAvailability['seats'] = {};
+        for (const r of active) {
+          const st = state.get(r.id);
+          seats[r.label] = st === 'free' ? 'free' : st === 'blocked' || st === undefined ? 'blocked' : 'occupied';
+        }
+        return of({
+          scheme: {
+            version: String(layout.version),
+            zones: [{ name: 'Места', seats: sortSeats(active.map((r) => r.label)) }],
+            plan: {
+              layout: layout.elements ? (layout as import('./contract').Layout) : undefined,
+              width: layout.width,
+              height: layout.height,
+              seats: active.map((r) => ({ label: r.label, x: r.x, y: r.y })),
+            },
+          },
+          seats,
+        });
+      }),
+    );
   }
 
   getSaunaDay(departmentId: string, date: string, durationMinutes?: number): Observable<SaunaDay> {
@@ -346,18 +400,152 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  createHold(selection: Selection, guests: Guests, buyer: Buyer, expectedTotal: number, idempotencyKey: string): Observable<HoldResult> {
+  override resumeDraft(): Observable<OrderView | null> {
+    const k = 'sb-draft-operation';
+    let prev: { id: string; token: string; expected: number } | null = null;
+    try {
+      prev = JSON.parse(sessionStorage.getItem(k) || 'null');
+    } catch {}
+    if (!prev?.id || !prev.token) return of(null);
+    const { id, token, expected } = prev;
+    return this.getOrder(id, token).pipe(
+      map((o) => {
+        if (o.status === 'draft') return o;
+        if (o.quote.total !== expected && o.status === 'held') {
+          this.savePriceChange(o.id, { previous: expected, confirmed: false });
+        }
+        sessionStorage.removeItem(k);
+        return o;
+      }),
+      catchError((e: ApiError) => {
+        if (e.code === 'expired' || e.code === 'not_found') {
+          sessionStorage.removeItem(k);
+          return of(null);
+        }
+        return throwError(() => e);
+      }),
+    );
+  }
+  override claim(id: string, secret: string, key: string) {
+    return this.send<WCreatedOrder>('POST', '/orders/' + encodeURIComponent(id) + '/claim', { secret }, { key }).pipe(
+      map((r) => r.order_token),
+    );
+  }
+  override requestCancellation(id: string, token: string, version: number, key: string) {
+    return this.send<WOrder>(
+      'POST',
+      '/orders/' + encodeURIComponent(id) + '/cancellation-request',
+      { version },
+      { token, key },
+    ).pipe(map((o) => this.view(o)));
+  }
+  createHold(
+    selection: Selection,
+    guests: Guests,
+    buyer: Buyer,
+    expectedTotal: number,
+    idempotencyKey: string,
+  ): Observable<HoldResult> {
     return this.toWireSelection(selection, guests).pipe(
-      // Тот же ключ и то же тело при повторе вернут уже созданный черновик, а не второй заказ.
-      switchMap((s) => this.send<WCreatedOrder>('POST', '/orders', { selection: s, buyer }, { key: idempotencyKey })),
-      switchMap((created) => this.send<WHeldOrder>('POST', `/orders/${created.order.id}/hold`, {}, { token: created.order_token, key: uuidv4() }).pipe(
-        map((held) => {
-          if (held.order.amount_kopecks !== expectedTotal || held.price_changed) this.savePriceChange(held.order.id, { previous: expectedTotal, confirmed: false });
-          return this.view(held.order);
+      switchMap((wire) =>
+        defer(() => {
+          const k = 'sb-draft-operation';
+          type Draft = {
+            create: string;
+            body: { selection: WSelection; buyer: Buyer };
+            hold: string;
+            expected: number;
+            id?: string;
+            version?: number;
+            token?: string;
+            patch?: { payload: string; key: string };
+          };
+          let prev: Draft | undefined;
+          try {
+            prev = JSON.parse(sessionStorage.getItem(k) || 'null');
+          } catch {}
+          const body = { selection: wire, buyer };
+          const state: Draft = prev ?? { body, create: idempotencyKey, hold: uuidv4(), expected: expectedTotal };
+          const save = () => sessionStorage.setItem(k, JSON.stringify(state));
+          const remember = (o: WOrder) => {
+            state.id = o.id;
+            state.version = o.version;
+            this.checkout.saveAccess(o.id, state.token!);
+            save();
+          };
+          save();
+          const load =
+            state.id && state.token
+              ? this.get<WOrder>('/orders/' + state.id, undefined, state.token)
+              : this.send<WCreatedOrder>('POST', '/orders', state.body, { key: state.create }).pipe(
+                  tap(({ order, order_token }) => {
+                    state.token = order_token;
+                    remember(order);
+                  }),
+                  map((r) => r.order),
+                );
+          return load.pipe(
+            switchMap((o) => {
+              const stale = state.version !== undefined && state.version !== o.version;
+              remember(o);
+              if (stale && o.status === 'draft') {
+                state.body = { selection: o.selection, buyer: { name: o.buyer?.name || '', phone: o.buyer?.phone || '' } };
+                state.hold = uuidv4();
+                save();
+                throw {
+                  code: 'conflict',
+                  conflictKind: 'version',
+                  message:
+                    'Черновик изменён. Сверьте контакты, время и выбранные места с актуальным заказом перед повторным сохранением.',
+                } satisfies ApiError;
+              }
+              if (o.status !== 'draft') return of(o);
+              const changed = {
+                ...(JSON.stringify(state.body.selection) !== JSON.stringify(wire) ? { selection: wire } : {}),
+                ...(JSON.stringify(state.body.buyer) !== JSON.stringify(buyer) ? { buyer } : {}),
+              };
+              if (!Object.keys(changed).length) return of(o);
+              const patch = { version: o.version, ...changed },
+                payload = JSON.stringify(patch);
+              if (state.patch?.payload !== payload) state.patch = { payload, key: uuidv4() };
+              save();
+              return this.send<WOrder>('PATCH', '/orders/' + o.id, patch, { token: state.token, key: state.patch.key }).pipe(
+                tap((updated) => {
+                  state.body = body;
+                  state.expected = expectedTotal;
+                  state.hold = uuidv4();
+                  state.patch = undefined;
+                  remember(updated);
+                }),
+              );
+            }),
+            switchMap((o) =>
+              o.status !== 'draft'
+                ? of({ order: o, price_changed: false })
+                : this.send<WHeldOrder>('POST', '/orders/' + o.id + '/hold', {}, { token: state.token, key: state.hold }),
+            ),
+            map(({ order, price_changed }) => {
+              if (order.amount_kopecks !== state.expected || price_changed)
+                this.savePriceChange(order.id, { previous: state.expected, confirmed: false });
+              sessionStorage.removeItem(k);
+              return { order: this.view(order), accessToken: state.token! };
+            }),
+            catchError((e: ApiError) => {
+              if (
+                e.code === 'expired' ||
+                e.code === 'not_found' ||
+                e.code === 'unauthorized' ||
+                (!state.id && e.code !== 'network' && e.code !== 'unknown')
+              )
+                sessionStorage.removeItem(k);
+              return throwError(() => e);
+            }),
+          );
         }),
-        map((order) => ({ order, accessToken: created.order_token })),
-      )),
-      catchError((e: ApiError) => (e.code === 'conflict' && e.conflictSeats?.length ? this.conflictWithLabels(selection, e) : throwError(() => e))),
+      ),
+      catchError((e: ApiError) =>
+        e.code === 'conflict' && e.conflictSeats?.length ? this.conflictWithLabels(selection, e) : throwError(() => e),
+      ),
     );
   }
 
@@ -379,6 +567,24 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
+  private latestAttempt(id: string, token: string) {
+    const path = '/orders/' + encodeURIComponent(id) + '/payments';
+    // The server sorts by creation time and ID descending.
+    return this.get<WList<WAttempt>>(path, { limit: 100, offset: 0 }, token).pipe(
+      switchMap((r) =>
+        r.items.length ? this.get<WAttempt>(path + '/' + encodeURIComponent(r.items[0].id), undefined, token) : of(undefined),
+      ),
+    );
+  }
+  override checkoutOrder(id: string, token: string): Observable<OrderView> {
+    return this.getOrder(id, token).pipe(
+      switchMap((order) => {
+        if (order.status !== 'held' || this.hasPaymentInProgress(id) || order.paymentAttemptsUnavailable ||
+            ['pending', 'accepted', 'unavailable'].includes(order.paymentStatus || '')) return of(order);
+        return this.latestAttempt(id, token).pipe(map((a) => (a ? { ...order, paymentStatus: a.status } : order)));
+      }),
+    );
+  }
   getOrder(orderId: string, accessToken: string): Observable<OrderView> {
     return this.get<WOrder>(`/orders/${encodeURIComponent(orderId)}`, undefined, accessToken).pipe(
       catchError((e: ApiError) => throwError(() => (e.code === 'unauthorized' ? { code: 'not_found', message: 'Оформление не найдено или доступ к нему истёк.' } : e))),
@@ -404,24 +610,29 @@ export class HttpBookingApi extends BookingApi {
       return this.waitPayment(orderId, accessToken).pipe(timeout({ first: PAYMENT_WAIT_MS, with: paymentTimeoutError }));
     }
 
-    return this.get<WOrder>(`/orders/${id}`, undefined, accessToken).pipe(switchMap((o) => {
-      if (o.status !== 'held') return of(this.view(o));
-      const request: SavedPayment = {
-        key: idempotencyKey,
-        body: {
-          amount_kopecks: o.amount_kopecks,
-          currency: o.quote.currency,
-          price_hash: o.quote.price_hash,
-          outcome: outcome === 'decline' || outcome === 'lost-decline' ? 'declined' : 'success',
-        },
-      };
-      this.savePayment(orderId, request);
-      if (outcome !== 'lost' && outcome !== 'lost-decline') return this.waitPayment(orderId, accessToken);
-      return this.postPayment(orderId, accessToken, request).pipe(
-        // Имитируем потерянный ответ: ID восстанавливается повтором того же POST.
-        switchMap(() => throwError(() => ({ code: 'network', message: 'Ответ на оплату потерян.' } satisfies ApiError))),
-      );
-    }), timeout({ first: PAYMENT_WAIT_MS, with: paymentTimeoutError }));
+    return this.get<WOrder>(`/orders/${id}`, undefined, accessToken).pipe(
+      switchMap((o) => {
+        if (o.status !== 'held') return of(this.view(o));
+        if (o.payment?.attempts_unavailable || ['unavailable', 'accepted', 'pending'].includes(o.payment?.status || ''))
+          return paymentTimeoutError();
+        const request: SavedPayment = {
+          key: idempotencyKey,
+          body: {
+            amount_kopecks: o.amount_kopecks,
+            currency: o.quote.currency,
+            price_hash: o.quote.price_hash,
+            outcome: outcome === 'decline' || outcome === 'lost-decline' ? 'declined' : 'success',
+          },
+        };
+        this.savePayment(orderId, request);
+        if (outcome !== 'lost' && outcome !== 'lost-decline') return this.waitPayment(orderId, accessToken);
+        return this.postPayment(orderId, accessToken, request).pipe(
+          // Имитируем потерянный ответ: ID восстанавливается повтором того же POST.
+          switchMap(() => throwError(() => ({ code: 'network', message: 'Ответ на оплату потерян.' }) satisfies ApiError)),
+        );
+      }),
+      timeout({ first: PAYMENT_WAIT_MS, with: paymentTimeoutError }),
+    );
   }
 
   override hasPaymentInProgress(orderId: string): boolean {
@@ -455,28 +666,34 @@ export class HttpBookingApi extends BookingApi {
   checkPayment(orderId: string, accessToken: string): Observable<PaymentCheck> {
     const request = this.savedPayment(orderId);
     const path = `/orders/${encodeURIComponent(orderId)}/payments`;
-    const readAttempt = (paymentId: string) => this.get<WAttempt>(`${path}/${encodeURIComponent(paymentId)}`, undefined, accessToken);
+    const readAttempt = (paymentId: string) =>
+      this.get<WAttempt>(`${path}/${encodeURIComponent(paymentId)}`, undefined, accessToken);
     const attempt: Observable<WAttempt | undefined> = request?.paymentId
       ? readAttempt(request.paymentId)
       : request && !request.finished
         ? this.postPayment(orderId, accessToken, request).pipe(
-          switchMap((a) => {
-            this.savePayment(orderId, { ...request, paymentId: a.id });
-            return readAttempt(a.id);
-          }),
-        )
-        : of(undefined);
+            switchMap((a) => {
+              this.savePayment(orderId, { ...request, paymentId: a.id });
+              return readAttempt(a.id);
+            }),
+          )
+        : this.latestAttempt(orderId, accessToken);
     return attempt.pipe(
       map((a) => ({ a, error: undefined })),
       catchError((error: ApiError) => of({ a: undefined, error })),
-      switchMap(({ a, error }) => this.getOrder(orderId, accessToken).pipe(map((order): PaymentCheck => {
-        const paymentId = a?.id ?? this.savedPayment(orderId)?.paymentId;
-        const result = paymentResult(order, a?.status);
-        const current = this.savedPayment(orderId);
-        if (current && result !== 'pending' && result !== 'unknown') this.savePayment(orderId, { ...current, finished: true });
-        if (error && (result === 'unknown' || result === 'pending')) throw error;
-        return { order, result, paymentId };
-      }))),
+      switchMap(({ a, error }) =>
+        this.getOrder(orderId, accessToken).pipe(
+          map((order): PaymentCheck => {
+            const paymentId = a?.id ?? this.savedPayment(orderId)?.paymentId;
+            const result = paymentResult(order, a?.status);
+            const current = this.savedPayment(orderId);
+            if (current && result !== 'pending' && result !== 'unknown')
+              this.savePayment(orderId, { ...current, finished: true });
+            if (error && (result === 'unknown' || result === 'pending')) throw error;
+            return { order, result, paymentId };
+          }),
+        ),
+      ),
       timeout({ first: PAYMENT_WAIT_MS, with: paymentTimeoutError }),
     );
   }
@@ -491,19 +708,22 @@ export class HttpBookingApi extends BookingApi {
   }
 
   getTicket(ticketToken: string): Observable<OrderView> {
-    return this.get<WTicket>(`/tickets/${encodeURIComponent(ticketToken)}`).pipe(map((t): OrderView => ({
-      id: t.order_id,
-      status: 'confirmed',
-      ...visitDetails(t.visit),
-      selection: toSelection(t.visit),
-      guests: fromWireGuests(t.visit.guests),
-      buyer: { name: '', phone: '' },
-      quote: toQuote(t.visit),
-      paidAt: t.paid_at,
-      createdAt: t.paid_at,
-      ticketToken,
-      history: [],
-    })));
+    return this.get<WTicket>(`/tickets/${encodeURIComponent(ticketToken)}`).pipe(
+      map((t): OrderView => ({
+        id: t.order_id,
+        status: 'confirmed',
+        ...visitDetails(t.visit),
+        selection: toSelection(t.visit),
+        guests: fromWireGuests(t.visit.guests),
+        buyer: { name: '', phone: '' },
+        quote: toQuote(t.visit),
+        paidAt: t.paid_at,
+        createdAt: t.paid_at,
+        ticketToken,
+        verificationCode: t.verification_code,
+        history: [],
+      })),
+    );
   }
 
   private view(o: WOrder, status?: OrderStatus): OrderView {
@@ -532,12 +752,18 @@ export class HttpBookingApi extends BookingApi {
 
   /* ---------- Администратор ---------- */
 
-  adminLogin(login: string, password: string): Observable<{ token: string; name: string }> {
+  adminLogin(login: string, password: string) {
     return this.send<WSession>('POST', '/admin/sessions', { username: login, password }, { key: uuidv4() }).pipe(
-      catchError((e: ApiError) => throwError(() => (e.code === 'unauthorized' || e.code === 'validation' ? { ...e, message: 'Неверный логин или пароль.' } : e))),
-      switchMap((s) => this.get<WProfile>('/admin/me', undefined, s.access_token).pipe(
-        map((p) => ({ token: s.access_token, name: p.employee.display_name || p.employee.username })),
-      )),
+      catchError((e: ApiError) =>
+        throwError(() =>
+          e.code === 'unauthorized' || e.code === 'validation' ? { ...e, message: 'Неверный логин или пароль.' } : e,
+        ),
+      ),
+      switchMap((s) =>
+        this.get<WProfile>('/admin/me', undefined, s.access_token).pipe(
+          map((p) => ({ token: s.access_token, profile: p, name: p.employee.display_name || p.employee.username })),
+        ),
+      ),
     );
   }
 
@@ -565,13 +791,19 @@ export class HttpBookingApi extends BookingApi {
     return this.saveBanya('PATCH', `/admin/baths/${encodeURIComponent(id)}`, token, { ...fields, version }, key);
   }
 
-  private saveBanya(method: 'POST' | 'PATCH', path: string, token: string, body: unknown, key: string): Observable<AdminBanya> {
+  private saveBanya(
+    method: 'POST' | 'PATCH',
+    path: string,
+    token: string,
+    body: unknown,
+    key: string,
+  ): Observable<AdminBanya> {
     return this.send<WManagedBath>(method, path, body, { token, key }).pipe(
       timeout({
         first: 15_000,
-        with: () => throwError(() => ({ code: 'network', message: 'Сервер не подтвердил сохранение.' } satisfies ApiError)),
+        with: () => throwError(() => ({ code: 'network', message: 'Сервер не подтвердил сохранение.' }) satisfies ApiError),
       }),
-      tap(() => this.invalidate('baths')),
+      tap(() => this.clearCache()),
       map(toAdminBanya),
     );
   }
@@ -585,31 +817,56 @@ export class HttpBookingApi extends BookingApi {
       from: filter.from ? ekbIso(filter.from, 0) : undefined,
       until: filter.to ? ekbIso(addDays(filter.to, 1), 0) : undefined,
     };
-    const orders = filter.phone || filter.orderId
-      ? this.send<WList<WOrder>>('POST', '/admin/orders/search',
-        { ...params, order_id: filter.orderId, phone: filter.phone }, { token, key: uuidv4() })
-      : this.get<WList<WOrder>>('/admin/orders', params, token);
-    return orders.pipe(map((r) => ({
-      items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE).map((o) => this.view(o, adminStatus(o))),
-      hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && filter.offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
-    })));
+    const orders =
+      filter.advanced || filter.phone || filter.orderId
+        ? this.send<WList<WOrder>>(
+            'POST',
+            '/admin/orders/search',
+            { ...params, ...filter.advanced, order_id: filter.orderId, phone: filter.phone },
+            { token, key: uuidv4() },
+          )
+        : this.get<WList<WOrder>>('/admin/orders', params, token);
+    return orders.pipe(
+      map((r) => ({
+        items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE).map((o) => this.view(o, adminStatus(o))),
+        hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && filter.offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
+      })),
+    );
   }
 
   adminOrder(token: string, orderId: string): Observable<OrderView> {
     const id = encodeURIComponent(orderId);
-    type History = { items: WHistoryEntry[]; payment_history_unavailable?: true; unavailable?: true };
+    type History = {
+      next_before?: string;
+      next_before_id?: string;
+      items: WHistoryEntry[];
+      payment_history_unavailable?: true;
+      unavailable?: true;
+    };
     return forkJoin({
       o: this.get<WOrder>(`/admin/orders/${id}`, undefined, token),
-      h: this.get<History>(`/admin/orders/${id}/history`, { limit: 100 }, token)
-        .pipe(catchError(() => of<History>({ items: [], unavailable: true }))),
-    }).pipe(map(({ o, h }) => ({
-      ...this.view(o, adminStatus(o)),
-      history: [...h.items].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).map((event) => ({
-        id: event.id, at: event.created_at, text: historyText(event),
-        actorId: event.actor_id, actorName: event.actor_display_name,
+      h: this.get<History>(`/admin/orders/${id}/history`, { limit: 100 }, token).pipe(
+        catchError(() => of<History>({ items: [], unavailable: true })),
+      ),
+    }).pipe(
+      map(({ o, h }) => ({
+        ...this.view(o, adminStatus(o)),
+        historyCursor: h.next_before && h.next_before_id ? { before: h.next_before, before_id: h.next_before_id } : undefined,
+        history: [...h.items]
+          .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+          .map((event) => ({
+            noteId: event.details?.note_id,
+            replaces: event.details?.replaces,
+            content: event.details?.text,
+            id: event.id,
+            at: event.created_at,
+            text: historyText(event),
+            actorId: event.actor_id,
+            actorName: event.actor_name || event.actor_display_name,
+          })),
+        historyUnavailable: h.unavailable ? 'all' : h.payment_history_unavailable ? 'payment' : undefined,
       })),
-      historyUnavailable: h.unavailable ? 'all' : h.payment_history_unavailable ? 'payment' : undefined,
-    })));
+    );
   }
 
   override adminHistoryAuthors(token: string, actorIds: string[]): Observable<Record<string, string>> {
@@ -633,13 +890,30 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  adminOccupancy(token: string, departmentId: string, date: string, offset: number): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }> {
-    return this.get<WList<AdminOccupancyItem>>(`/admin/departments/${encodeURIComponent(departmentId)}/occupancy`, {
-      from: ekbIso(date, 0), until: ekbIso(addDays(date, 1), 0), limit: ADMIN_ORDER_PAGE_SIZE + 1, offset,
-    }, token).pipe(map((r) => ({
-      items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE),
-      hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
-    })));
+  adminOccupancy(
+    token: string,
+    departmentId: string,
+    date: string,
+    offset: number,
+    resource?: string,
+    until?: string,
+  ): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }> {
+    return this.get<WList<AdminOccupancyItem>>(
+      `/admin/departments/${encodeURIComponent(departmentId)}/occupancy`,
+      {
+        resource_id: resource,
+        from: ekbIso(date, 0),
+        until: ekbIso(addDays(until || date, 1), 0),
+        limit: ADMIN_ORDER_PAGE_SIZE + 1,
+        offset,
+      },
+      token,
+    ).pipe(
+      map((r) => ({
+        items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE),
+        hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
+      })),
+    );
   }
 
   createStaffBooking(token: string, selection: Selection, guests: Guests, buyer: Buyer, channel: StaffBookingChannel, amount: number, key: string): Observable<OrderView> {
@@ -652,6 +926,18 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
+  override previewMove(token: string, order: OrderView, selection: Selection) {
+    return this.toWireSelection(selection, order.guests).pipe(
+      switchMap(({ resource_ids, starts_at, ends_at }) =>
+        this.send<import('./contract').MovePreview>(
+          'POST',
+          '/admin/orders/' + encodeURIComponent(order.id) + '/reschedule-preview',
+          { version: order.version, resource_ids, starts_at, ends_at },
+          { token, key: uuidv4() },
+        ),
+      ),
+    );
+  }
   rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView> {
     return this.toWireSelection(selection, order.guests).pipe(
       shareReplay({ bufferSize: 1, refCount: false }),
@@ -828,12 +1114,12 @@ export class HttpBookingApi extends BookingApi {
 /* ---------- Преобразования ---------- */
 
 function toBanya(b: WBath): Banya {
-  return { id: String(b.id), name: b.name, address: b.address, shortAddress: b.address.replace(/^[^,]*Екатеринбург,\s*/, ''), description: b.description };
+  return { id: String(b.id), name: b.name, contacts:b.contacts??[],address: b.address, shortAddress: b.address.replace(/^[^,]*Екатеринбург,\s*/, ''), description: b.description };
 }
 
 function toAdminBanya(b: WManagedBath): AdminBanya {
   return {
-    id: String(b.id), name: b.name, address: b.address, description: b.description,
+    id: String(b.id), name: b.name, contacts:b.contacts??[],address: b.address, description: b.description,
     active: b.active, version: b.version, syncStatus: b.sync_status,
   };
 }
@@ -849,7 +1135,8 @@ function toDepartment(d: WDepartment, cfg?: WConfig, layout?: WLayout): Departme
     name: d.name,
     mode: d.mode,
     description: d.description,
-    tags: [],
+    tags: [], minDuration:cfg?.min_duration_minutes,hours:cfg?scheduleRows(cfg).map(r=>r.days+' '+r.value):[],
+    pause:cfg&&cfg.online_sales_enabled===false?'Продажи приостановлены '+(cfg.sales_paused_until?'до '+dateTimeEkb(cfg.sales_paused_until):'')+' '+cfg.sales_pause_reason:undefined,
     gender: genders.size === 1 && genders.has('male') ? 'male' : genders.size === 1 && genders.has('female') ? 'female' : undefined,
     priceFrom: prices.length ? Math.min(...prices) : undefined,
     baseGuests: d.mode === 'sauna' ? cfg?.base_guests ?? null : undefined,
@@ -908,7 +1195,7 @@ function toQuote(q: WQuote): Quote {
   return {
     lines: q.lines.map((l) => ({
       label: l.count > 1 ? `${l.description} × ${l.count}` : l.description,
-      amount: l.denominator ? Math.round(l.numerator / l.denominator) : l.rate_kopecks * l.count,
+      amount: q.mode==='info'?l.rate_kopecks*l.count:l.denominator ? Math.round(l.numerator / l.denominator) : l.rate_kopecks * l.count,
     })),
     total: q.amount_kopecks,
     currency: q.currency,
@@ -921,7 +1208,7 @@ function visitDetails(q: WQuote): Pick<OrderView, 'banya' | 'department'> {
   const address = q.bath_address ?? '';
   return {
     banya: { id, name: q.bath_name || `Баня №${id}`, address, shortAddress: address, description: '' },
-    department: { id: q.department_id, banyaId: id, name: q.department_name, mode: q.mode === 'sauna' ? 'sauna' : 'session', description: '', tags: [], rules: [] },
+    department: { id: q.department_id, banyaId: id, name: q.department_name, mode: q.mode==='info'?'info':q.mode === 'sauna' ? 'sauna' : 'session', description: '', tags: [], rules: [] },
   };
 }
 
@@ -946,12 +1233,14 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
   return {
     id: o.id,
     version: o.version,
-    bookingSource: o.booking_source,
+    bookingSource: o.booking_source,serverTime:o.server_time,paidAmount:o.payment?.paid_kopecks,linkStatus:o.payment_link_status,
+    cancelledAt:o.cancellation_requested_at,reviewedAt:o.cancellation_reviewed_at,
+    canRequest:(o.booking_source??'web')==='web'&&o.status==='confirmed'&&!o.cancellation_requested_at&&Date.parse(o.quote.starts_at)>Date.parse(o.server_time),
     status: status ?? publicStatus(o.status),
     ...visitDetails(visit),
     selection: toSelection(visit),
     guests: fromWireGuests(visit.guests),
-    buyer: { name: o.buyer.name ?? '', phone: o.buyer.phone ?? '' },
+    buyer: { name: o.buyer?.name ?? '', phone: o.buyer?.phone ?? '' },
     quote: toQuote(visit),
     previousTotal: change && change.previous !== o.amount_kopecks ? change.previous : undefined,
     newTotalConfirmed: change?.confirmed,
@@ -971,6 +1260,7 @@ function publicStatus(s: WOrder['status']): OrderStatus { return s; }
 function paymentResult(order: OrderView, attempt?: WAttempt['status']): PaymentCheck['result'] {
   if (order.status === 'confirmed' || order.status === 'expired' || order.status === 'released') return order.status;
   if (order.status === 'draft') return 'released';
+  if (order.paymentAttemptsUnavailable || ['pending', 'accepted', 'unavailable'].includes(order.paymentStatus || '')) return 'pending';
   if (attempt === 'declined' || attempt === 'rejected') return 'declined';
   return attempt ? 'pending' : 'unknown';
 }
@@ -981,8 +1271,12 @@ function adminStatus(o: WOrder): OrderStatus {
   return publicStatus(o.status);
 }
 
-function historyText(h: WHistoryEntry): string {
+export function historyText(h: WHistoryEntry): string {
+  if(h.action==='order.note')return (h.details?.replaces?'Исправление комментария':'Комментарий')+' · '+(h.details?.text||'Текст удалён по сроку хранения');
   const known: Record<string, string> = {
+    'order.link_created':'Создана ссылка на оплату','order.link_claimed':'Ссылка открыта покупателем','order.link_revoked':'Ссылка отозвана',
+    'order.cashier_confirmed':'Кассовая продажа подтверждена','order.recovered':'Завершено просроченное удержание',
+    'order.cancellation_requested':'Покупатель запросил отмену','order.cancellation_reviewed':'Заявка на отмену рассмотрена',
     'order.created': 'Создан черновик заказа',
     'order.updated': 'Черновик изменён',
     'order.held': 'Выбор удержан на 10 минут',

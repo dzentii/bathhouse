@@ -1,6 +1,6 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, HostListener, computed } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
-import { AdminAuth } from '../../core/admin-auth.service';
+import { AdminAuth, sections } from '../../core/admin-auth.service';
 import { BookingApi } from '../../core/api/booking-api';
 
 @Component({
@@ -12,12 +12,10 @@ import { BookingApi } from '../../core/api/booking-api';
 export class AdminLayout {
   readonly auth = inject(AdminAuth);
   readonly api = inject(BookingApi);
-  readonly links = [
-    { path: '/admin/today', label: 'Сегодня' },
-    { path: '/admin/orders', label: 'Заказы' },
-    { path: '/admin/baths', label: 'Бани' },
-    { path: '/admin/schedule', label: 'Расписание' },
-    { path: '/admin/tariffs', label: 'Тарифы' },
-    { path: '/admin/blocks', label: 'Блокировки' },
-  ];
+  readonly links = computed(() =>
+    sections.filter(([p]) => this.auth.can(p)).map(([p, label]) => ({ path: '/admin/' + p, label })),
+  );
+  @HostListener('document:visibilitychange') refresh() {
+    if (!document.hidden) this.auth.validate(true).subscribe({ error: () => {} });
+  }
 }

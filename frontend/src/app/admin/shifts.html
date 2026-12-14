@@ -1,0 +1,91 @@
+<div class="work">
+  <h1 class="admin-h1">Кассовые смены</h1>
+  <work-scope [p]="this" [all]="true" [departments]="false" (changed)="list(0)" />
+  <div class="work-row">
+    <label
+      >Состояние<select [(ngModel)]="status" (change)="list(0)">
+        <option value="">Все</option>
+        <option value="open">Открытые</option>
+        <option value="closed">Закрытые</option>
+      </select></label
+    >
+    <button (click)="refresh()">Обновить</button>
+  </div>
+  <work-status [page]="this" />
+  @if (selected; as s) {
+    <section>
+      <h2>{{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</h2>
+      <p>{{ dt(s.opened_at) }} — {{ s.closed_at ? dt(s.closed_at) : 'открыта' }} · тестовая смена</p>
+      <p>
+        Начало {{ money(s.opening_kopecks) }} · {{ s.count }} продаж · наличные {{ money(s.cash_kopecks) }} · карта
+        {{ money(s.card_kopecks) }}
+      </p>
+      <strong>В кассе ожидается {{ money(s.expected_kopecks) }}</strong>
+      @if (s.closed_at) {
+        <p>По факту {{ money(s.actual_kopecks!) }} · {{ difference(s.difference_kopecks!) }} · {{ s.comment }}</p>
+        <p>
+          {{ verify(sales, s) ? 'Итоги совпадают с продажами' : 'Расхождение с реестром продаж. Требуется сверка.' }}
+        </p>
+      } @else if ((s.actor_id === me.id && auth.can('cashier')) || auth.role() === 'owner') {
+        <div class="work-row">
+          <label
+            >Фактические наличные, ₽<input
+              type="number"
+              step=".01"
+              min="0"
+              [(ngModel)]="actual"
+              (ngModelChange)="dirty = true"
+          /></label>
+          @if (actual != null) {
+            <strong>{{ difference(kop(actual) - s.expected_kopecks) }}</strong>
+          }
+          <label
+            >{{ s.actor_id === me.id ? 'Комментарий при расхождении' : 'Причина закрытия чужой смены'
+            }}<input maxlength="500" [(ngModel)]="comment"
+          /></label>
+          <button
+            class="primary"
+            [disabled]="
+              busy() ||
+              actual == null ||
+              actual < 0 ||
+              ((kop(actual) - s.expected_kopecks !== 0 || s.actor_id !== me.id) && !comment.trim())
+            "
+            (click)="close(s)"
+          >
+            Закрыть смену
+          </button>
+        </div>
+      }
+      <div class="work-list">
+        @for (r of sales.slice(start, start + 20); track r.order_id) {
+          <div>
+            {{ r.order_id }} · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
+            {{ money(r.amount_kopecks) }}
+          </div>
+        } @empty {
+          Нет продаж
+        }
+      </div>
+      <div class="work-row">
+        <button [disabled]="!start" (click)="start = start - 20">Назад</button
+        ><button [disabled]="start + 20 >= sales.length" (click)="start = start + 20">Ещё продажи</button>
+      </div>
+    </section>
+  }
+  <div class="work-list">
+    @for (s of rows; track s.id) {
+      <div class="work-row">
+        <button (click)="open(s)" [disabled]="busy()">
+          {{ dt(s.opened_at) }} · {{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</button
+        ><span>{{ s.closed_at ? 'Закрыта' : 'Открыта' }} · {{ money(s.expected_kopecks) }}</span>
+      </div>
+    } @empty {
+      Смен нет
+    }
+  </div>
+  <div class="work-row">
+    <button [disabled]="!off" (click)="list(off - 20)">Назад</button
+    ><button [disabled]="rows.length < 20" (click)="list(off + 20)">Далее</button>
+  </div>
+</div>

@@ -1,4 +1,5 @@
-import { Component, computed, effect, inject, input, signal } from '@angular/core';
+import { OrderSupport } from '../support';
+import { viewChild, HostListener, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
@@ -6,19 +7,19 @@ import { Observable } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { AdminAuth } from '../../core/admin-auth.service';
 import { OrderView } from '../../core/models';
-import { asApiError, childrenText, dateLong, durationLabel, timeEkb, uuidv4 } from '../../core/format';
+import { asApiError, childrenText, dateLong, durationLabel, dateTimeEkb, uuidv4 } from '../../core/format';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { LoadError } from '../../shared/load-error';
 import { adminErrorHandler, adminOrderStatusLabel, canChangeStaffBooking, isStaffBooking } from '../admin-common';
 
 @Component({
   selector: 'app-admin-order',
-  imports: [RouterLink, FormsModule, MoneyPipe, LoadError],
+  imports: [OrderSupport,RouterLink, FormsModule, MoneyPipe, LoadError],
   templateUrl: './order.html',
   styleUrl: './order.scss',
 })
 export class AdminOrderPage {
-  private api = inject(BookingApi);
+  readonly api = inject(BookingApi);
   private auth = inject(AdminAuth);
   readonly err = adminErrorHandler();
   readonly orderId = input.required<string>();
@@ -40,6 +41,15 @@ export class AdminOrderPage {
   private readonly refreshing = signal(false);
   reason = '';
 
+  private support = viewChild(OrderSupport);
+  dirty(): boolean {
+    const support = this.support();
+    return !!((this.cancellation() && this.reason.trim()) || support?.text.trim() || support?.reason.trim());
+  }
+  @HostListener('window:beforeunload', ['$event']) leave(e: BeforeUnloadEvent) {
+    if (this.dirty()) e.preventDefault();
+  }
+
   constructor() {
     effect(() => {
       if (!this.refreshing() || this.order.status() !== 'resolved') return;
@@ -49,11 +59,12 @@ export class AdminOrderPage {
     });
   }
 
+  @HostListener('document:visibilitychange') refresh(){if(!document.hidden&&!this.dirty()&&!this.saving()&&!this.retryCancellation())this.order.reload()}
   kids(o: OrderView): string { return childrenText(o.guests.children); }
   label = adminOrderStatusLabel;
   duration = durationLabel;
   long(d: string): string { return dateLong(d); }
-  time(iso: string): string { return timeEkb(iso); }
+  time(iso: string): string { return dateTimeEkb(iso); }
   isStaff = isStaffBooking;
   canChange = canChangeStaffBooking;
   author(event: OrderView['history'][number]): string | undefined {

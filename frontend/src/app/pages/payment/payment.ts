@@ -1,7 +1,7 @@
-import { Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
+import { readClaim, forgetClaim } from '../../core/claim';
+import { HostListener, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { throwError } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { ApiError, OrderView, TestPaymentOutcome } from '../../core/models';
@@ -26,7 +26,8 @@ export class PaymentPage {
   private router = inject(Router);
 
   readonly orderId = input.required<string>();
-  token: string | null = null;
+  private readonly access = computed(() => this.store.access(this.orderId()));
+  get token() { return this.access(); }
 
   readonly now = signal(Date.now());
   readonly paying = signal(false);
@@ -44,11 +45,40 @@ export class PaymentPage {
     { value: 'lost-decline', label: 'Отказ без ответа' },
   ];
 
+  readonly claiming = signal(false);
+  readonly claimError = signal('');
+  readonly invitation = computed(() => !this.token && !!readClaim(this.orderId()));
+  private releaseKey = uuidv4();
+  @HostListener('document:visibilitychange') refresh() {
+    if (!document.hidden && this.token && !this.paying()) this.order.reload();
+  }
+  accept() {
+    const id = this.orderId(),
+      c = readClaim(id);
+    if (!c || this.claiming()) return;
+    this.claiming.set(true);
+    this.claimError.set('');
+    this.api.claim(id, c.secret, c.key).subscribe({
+      next: (t) => {
+        this.store.saveClaim(id, t);
+        forgetClaim(id);
+        this.claiming.set(false);
+      },
+      error: (e) => {
+        this.claiming.set(false);
+        this.claimError.set(
+          asApiError(e).code === 'not_found'
+            ? 'Ссылка недоступна. Срок истёк, ссылка отозвана или уже открыта.'
+            : asApiError(e).message,
+        );
+      },
+    });
+  }
   readonly order = rxResource({
-    params: () => this.orderId(),
+    params: () => this.token ? { id: this.orderId(), token: this.token } : undefined,
     stream: ({ params }) => {
-      this.token = this.store.access(params);
-      return this.token ? this.api.getOrder(params, this.token) : throwError(() => ({ code: 'not_found', message: 'Оформление не найдено.' }));
+      forgetClaim(params.id);
+      return this.api.checkoutOrder(params.id, params.token);
     },
   });
 
@@ -67,15 +97,25 @@ export class PaymentPage {
 
     // Оформление уже не ждёт оплаты — показываем фактический результат.
     effect(() => {
-      const o = (this.order.hasValue() ? this.order.value() : undefined);
-      if (o && (o.status !== 'held' || (!this.paying() && this.api.hasPaymentInProgress(o.id)))) {
+      const o = this.order.hasValue() ? this.order.value() : undefined;
+      if (o?.status === 'draft') {
+        void this.router.navigate(['/order'], { replaceUrl: true });
+        return;
+      }
+      if (
+        o &&
+        (o.status !== 'held' ||
+          ['pending', 'accepted', 'unavailable'].includes(o.paymentStatus || '') ||
+          o.paymentAttemptsUnavailable ||
+          (!this.paying() && this.api.hasPaymentInProgress(o.id)))
+      ) {
         this.router.navigate(['/result', o.id], { replaceUrl: true });
       }
     });
     // Срок вышел по часам — уточняем у сервера, он источник истины.
     let checkedFor = '';
     effect(() => {
-      const o = (this.order.hasValue() ? this.order.value() : undefined);
+      const o = this.order.hasValue() ? this.order.value() : undefined;
       if (o?.status === 'held' && this.remaining() === 0 && !this.paying() && checkedFor !== o.holdExpiresAt) {
         checkedFor = o.holdExpiresAt ?? '';
         setTimeout(() => this.order.reload(), 1500);
@@ -135,10 +175,10 @@ export class PaymentPage {
   }
 
   changeSelection(o: OrderView): void {
-    if (!this.token || this.paying() || this.api.hasPaymentInProgress(o.id)) return;
+    if (!this.token || this.paying() || this.releasing() || this.api.hasPaymentInProgress(o.id)) return;
     this.releasing.set(true);
     this.releaseError.set(null);
-    this.api.releaseHold(o.id, this.token, uuidv4()).subscribe({
+    this.api.releaseHold(o.id, this.token, this.releaseKey).subscribe({
       next: () => {
         const s = o.selection;
         this.router.navigate(['/banya', s.banyaId, s.departmentId, s.kind === 'session' ? 'seans' : 'sauna']);

@@ -12,7 +12,8 @@
       <div class="intro-text">
         <h1 class="h1">{{ d.banya.name }}</h1>
         <div class="addr"><app-icon name="pin" class="accent" /> {{ d.banya.address }}</div>
-        <p class="intro-desc">{{ d.banya.description }} Ниже — все действующие отделения, сгруппированные по способу посещения.</p>
+        @if(d.banya.description){<p class="intro-desc">{{d.banya.description}}</p>}
+        @for(c of d.banya.contacts;track $index){<p>{{c.label}} · @if(c.phone){<a [href]="'tel:'+c.phone">{{c.phone}}</a>} @if(c.email){<a [href]="'mailto:'+c.email">{{c.email}}</a>}</p>}
       </div>
       @if (other(); as ob) { <a class="btn btn-ghost" [routerLink]="['/banya', ob.id]">Перейти в {{ otherName() }} <span aria-hidden="true">→</span></a> }
     </section>
@@ -48,6 +49,8 @@
                 <div class="ph ph-cover dphoto">Фото {{ g.mode === 'sauna' ? 'сауны' : 'отделения' }}</div>
                 <div class="dbody">
                   <h3 class="h3">{{ x.name }}</h3>
+                  @if(x.description){<p>{{x.description}}</p>}@if(x.pause){<p>{{x.pause}}</p>}
+                  @if(x.hours?.length){<details><summary>Часы работы</summary>@for(line of x.hours;track $index){<div>{{line}}</div>}</details>}
                   <div class="cluster tags">
                     @for (t of x.tags; track t) { <span class="tag">{{ t }}</span> }
                     @if (g.mode === 'sauna') {

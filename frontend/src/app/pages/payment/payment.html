@@ -1,6 +1,10 @@
 <app-site-header [step]="3" />
 <main class="container page-main">
-  @if (!token) {
+  @if(!token&&invitation()){
+    <section class="card gap-16"><h1 class="h2">Заказ по ссылке</h1><p>Откройте заказ в этой вкладке, чтобы проверить данные и перейти к тестовой оплате. Ссылка одноразовая.</p>
+    <button class="btn btn-primary" [disabled]="claiming()" (click)="accept()">Открыть заказ</button>
+    @if(claimError()){<p role="alert">{{claimError()}}</p>}</section>
+  } @else if (!token) {
     <app-notice kind="empty" title="Оформление не найдено">Доступ к этому оформлению есть только в браузере, где оно создано. <a routerLink="/">На главную</a></app-notice>
   } @else if (order.error(); as e) {
     <app-load-error [message]="msg(e)" (retry)="order.reload()" />

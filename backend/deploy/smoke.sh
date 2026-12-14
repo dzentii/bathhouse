@@ -18,7 +18,7 @@ for line in open(sys.argv[1]):
 PY
 )
 # Verify real HTTPS and Caddy routing; DNS must already point to this server.
-for path in / /banya/1 /admin/today /admin/baths /admin/baths/new /admin/baths/1 /api/v1/baths /swagger/ /openapi.yaml; do
+for path in / /banya/1 /admin/today /admin/cashier /admin/shifts /admin/visits /admin/operations /admin/employees /admin/profile /admin/departments /admin/hall /admin/reports /admin/logs /admin/baths /admin/baths/new /admin/baths/1 /api/v1/baths /swagger/ /openapi.yaml; do
     curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --retry-max-time 120 --max-time 10 "https://$domain$path" -o /dev/null
 done
 for path in /__missing_frontend_route__ /admin/__missing_frontend_route__; do

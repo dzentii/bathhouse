@@ -1,4 +1,4 @@
-import { Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { HostListener, Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -11,15 +11,24 @@ import { LoadError } from '../../shared/load-error';
 import { adminErrorHandler } from '../admin-common';
 
 const EMPTY_FIELDS: AdminBanyaFields = { name: '', address: '', description: '', active: false };
-const FIELD_LABELS = { name: 'название', address: 'адрес', description: 'описание', active: 'видимость' } as const;
+const FIELD_LABELS = {
+  contacts: 'контакты',
+  name: 'название',
+  address: 'адрес',
+  description: 'описание',
+  active: 'видимость',
+} as const;
 
-function fieldsOf({ name, address, description, active }: AdminBanyaFields): AdminBanyaFields {
-  return { name, address, description, active };
+function fieldsOf({ contacts, name, address, description, active }: AdminBanyaFields): AdminBanyaFields {
+  return { contacts, name, address, description, active };
 }
 
 function diffFields(before: AdminBanyaFields, after: AdminBanyaFields): Partial<AdminBanyaFields> {
   const { name, address, description, active } = after;
   return {
+    ...(JSON.stringify(before.contacts ?? []) !== JSON.stringify(after.contacts ?? [])
+      ? { contacts: after.contacts ?? [] }
+      : {}),
     ...(before.name !== name ? { name } : {}),
     ...(before.address !== address ? { address } : {}),
     ...(before.description !== description ? { description } : {}),
@@ -44,7 +53,7 @@ export class AdminBanyaFormPage {
   readonly editing = computed(() => !!this.banyaId());
 
   readonly record = rxResource({
-    params: () => this.demo ? undefined : this.banyaId(),
+    params: () => (this.demo ? undefined : this.banyaId()),
     stream: ({ params }) => this.api.adminBanya(this.auth.token, params),
   });
   private readonly baseline = signal<AdminBanya | undefined>(undefined);
@@ -63,11 +72,20 @@ export class AdminBanyaFormPage {
 
   private readonly cleaned = computed(() => {
     const draft = this.draft();
-    return { ...draft, name: draft.name.trim(), address: draft.address.trim() };
+    return {
+      ...draft,
+      contacts: draft.contacts?.map((c) => ({
+        label: c.label.trim(),
+        phone: c.phone?.trim() || undefined,
+        email: c.email?.trim() || undefined,
+      })),
+      name: draft.name.trim(),
+      address: draft.address.trim(),
+    };
   });
   readonly nameError = computed(() => this.requiredTextError(this.cleaned().name, 200, 'Укажите название.'));
   readonly addressError = computed(() => this.requiredTextError(this.cleaned().address, 500, 'Укажите адрес.'));
-  readonly descriptionError = computed(() => this.draft().description.length > 12_000 ? 'Максимум 12 000 символов.' : '');
+  readonly descriptionError = computed(() => (this.draft().description.length > 12_000 ? 'Максимум 12 000 символов.' : ''));
   readonly hasChanges = computed(() => {
     const saved = this.bath();
     return !saved || Object.keys(diffFields(saved, this.cleaned())).length > 0;
@@ -99,7 +117,33 @@ export class AdminBanyaFormPage {
     this.draft.update((draft) => ({ ...draft, [key]: value }));
   }
 
+  dirty(): boolean {
+    const form = this.draft();
+    if (this.saving() || !this.hasChanges()) return false;
+    return this.editing()
+      ? !!this.bath()
+      : !!(form.name || form.address || form.description || form.active || form.contacts?.length);
+  }
+
+  @HostListener('window:beforeunload', ['$event']) leave(e: BeforeUnloadEvent) {
+    if (this.dirty()) e.preventDefault();
+  }
+  contact(i: number, key: 'label' | 'phone' | 'email', v: string) {
+    const rows = [...(this.draft().contacts ?? [])];
+    rows[i] = { ...rows[i], label: rows[i]?.label || '', [key]: v };
+    this.setField('contacts', rows);
+  }
+  remove(i: number) {
+    this.setField(
+      'contacts',
+      this.draft().contacts?.filter((_, j) => i !== j),
+    );
+  }
   save(): void {
+    if (this.draft().contacts?.some((c) => !c.label.trim() || (!c.phone?.trim() && !c.email?.trim()))) {
+      this.error.set('Укажите подпись и телефон или почту для каждого контакта.');
+      return;
+    }
     this.attempted.set(true);
     if (this.demo || this.locked() || this.nameError() || this.addressError() || this.descriptionError()) return;
     const saved = this.bath();
@@ -145,7 +189,11 @@ export class AdminBanyaFormPage {
         const error = asApiError(e);
         this.retryRequest.set(error.code === 'network' || error.code === 'unknown' ? request : undefined);
         this.needsRefresh.set(error.conflictKind === 'version');
-        this.error.set(this.needsRefresh() ? 'Другой сотрудник изменил баню. Загрузите актуальные данные перед сохранением.' : this.err(e));
+        this.error.set(
+          this.needsRefresh()
+            ? 'Другой сотрудник изменил баню. Загрузите актуальные данные перед сохранением.'
+            : this.err(e),
+        );
       },
     });
   }
@@ -156,12 +204,18 @@ export class AdminBanyaFormPage {
     const changes = previous ? diffFields(previous, draft) : {};
     if (previous && (this.needsRefresh() || previous.version !== bath.version)) {
       const conflicts = (Object.keys(changes) as (keyof AdminBanyaFields)[])
-        .filter((key) => bath[key] !== previous[key] && bath[key] !== draft[key])
+        .filter(
+          (key) =>
+            JSON.stringify(bath[key]) !== JSON.stringify(previous[key]) &&
+            JSON.stringify(bath[key]) !== JSON.stringify(draft[key]),
+        )
         .map((key) => FIELD_LABELS[key]);
       this.error.set('');
-      this.notice.set(conflicts.length
-        ? `Данные обновлены. Другой сотрудник менял поля: ${conflicts.join(', ')}. В форме оставлены ваши значения. Проверьте их перед сохранением.`
-        : 'Данные обновлены. Ваши несохранённые изменения остались в форме.');
+      this.notice.set(
+        conflicts.length
+          ? `Данные обновлены. Другой сотрудник менял поля: ${conflicts.join(', ')}. В форме оставлены ваши значения. Проверьте их перед сохранением.`
+          : 'Данные обновлены. Ваши несохранённые изменения остались в форме.',
+      );
     }
     this.baseline.set(bath);
     this.draft.set({ ...fieldsOf(bath), ...changes });

@@ -1,4 +1,7 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideRouter } from '@angular/router';
+import { AdminAuth, staffInterceptor } from '../admin-auth.service';
+import { BookingApi } from './booking-api';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
@@ -36,13 +39,31 @@ describe('HttpBookingApi', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideHttpClient(), provideHttpClientTesting(), HttpBookingApi],
+      providers: [
+        provideRouter([]), provideHttpClient(withInterceptors([staffInterceptor])), provideHttpClientTesting(),
+        HttpBookingApi, { provide: BookingApi, useExisting: HttpBookingApi },
+      ],
     });
     api = TestBed.inject(HttpBookingApi);
     http = TestBed.inject(HttpTestingController);
   });
 
   afterEach(() => http.verify());
+
+  it('finishes sign-in before cancelling old staff requests and selects the role home', async () => {
+    const auth = TestBed.inject(AdminAuth);
+    const login = firstValueFrom(auth.login('qa', 'password'));
+    http.expectOne('/api/v1/admin/sessions').flush({ access_token: 'new-token' });
+    http.expectOne('/api/v1/admin/me').flush({
+      employee: { active: true, id: 'id', role: 'cashier', bath_ids: [1] }, session_id: 'new-session',
+    });
+    try {
+      expect(await login).toBe(true);
+      expect(auth.home()).toBe('cashier');
+    } finally {
+      sessionStorage.removeItem('sb-admin-session');
+    }
+  });
 
   it('opens the historical ticket without requesting the current catalog', async () => {
     const ticket = firstValueFrom(api.getTicket('ticket-token'));
@@ -283,5 +304,90 @@ describe('HttpBookingApi', () => {
     } finally {
       sessionStorage.removeItem('sb-payment:web-order');
     }
+  });
+
+  it('uses the single bath endpoint and follows department pages even on direct entry', async () => {
+    const p = firstValueFrom(api.getBanya('120'));
+    http.expectOne('/api/v1/baths/120').flush({ id: 120, address: 'Адрес', name: 'Баня' });
+    const page = (offset: number) =>
+      http.expectOne((r) => r.url === '/api/v1/baths/120/departments' && r.params.get('offset') === String(offset));
+    page(0).flush({ items: Array.from({ length: 100 }, (_, id) => ({ id: String(id), mode: 'info' })), limit: 100 });
+    page(100).flush({ items: [{ id: 'last', mode: 'info' }], limit: 100 });
+    expect((await p).departments.at(-1)?.id).toBe('last');
+  });
+  it('uses the same duration for sauna calendar filtering', async () => {
+    const p = firstValueFrom(api.getSaleDates('sauna', todayEkb(), todayEkb(), 90));
+    http.expectOne(department).flush({ id: 'sauna', mode: 'sauna' });
+    http
+      .expectOne((r) => r.params.get('duration_minutes') === '90' && r.url.endsWith('availability-calendar'))
+      .flush({ items: [] });
+    await p;
+  });
+  it('recovers the created order and reuses the hold key after losing the response', async () => {
+    const create = () =>
+      firstValueFrom(
+        api.createHold(sauna, { adults: 1, children: [] }, { name: 'Гость', phone: '79000000000' }, 250000, 'create-key'),
+      );
+    const url = '/api/v1/orders/staff-order';
+    const first = create();
+    http.expectOne('/api/v1/orders').flush({ order: { ...wireOrder, status: 'draft' }, order_token: 'guest' });
+    const hold = http.expectOne(url + '/hold');
+    expect(JSON.parse(sessionStorage.getItem('sb-draft-operation')!).version).toBe(3);
+    hold.error(new ProgressEvent('error'));
+    await expect(first).rejects.toMatchObject({ code: 'network' });
+    const next = create();
+    http.expectOne(url).flush({ ...wireOrder, status: 'draft' });
+    const retry = http.expectOne(url + '/hold');
+    expect(retry.request.headers.get('X-Idempotency-Key')).toBe(hold.request.headers.get('X-Idempotency-Key'));
+    retry.flush({ order: { ...wireOrder, status: 'held' } });
+    expect((await next).accessToken).toBe('guest');
+    expect(sessionStorage.getItem('sb-draft-operation')).toBeNull();
+  });
+  it('recovers a payment attempt from its list without submitting a payment', async () => {
+    const p = firstValueFrom(api.checkPayment('restore', 'guest'));
+    const path = '/api/v1/orders/restore';
+    http.expectOne((r) => r.url === path + '/payments' && r.params.get('offset') === '0').flush({ items: [{ id: 'a' }] });
+    http.expectOne(path + '/payments/a').flush({ id: 'a', status: 'pending' });
+    http.expectOne(path).flush({ ...wireOrder, id: 'restore', status: 'held' });
+    expect((await p).result).toBe('pending');
+  });
+  it('blocks another payment while Payment is unavailable, even without a saved attempt', async () => {
+    const order = { ...wireOrder, id: 'check', status: 'held', payment: { attempts_unavailable: true } };
+    const path = '/api/v1/orders/check';
+    const checkout = firstValueFrom(api.checkoutOrder('check', 'guest'));
+    http.expectOne(path).flush(order);
+    expect((await checkout).paymentAttemptsUnavailable).toBe(true);
+    const attempt = firstValueFrom(api.payTest('check', 'guest', 'success', 'test-key'));
+    http.expectOne(path).flush(order);
+    await expect(attempt).rejects.toHaveProperty('code', 'network');
+    http.expectNone({ method: 'POST', url: path + '/payments' });
+  });
+  it('reports an expired claim as unavailable without dropping the staff session', async () => {
+    const p = firstValueFrom(api.claim('id', 'test-secret', 'original-key'));
+    http.expectOne('/api/v1/orders/id/claim').flush({ error: { code: 'not_found' } }, { status: 404, statusText: 'Not Found' });
+    await expect(p).rejects.toHaveProperty('code', 'not_found');
+  });
+  it('claims a link without staff auth or a secret in the URL', async () => {
+    const p = firstValueFrom(api.claim('id', 'test-secret', 'original-key'));
+    const call = http.expectOne('/api/v1/orders/id/claim');
+    expect(call.request.headers.has('Authorization')).toBe(false);
+    expect(call.request.body).toEqual({ secret: 'test-secret' });
+    expect(call.request.headers.get('X-Idempotency-Key')).toBe('original-key');
+    call.flush({ order_token: 'guest' });
+    expect(await p).toBe('guest');
+  });
+  it('opens a ticket without seats and uses only its verification code', async () => {
+    const p = firstValueFrom(api.getTicket('opaque'));
+    http
+      .expectOne('/api/v1/tickets/opaque')
+      .flush({
+        order_id: 'id',
+        verification_code: 'verification',
+        visit: { ...wireOrder.quote, mode: 'info', resources: [], guests: [{ age: 30, count: 2 }] },
+      });
+    const result = await p;
+    expect(result.verificationCode).toBe('verification');
+    expect(result.department.mode).toBe('info');
+    expect(result.guests.adults).toBe(2);
   });
 });

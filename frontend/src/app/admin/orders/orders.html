@@ -1,4 +1,18 @@
 <h1 class="admin-h1">Заказы</h1>
+@if(!demo){
+<div class="work">
+<div class="work-row"><a routerLink="/admin/cashier" [queryParams]="{link:1,bath_id:banyaId(),department_id:departmentId()}">Новый заказ по ссылке</a>
+@for(k of issueKeys;track k){<button [attr.aria-pressed]="advanced().issue===k" (click)="filter(advanced().issue===k?undefined:k)">{{issueLabels[k]}}</button>}</div>
+@if(advanced().issue){<p>Проверьте карточку и историю заказа перед действием.</p>}
+<div class="work-row">
+<label>Номер с билета<input [(ngModel)]="extra.ticket_id"></label>
+<label>ID места<input [(ngModel)]="extra.resource_id"></label>
+<label>ID инициатора или автора ссылки<input [(ngModel)]="extra.staff_actor_id"></label>
+<label>Статус<select [(ngModel)]="extra.status"><option [ngValue]="undefined">Все</option><option value="draft">Черновик</option><option value="held">Удержание</option><option value="released">Снят</option><option value="confirmed">Подтверждён</option><option value="expired">Истёк</option></select></label>
+<label>Канал<select [(ngModel)]="extra.booking_source"><option [ngValue]="undefined">Все</option><option value="web">Сайт</option><option value="phone">Телефон</option><option value="front_desk">Стойка</option><option value="cashier">Касса</option></select></label>
+<label>Оплата<select [(ngModel)]="extra.test_tender"><option [ngValue]="undefined">Любая</option><option value="card">Карта</option><option value="cash">Наличные</option></select></label>
+<button (click)="reset()">Сбросить всё</button>
+</div></div>}
 <form class="filters" (ngSubmit)="search()">
   <label class="fl">Телефон или номер заказа
     <input class="sel" name="search" [(ngModel)]="searchText" maxlength="40" placeholder="+7 900 000-00-00">
@@ -22,12 +36,9 @@
       @for (d of departments(); track d.id) { <option [value]="d.id">{{ d.name }}</option> }
     </select>
   </label>
-  @if (searching()) {
-    <span class="note">Поиск по всем датам</span>
-  } @else {
+
     <label class="fl">Дата посещения с <input class="sel" type="date" [ngModel]="from()" (ngModelChange)="from.set($event); resetPage()"></label>
     <label class="fl">по <input class="sel" type="date" [ngModel]="to()" (ngModelChange)="to.set($event); resetPage()"></label>
-  }
 </div>
 <div class="cluster" role="group" aria-label="Статус на этой странице">
   <span class="note">На странице</span>
@@ -60,9 +71,10 @@
               @if (o.bookingSource === 'phone' || o.bookingSource === 'front_desk') {
                 <div class="note">{{ o.bookingSource === 'phone' ? 'Телефон' : 'Стойка' }}</div>
               }
+              @if(o.bookingSource==='cashier'){<div class="note">Касса</div>}
               @if (o.paymentAttemptsUnavailable) { <div class="note">Попытки оплаты недоступны</div> }
             </td>
-            <td><a [routerLink]="['/admin/orders', o.id]" class="text-sm">Открыть</a></td>
+            <td><a [routerLink]="['/admin/orders', o.id]" [queryParams]="{issue:advanced().issue}" class="text-sm">Открыть</a></td>
           </tr>
         }
       </tbody>

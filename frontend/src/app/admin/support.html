@@ -1,0 +1,69 @@
+<div class="work">
+  <work-status [page]="this" />
+  <section>
+    <h2>Сверка оплаты</h2>
+    @if (balance; as b) {
+      <p>
+        Цена {{ money(b.quoted_kopecks) }} · {{ states[b.state] }}
+        @if (b.recorded_kopecks != null) {
+          · зарегистрировано {{ money(b.recorded_kopecks) }}
+        }
+      </p>
+    }
+    @if (unavailable) {
+      <p>Попытки оплаты недоступны. Подтверждённая сумма сохраняется.</p>
+    }
+    @for (a of attempts; track a.id) {
+      <p>{{ dt(a.created_at) }} · {{ statuses[a.status] }} · {{ money(a.amount_kopecks) }}</p>
+    }
+    <button [disabled]="busy()" (click)="refresh()">Обновить сверку</button>
+    @if (order.linkStatus; as status) {
+      <p>Ссылка на оплату · {{ links[status] }}</p>
+      @if (status === 'pending') {
+        <button [disabled]="busy()" (click)="action('revoke-link')">Отозвать ссылку и освободить места</button>
+      }
+    }
+    @if (order.cancelledAt) {
+      <p>Заявка на отмену {{ dt(order.cancelledAt) }}. Билет действует. Возврат не выполнен.</p>
+      @if (order.reviewedAt) {
+        <p>Рассмотрена {{ dt(order.reviewedAt) }}</p>
+      } @else {
+        <button [disabled]="busy()" (click)="action('cancellation-review')">Отметить рассмотрение</button>
+      }
+    }
+    @if (expired) {
+      <p>Зависший резерв {{ order.id }} · {{ dt(order.serverHoldExpiresAt!) }} · {{ places }}</p>
+      <label>Причина завершения<input maxlength="300" [(ngModel)]="reason" /></label>
+      <button [disabled]="busy() || !reason.trim()" (click)="action('recover')">Завершить просроченный резерв</button>
+    }
+  </section>
+  <section>
+    @for (h of older; track h.id) {
+      <p>{{ dt(h.at) }} · {{ h.actorName || h.actorId }} · {{ h.text }}</p>
+    }
+    @if (cursor && !order.historyUnavailable) {
+      <button [disabled]="busy()" (click)="more()">
+        {{ partial ? 'Повторить страницу истории платежей' : 'Предыдущие события' }}
+      </button>
+    }
+    <h2>Служебные комментарии</h2>
+    @for (h of notes; track h.id) {
+      <p>
+        № {{ h.noteId }} · {{ h.actorName || h.actorId }} · {{ dt(h.at) }} · {{ h.text }}
+        @if (h.actorId === me.id && h.content && !replaced(h.noteId)) {
+          <button (click)="replaces = h.noteId; text = h.content">Исправить</button>
+        }
+      </p>
+    }
+    <label
+      >{{ replaces ? 'Исправление № ' + replaces : 'Новая запись'
+      }}<textarea maxlength="1000" [(ngModel)]="text"></textarea>
+    </label>
+    <div class="work-row">
+      <button [disabled]="busy() || !text.trim()" (click)="action('notes')">Добавить в историю</button>
+      @if (replaces) {
+        <button (click)="replaces = undefined; text = ''">Отменить исправление</button>
+      }
+    </div>
+  </section>
+</div>

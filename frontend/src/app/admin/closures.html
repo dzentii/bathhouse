@@ -1,0 +1,104 @@
+<div class="work">
+  <h1 class="admin-h1">Блокировки</h1>
+  <work-scope [p]="this" (changed)="change()" /><work-status [page]="this" />
+  @if (current?.mode === 'info') {
+    <p>В этом отделении нет закреплённых мест.</p>
+  }
+  @if (plan; as p) {
+    <section>
+      <h2>Период и места</h2>
+      <div class="work-row">
+        <label>С<input type="datetime-local" [(ngModel)]="from" (ngModelChange)="invalidate()" /></label
+        ><label>До<input type="datetime-local" [(ngModel)]="until" (ngModelChange)="invalidate()" /></label>
+        <button (click)="times()">Сеансы на дату начала</button>
+        @for (t of intervals; track $index) {
+          <button (click)="selectTime(t)">{{ t.start }} — {{ t.end }}</button>
+        }
+      </div>
+      <div class="work-row">
+        <button (click)="pick('')">Весь зал</button><button (click)="ids = []; invalidate()">Очистить</button>
+        @for (row of rows; track row) {
+          <button (click)="pick(row)">Ряд {{ row }}</button>
+        }
+      </div>
+      <seat-map [plan]="p" [selected]="labels(ids)" (choose)="toggle($event)" />
+      <p>Выбрано {{ ids.length }} · {{ labels(ids).join(', ') }}</p>
+      <label>Причина<input [(ngModel)]="reason" maxlength="300" /></label>
+      <div class="work-row">
+        <button [disabled]="busy() || !valid" (click)="preview(0)">Проверить пересечения</button>
+        <button [disabled]="busy() || !valid || days > 31" (click)="bulk()">Снять в выбранной области</button>
+      </div>
+      @if (check; as c) {
+        <p>Пересечений с учётом уборки · {{ c.total }}</p>
+        @for (i of c.items; track $index) {
+          <p>
+            {{ names[i.kind] }} · {{ labels(i.resource_ids).join(', ') }} · {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}
+          </p>
+        }
+        <div class="work-row">
+          @if (c.offset) {
+            <button (click)="preview(c.offset - c.limit)">Назад</button>
+          }
+          @if (c.offset + c.limit < c.total) {
+            <button (click)="preview(c.offset + c.limit)">Далее</button>
+          }
+          <button class="primary" [disabled]="busy() || !c.can_block || !reason.trim()" (click)="block()">
+            Закрыть выбранные места
+          </button>
+        </div>
+      }
+    </section>
+    <section>
+      <h2>Блокировки за выбранный период</h2>
+      <div class="work-row">
+        <label
+          >Место<select [(ngModel)]="resource">
+            <option value="">Все</option>
+            @for (r of p.resources; track r.id) {
+              <option [value]="r.id">{{ r.label }}</option>
+            }
+          </select></label
+        >
+        <label
+          >Состояние<select [(ngModel)]="active">
+            <option value="">Все</option>
+            <option value="true">Действующие</option>
+            <option value="false">Снятые</option>
+          </select></label
+        >
+        <button (click)="list(0)" [disabled]="busy()">Показать период</button>
+      </div>
+      @if (editing; as b) {
+        <article>
+          <h2>Изменить блокировку</h2>
+          <label>Причина<input maxlength="300" [(ngModel)]="b.reason" /></label>
+          <div class="work-row">
+            <label>С<input type="datetime-local" [(ngModel)]="start" /></label
+            ><label>До<input type="datetime-local" [(ngModel)]="end" /></label>
+            <button [disabled]="busy()" (click)="patch(b)">Сохранить</button
+            ><button (click)="editing = undefined; dirty = false">Отмена</button>
+          </div>
+        </article>
+      }
+      @for (b of blocks; track b.id) {
+        <article>
+          <strong>{{ b.active ? 'Действует' : 'Снята' }} · {{ b.reason }}</strong>
+          <p>{{ dt(b.starts_at) }} — {{ dt(b.ends_at) }} · {{ labels(b.resource_ids).join(', ') }}</p>
+          @if (b.active) {
+            <div class="work-row">
+              <button (click)="edit(b)">Изменить</button>
+              <button [disabled]="busy() || !part(b)" (click)="release(b)">Снять только пересечение</button
+              ><button [disabled]="busy()" (click)="remove(b)">Снять целиком</button>
+            </div>
+          }
+        </article>
+      } @empty {
+        Нет блокировок
+      }
+      <div class="work-row">
+        <button [disabled]="!off" (click)="list(off - 25)">Назад</button
+        ><button [disabled]="blocks.length < 25" (click)="list(off + 25)">Далее</button>
+      </div>
+    </section>
+  }
+</div>

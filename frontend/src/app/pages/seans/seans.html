@@ -66,7 +66,8 @@
             {{ lostSeats().length > 1 ? 'Места' : 'Место' }} {{ lostSeats().join(', ') }} стало недоступно и убрано из выбора. Ничего не удержано — выберите другое.
           </app-notice>
         }
-        @if (plan(); as pl) {
+        @if(a.scheme.plan?.layout;as layout){<seat-map [plan]="layout" [state]="a.seats" [selected]="picked()" [conflicts]="conflictSeats()" (choose)="toggle($event)"/>}
+        @else if (plan(); as pl) {
           <div class="plan-wrap">
             <div class="plan" [style.aspect-ratio]="pl.ratio">
               @for (p of pl.seats; track p.label) {
@@ -81,7 +82,7 @@
         } @else {
           <div class="divider">Парная</div>
         }
-        @for (z of a.scheme.zones; track z.name) {
+        @if(!a.scheme.plan?.layout){@for (z of a.scheme.zones; track z.name) {
           <div class="zone" [class.zone-fallback]="plan()">
             <span class="muted note">{{ z.name }}</span>
             <div class="cluster">
@@ -94,7 +95,7 @@
             </div>
           </div>
         }
-        @if (!plan()) { <div class="divider">Вход · раздевалка</div> }
+        }@if (!plan()) { <div class="divider">Вход · раздевалка</div> }
         <span class="note">Номера — по проверенной схеме зала; пропуски в нумерации сохраняются.</span>
         <div><button type="button" class="link-btn text-sm" (click)="avail.reload()">Обновить доступность</button></div>
       } @else {

@@ -1,3 +1,4 @@
+import { Staff } from '../core/api/staff';
 import { inject } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { forkJoin, of, switchMap } from 'rxjs';
@@ -6,7 +7,10 @@ import { AdminAuth } from '../core/admin-auth.service';
 import { Banya, Department, OrderView } from '../core/models';
 import { STATUS_LABEL, asApiError, nowEkbMinutes, todayEkb, toMinutes } from '../core/format';
 
-export interface CatalogEntry { banya: Banya; departments: Department[] }
+export interface CatalogEntry {
+  banya: Banya;
+  departments: Department[];
+}
 
 export function isStaffBooking(order: OrderView): boolean {
   return order.bookingSource === 'phone' || order.bookingSource === 'front_desk';
@@ -30,8 +34,12 @@ export function canChangeStaffBooking(order: OrderView): boolean {
 /** Справочник бань и отделений для фильтров админки. */
 export function catalogResource() {
   const api = inject(BookingApi);
+  const staff = inject(Staff);
   return rxResource<CatalogEntry[], void>({
-    stream: () => api.getBanyas().pipe(switchMap((bs) => bs.length ? forkJoin(bs.map((b) => api.getBanya(b.id))) : of([]))),
+    stream: () =>
+      !api.isDemo
+        ? staff.catalog()
+        : api.getBanyas().pipe(switchMap((bs) => (bs.length ? forkJoin(bs.map((b) => api.getBanya(b.id))) : of([])))),
   });
 }
 

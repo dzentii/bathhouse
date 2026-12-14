@@ -64,6 +64,8 @@
               @for (r of v.department.rules; track r) { <li><span aria-hidden="true" class="accent">—</span>{{ r }}</li> }
             </ul>
           }
+          @if(v.department.description){<p>{{v.department.description}}</p>}
+          @if(v.department.pause){<p class="note">{{v.department.pause}}</p>}@else{
           <div class="cta">
             @if (v.department.priceFrom != null) {
               <div class="stack stack-xs cta-price">
@@ -74,7 +76,7 @@
             <a class="btn btn-primary" [routerLink]="['/banya', v.banya.id, v.department.id, isSauna() ? 'sauna' : 'seans']">
               {{ isSauna() ? 'Выбрать время' : 'Выбрать сеанс' }} <span aria-hidden="true">→</span>
             </a>
-          </div>
+          </div>}
         </div>
       </section>
 

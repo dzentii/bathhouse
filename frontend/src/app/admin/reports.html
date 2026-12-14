@@ -1,0 +1,132 @@
+<div class="work">
+  <h1 class="admin-h1">Отчёты</h1>
+  <p>Тестовая оплата · Екатеринбург. Визиты отнесены к дню начала, занятость распределена по дням.</p>
+  <work-scope [p]="this" [all]="true" [anyDep]="true" (changed)="change()" />
+  <work-status [page]="this" />
+  <div class="work-row no-print">
+    <label>С<input type="date" [(ngModel)]="from" (ngModelChange)="dates()" [disabled]="busy()" /></label
+    ><label>По включительно<input type="date" [(ngModel)]="to" (ngModelChange)="dates()" [disabled]="busy()" /></label>
+    <button class="primary" (click)="refresh()" [disabled]="busy() || !valid">Показать сводку</button>
+    @if (!valid) {
+      <p>Выберите 1–14 дней</p>
+    }
+    <button [disabled]="busy() || !summary" (click)="save()">Сохранить снимок</button
+    ><button (click)="print()">Печать</button>
+  </div>
+  @for (r of [summary, saved?.report]; track $index) {
+    @if (r) {
+      <section>
+        <h2>
+          {{ $index ? 'Неизменяемый снимок' : 'Текущая сводка' }} · {{ 'date' in r ? r.date : r.from + ' — ' + r.to }}
+        </h2>
+        @if ($index && saved) {
+          <p>
+            Сохранил {{ saved.snapshot.saved_by }} · {{ dt(saved.snapshot.saved_at) }} · бани
+            {{ saved.snapshot.bath_ids.join(', ') }} · {{ saved.snapshot.department_id || 'Все отделения' }}
+          </p>
+        }
+        @let t = r.totals;
+        <p>
+          Подтверждения · сайт {{ t.confirmed_web }} · телефон {{ t.confirmed_phone }} · стойка и касса
+          {{ t.confirmed_front_desk }}
+        </p>
+        <strong>Тестовая оплата сайта и кассы {{ money(t.test_paid_kopecks) }}</strong>
+        <p>Резервы {{ t.active_holds }} · отмены {{ t.cancelled_staff }}</p>
+        <p>
+          Занятость в секундах · бронь {{ t.confirmed_resource_seconds }} · удержания {{ t.held_resource_seconds }} ·
+          блокировки {{ t.blocked_resource_seconds }}
+        </p>
+        @if ('days' in r) {
+          @for (day of r.days; track day.date) {
+            <p>
+              {{ day.date }} · подтверждено
+              {{ day.totals.confirmed_web + day.totals.confirmed_phone + day.totals.confirmed_front_desk }} ·
+              {{ money(day.totals.test_paid_kopecks) }}
+            </p>
+          }
+        }
+        @for (d of r.departments; track d.department_id) {
+          <p>
+            {{ d.bath_name }} · {{ d.department_name }} · {{ money(d.test_paid_kopecks) }} · подтверждено
+            {{ d.confirmed_web + d.confirmed_phone + d.confirmed_front_desk }} · удержания {{ d.active_holds }} · отмены
+            {{ d.cancelled_staff }}
+          </p>
+        }
+        <button (click)="download(r)">Выгрузить CSV</button>
+      </section>
+    }
+  }
+  <section>
+    <h2>Текущие заказы · {{ from }} — {{ to }}</h2>
+    <div class="work-row">
+      <label
+        >Канал<select [(ngModel)]="source" [disabled]="busy()" (change)="reset()">
+          <option value="">Все</option>
+          @for (s of ['web', 'phone', 'front_desk', 'cashier']; track s) {
+            <option [value]="s">{{ names[s] }}</option>
+          }
+        </select></label
+      >
+      <label
+        >Статус<select [(ngModel)]="status" [disabled]="busy()" (change)="reset()">
+          <option value="">Все</option>
+          @for (s of ['confirmed', 'held', 'cancelled']; track s) {
+            <option [value]="s">{{ names[s] }}</option>
+          }
+        </select></label
+      >
+      <button [disabled]="busy() || !valid" (click)="page()">Показать</button>
+    </div>
+    @for (d of details; track d.order_id) {
+      <p>
+        {{ dt(d.starts_at) }} · {{ d.order_id }} · {{ d.department_id }} · {{ names[d.booking_source] }} ·
+        {{ names[d.status] }} · заказ {{ money(d.quoted_kopecks) }} · оплата {{ money(d.test_paid_kopecks) }}
+      </p>
+    }
+    @if (next) {
+      <button [disabled]="busy()" (click)="page(true)">Ещё заказы</button>
+    } @else if (loaded) {
+      <strong
+        >Заказов {{ details.length }} · оплачено {{ money(paid) }}
+        @if (!source && !status && summary) {
+          · {{ paid === summary.totals.test_paid_kopecks ? 'Суммы совпадают' : 'Проверьте расхождение со сводкой' }}
+        }
+      </strong>
+    }
+  </section>
+  <section>
+    <h2>Продажи по моменту подтверждения</h2>
+    <div class="work-row">
+      <label>С<input type="datetime-local" [(ngModel)]="start" (change)="sales = undefined" /></label
+      ><label>До, не включая<input type="datetime-local" [(ngModel)]="end" (change)="sales = undefined" /></label>
+      <button [disabled]="busy() || !saleRange" (click)="shift()">Сверить</button>
+    </div>
+    @if (!saleRange) {
+      <p>Выберите период до 14 суток.</p>
+    }
+    @if (sales) {
+      <strong
+        >{{ dt(sales.from) }} — {{ dt(sales.until) }} · тестовых продаж {{ sales.count }} ·
+        {{ money(sales.amount_kopecks) }}</strong
+      >
+      @for (s of sales.items; track $index) {
+        <p>
+          {{ bathName(s.bath_id) }} · {{ s.department_id }} · {{ names[s.method] }} · {{ s.count }} ·
+          {{ money(s.amount_kopecks) }}
+        </p>
+      }
+    }
+  </section>
+  <section class="no-print">
+    <h2>Архив</h2>
+    <button [disabled]="busy()" (click)="history()">Показать снимки</button>
+    @for (a of archive; track a.id) {
+      <button (click)="show(a.id)">
+        {{ dt(a.saved_at) }} · {{ a.saved_by }} · {{ a.from }} — {{ a.to }} · бани {{ a.bath_ids.join(', ') }}
+      </button>
+    }
+    @if (cursor) {
+      <button (click)="history(true)">Ещё снимки</button>
+    }
+  </section>
+</div>

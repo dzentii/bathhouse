@@ -1,0 +1,42 @@
+<div class="work">
+  <h1 class="admin-h1">Журналы</h1>
+  <div class="work-row">
+    <button (click)="mode('department')" [attr.aria-pressed]="tab === 'department'">Отделение</button>
+    @if (admin && me.bath_ids == null) {
+      <button (click)="mode('audit')" [attr.aria-pressed]="tab === 'audit'">Общий аудит</button>
+    }
+    @if (me.role === 'owner') {
+      <button (click)="mode('security')" [attr.aria-pressed]="tab === 'security'">Безопасность</button>
+    }
+  </div>
+  @if (tab !== 'security') {
+    <work-scope [p]="this" [all]="tab === 'audit'" [departments]="tab === 'department'" (changed)="refresh()" />
+  }
+  <div class="work-row">
+    @if (tab !== 'department') {
+      <label>ID автора<input [(ngModel)]="actor" /></label><label>Действие<input [(ngModel)]="action" /></label>
+    }
+    @if (tab === 'security') {
+      <label>ID изменённого сотрудника<input [(ngModel)]="employee" /></label>
+    }
+    @if (tab === 'audit') {
+      <label>С<input type="date" [(ngModel)]="from" /></label><label>По<input type="date" [(ngModel)]="to" /></label>
+    }
+    <button (click)="refresh()" [disabled]="busy()">Показать</button>
+  </div>
+  <work-status [page]="this" />
+  @for (e of entries; track e.id) {
+    <article>
+      <strong>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }} · {{ e.action }}</strong>
+      <p>{{ tab === 'security' ? 'Сотрудник' : 'Объект' }} · {{ e.entity_id }}</p>
+      @for (s of diff(e.before, e.after); track $index) {
+        <p>{{ s }}</p>
+      }
+    </article>
+  } @empty {
+    Нет событий
+  }
+  @if (next) {
+    <button [disabled]="busy()" (click)="more()">Ещё события</button>
+  }
+</div>
