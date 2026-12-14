@@ -106,13 +106,15 @@
     }
     @if (sales) {
       <strong
-        >{{ dt(sales.from) }} — {{ dt(sales.until) }} · тестовых продаж {{ sales.count }} ·
-        {{ money(sales.amount_kopecks) }}</strong
+        >{{ dt(sales.from) }} — {{ dt(sales.until) }} · тестовых продаж {{ sales.count }} · продажи
+        {{ money(sales.amount_kopecks) }} · возвраты {{ money(sales.refunded_kopecks ?? 0) }} · итог
+        {{ money(sales.net_kopecks ?? sales.amount_kopecks - (sales.refunded_kopecks ?? 0)) }}</strong
       >
       @for (s of sales.items; track $index) {
         <p>
-          {{ bathName(s.bath_id) }} · {{ s.department_id }} · {{ names[s.method] }} · {{ s.count }} ·
-          {{ money(s.amount_kopecks) }}
+          {{ bathName(s.bath_id) }} · {{ s.department_id }} · {{ names[s.method] }} · {{ s.count }} · продажи
+          {{ money(s.amount_kopecks) }} · возвраты {{ money(s.refunded_kopecks ?? 0) }} · итог
+          {{ money(s.amount_kopecks - (s.refunded_kopecks ?? 0)) }}
         </p>
       }
     }

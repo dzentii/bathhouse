@@ -2,6 +2,8 @@ import { Component } from '@angular/core';
 import { Workspace, controls, iso, local, dirtyGuard } from './workspace';
 import {
   ManagedDepartment,
+  ManagedLayout,
+  ManagedResource,
   Department,
   BookingPolicy,
   WalkStatus,
@@ -29,6 +31,22 @@ export class Page extends Workspace {
   pause = '';
   syncReason = '';
   conflict = '';
+  resources: ManagedResource[] = [];
+  toggleReserve(id: string) {
+    if (!this.policy) return;
+    const ids = this.policy.counter_resource_ids ?? [];
+    this.policy.counter_resource_ids = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
+    this.editSettings();
+  }
+  kopecks(rubles: number | null) {
+    return rubles == null ? undefined : Math.round(rubles * 100);
+  }
+  checkOvertime(p: WalkSetup | BookingPolicy) {
+    const m = p.overtime_minutes,
+      k = p.overtime_kopecks;
+    if (m == null || !Number.isInteger(m) || m < 1 || m > 1440 || k == null || k < 0 || k > 100000000)
+      throw new Error('Проверьте интервал и сумму доплаты. Для отключения укажите цену 0.');
+  }
   settingsDirty = false;
   editSettings() {
     this.settingsDirty = true;
@@ -45,6 +63,7 @@ export class Page extends Workspace {
     return 'walkins/' + encodeURIComponent(this.dep);
   }
   reset() {
+    this.resources = [];
     this.record = undefined;
     this.info = undefined;
     this.policy = undefined;
@@ -71,10 +90,26 @@ export class Page extends Workspace {
     if (d.sync_status !== 'ready') return;
     if (d.mode === 'info') {
       this.walk = await this.api.get<WalkStatus>(this.walkPath);
-      this.setup = { ...this.walk.policy };
+      this.setup = { overtime_minutes: 30, overtime_kopecks: 0, ...this.walk.policy };
       this.price = this.setup.unit_kopecks ? this.setup.unit_kopecks / 100 : undefined;
     } else {
-      this.policy = await this.api.get<BookingPolicy>(this.base + '/booking-policy');
+      const policy = await this.api.get<BookingPolicy>(this.base + '/booking-policy');
+      this.policy = {
+        overtime_minutes: 30,
+        overtime_kopecks: 0,
+        ...policy,
+        counter_resource_ids: policy.counter_resource_ids ?? [],
+      };
+      const registry: ManagedResource[] = [];
+      for (;;) {
+        const page = await this.api.get<ManagedLayout>(this.base + '/resources', {
+          limit: 100,
+          offset: registry.length,
+        });
+        registry.push(...page.resources);
+        if (!page.limit || page.resources.length < page.limit) break;
+      }
+      this.resources = registry.filter((r) => r.active);
       this.pause = local(this.policy.sales_paused_until);
     }
   }
@@ -170,15 +205,21 @@ export class Page extends Workspace {
       async () => {
         if (kind === 'walk' && this.setup) {
           if (!this.price || this.price < 0) throw new Error('Укажите цену за человека');
+          this.checkOvertime(this.setup);
+          if (this.setup.child_kopecks != null && this.setup.child_kopecks < 0)
+            throw new Error('Проверьте детскую цену.');
           await this.api.send(this.walkPath, { ...this.setup, unit_kopecks: Math.round(this.price * 100) }, 'PUT');
         } else if (kind === 'policy' && this.policy) {
           const p = this.policy;
+          this.checkOvertime(p);
           if (!p.online_sales_enabled && (!p.sales_pause_reason.trim() || !this.pause))
             throw new Error('Укажите срок и причину паузы');
           await this.api.send(
             this.base + '/booking-policy',
             {
               ...p,
+              sauna_extra_from_age: this.mode === 'sauna' ? p.sauna_extra_from_age : undefined,
+              sauna_deposit_percent: this.mode === 'sauna' ? p.sauna_deposit_percent : undefined,
               sales_paused_until: p.online_sales_enabled ? null : iso(this.pause),
               sales_pause_reason: p.online_sales_enabled ? '' : p.sales_pause_reason,
             },

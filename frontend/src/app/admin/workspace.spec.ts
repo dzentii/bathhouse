@@ -11,10 +11,13 @@ import { captureClaim, readClaim, forgetClaim } from '../core/claim';
 
 describe('Staff operations', () => {
   it('restricts direct routes and global bath creation', () => {
-    for (const role of ['manager', 'cashier', 'accountant'] as const) {
+    for (const role of ['manager', 'cashier', 'accountant', 'controller'] as const) {
       expect(allowed(role, 'orders/:orderId', true)).toBe(false);
       expect(allowed(role, 'employees', true)).toBe(false);
     }
+    expect(allowed('controller', 'visits', false)).toBe(true);
+    expect(allowed('controller', 'cashier', true)).toBe(false);
+    expect(allowed('controller', 'reports', true)).toBe(false);
     expect(allowed('admin', 'baths/new', false)).toBe(false);
     expect(allowed('owner', 'employees', true)).toBe(true);
     expect(allowed('manager', 'departments', false)).toBe(true);
@@ -45,6 +48,11 @@ describe('Staff operations', () => {
       { test_tender: 'card', amount_kopecks: 700 },
     ] as ShiftSale[];
     expect(verifySales(rows, s)).toBe(true);
+    const extra = [
+      { kind: 'overtime', test_tender: 'cash', amount_kopecks: 150 },
+      { kind: 'refund', test_tender: 'card', amount_kopecks: -300 },
+    ] as ShiftSale[];
+    expect(verifySales([...rows, ...extra], { ...s, count: 4, cash_kopecks: 650, card_kopecks: 400 })).toBe(true);
     expect(verifySales(rows, { ...s, count: 1 })).toBe(false);
   });
   it('preserves revision and sends only edited layout data and removed new IDs', () => {

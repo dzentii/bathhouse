@@ -1,5 +1,56 @@
 <div class="work">
   <work-status [page]="this" />
+  @if (admin && pendingRefund) {
+    <section>
+      <p>Ответ на возврат не получен. Повторите исходный запрос для проверки результата.</p>
+      <button (click)="retryRefund()" [disabled]="busy()">Повторить запрос возврата</button>
+    </section>
+  } @else if (refundable) {
+    <section>
+      <h2>Тестовый возврат</h2>
+      @if (canSplit) {
+        <label
+          ><input
+            type="checkbox"
+            [disabled]="busy()"
+            [(ngModel)]="part"
+            (ngModelChange)="preview = undefined; indices = []"
+          />Выбрать места для частичного возврата</label
+        >
+      }
+      @if (part && canSplit) {
+        <div class="work-row">
+          @for (s of availableSeats; track s.index) {
+            <label
+              ><input
+                type="checkbox"
+                [disabled]="busy()"
+                [checked]="indices.includes(s.index)"
+                (change)="toggleSeat(s.index)"
+              />Место {{ s.label }} · №{{ s.index }}</label
+            >
+          }
+        </div>
+      } @else {
+        <p>Возврат всех оставшихся мест.</p>
+      }
+      <button [disabled]="busy() || (part && !indices.length)" (click)="estimate()">Рассчитать возврат</button>
+      @if (preview; as p) {
+        <p>
+          Места
+          @for (i of p.seat_indices; track i) {
+            {{ order.originalSeats?.[i - 1] }} (№{{ i }})
+          }
+        </p>
+        <p>Исходная сумма {{ money(p.base_kopecks) }} · удержание {{ money(p.withheld_kopecks) }}</p>
+        <strong>К возврату {{ money(p.refund_kopecks) }} · {{ names[p.method] }}</strong>
+        @if (p.method !== 'web') {
+          <p>Потребуется ваша открытая смена в этой бане.</p>
+        }
+        <button class="primary" [disabled]="busy()" (click)="confirmRefund()">Подтвердить возврат</button>
+      }
+    </section>
+  }
   <section>
     <h2>Сверка оплаты</h2>
     @if (balance; as b) {
@@ -9,6 +60,14 @@
           · зарегистрировано {{ money(b.recorded_kopecks) }}
         }
       </p>
+    }
+    @if (balance; as b) {
+      @if (b.recorded_kopecks != null) {
+        <p>
+          Возвраты {{ money(b.refunded_kopecks ?? 0) }} · после возвратов
+          {{ money(b.net_kopecks ?? b.recorded_kopecks) }}
+        </p>
+      }
     }
     @if (unavailable) {
       <p>Попытки оплаты недоступны. Подтверждённая сумма сохраняется.</p>
@@ -24,7 +83,7 @@
       }
     }
     @if (order.cancelledAt) {
-      <p>Заявка на отмену {{ dt(order.cancelledAt) }}. Билет действует. Возврат не выполнен.</p>
+      <p>Заявка на отмену {{ dt(order.cancelledAt) }}. Рассмотрение заявки само по себе не возвращает деньги.</p>
       @if (order.reviewedAt) {
         <p>Рассмотрена {{ dt(order.reviewedAt) }}</p>
       } @else {

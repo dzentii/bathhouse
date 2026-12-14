@@ -14,7 +14,7 @@
       @if (shift; as s) {
         <h2>Смена с {{ dt(s.opened_at) }}</h2>
         <p>
-          Начало {{ money(s.opening_kopecks) }} · {{ s.count }} продаж · наличные {{ money(s.cash_kopecks) }} · карта
+          Начало {{ money(s.opening_kopecks) }} · {{ s.count }} операций · наличные {{ money(s.cash_kopecks) }} · карта
           {{ money(s.card_kopecks) }} · в кассе {{ money(s.expected_kopecks) }}
         </p>
         <a routerLink="/admin/shifts" [queryParams]="{ bath_id: bath, shift: s.id }">Сверить и закрыть смену</a>
@@ -37,28 +37,29 @@
       </div>
     </section>
     <section>
-      <h2>Проверка билета</h2>
+      <h2>Оплата ручной брони</h2>
       <div class="work-row">
         <label
-          >Код с билета<input
-            autocomplete="off"
+          >Номер брони<input
+            [(ngModel)]="bookingNumber"
+            (ngModelChange)="checkout = undefined"
             [disabled]="busy()"
-            [(ngModel)]="code"
-            (ngModelChange)="ticket = undefined"
-            (keyup.enter)="verify(code)"
+            (keyup.enter)="findBooking()"
         /></label>
-        <button [disabled]="busy() || !code" (click)="verify(code)">Проверить</button
-        ><qr-scanner (found)="verify($event)" />
+        <button [disabled]="busy() || !bookingNumber.trim()" (click)="findBooking()">Найти бронь</button>
       </div>
-      @if (ticket; as t) {
-        <strong>Подтверждён · {{ t.visit.department_name }} · {{ seats(t.visit) }}</strong>
-        <p>{{ dt(t.visit.starts_at) }} — {{ dt(t.visit.ends_at) }} · Тестовая регистрация всей группы</p>
-        <div class="work-row">
-          <button [disabled]="busy()" (click)="visit('enter')">Вход</button
-          ><button [disabled]="busy()" (click)="visit('exit')">Выход</button>
-        </div>
+      @if (checkout; as c) {
+        <strong>{{ c.quote.department_name }} · {{ seats(c.quote) }}</strong>
+        <p>{{ dt(c.quote.starts_at) }} — {{ dt(c.quote.ends_at) }} · {{ money(c.quote.amount_kopecks) }}</p>
+        <button class="primary" [disabled]="busy() || !shift || !!pending" (click)="payBooking()">
+          Оплатить бронь · {{ names[tender] }}
+        </button>
+        @if (!shift) {
+          <p>Откройте свою смену в этой бане.</p>
+        }
       }
     </section>
+    <ticket-check [page]="this" />
     @if (link; as l) {
       <section>
         <strong>Ссылка открывает доступ к заказу. Передайте её покупателю лично.</strong>
@@ -96,6 +97,15 @@
             </button>
             <button [disabled]="busy() || !!pending" (click)="finish(o, true)">Освободить</button>
           </div>
+        }
+        @if (o.returned_seats?.length) {
+          <p>
+            Возвращены места
+            @for (index of o.returned_seats; track index) {
+              {{ o.quote.resources[index - 1].label }} (№{{ index }})
+            }
+            · возврат {{ money(o.refunded_kopecks ?? 0) }}
+          </p>
         }
         @if (o.status === 'confirmed' && ticketToken) {
           <div class="work-row">
@@ -169,8 +179,13 @@
           @if (walk) {
             <p>
               Без выбора места · занято {{ walk.occupied }} · свободно {{ walk.available }} ·
-              {{ money(walk.policy.unit_kopecks) }} за человека · {{ walk.policy.duration_minutes }} мин
+              {{ money(walk.policy.unit_kopecks) }} за взрослого · {{ walk.policy.duration_minutes }} мин
             </p>
+          }
+          @if (walk && walk.policy.child_kopecks != null) {
+            <p>До 3 лет бесплатно, с 3 до 7 лет {{ money(walk.policy.child_kopecks) }}, с 8 лет полный тариф.</p>
+          } @else if (walk) {
+            <p>Для всех возрастов действует единый тариф.</p>
           }
           @if (!walk || (walk.active && walk.policy.enabled)) {
             @for (g of guests; track $index) {
@@ -180,6 +195,15 @@
                 <button [disabled]="guests.length === 1" (click)="guests.splice($index, 1)">Убрать</button>
               </div>
             }
+            <p>
+              Нужен взрослый от 18 лет. Всего гостей с детьми — {{ count }}.
+              @if (config?.mode === 'session') {
+                С 8 лет нужно отдельное место. Лимит мест — {{ config?.max_order_seats ?? 100 }}.
+              }
+              @if (!validGroup) {
+                Проверьте возраст и вместимость.
+              }
+            </p>
             <button (click)="guests.push({ age: 7, count: 1 })">Добавить возраст</button>
             @if (!validGroup) {
               <p>Укажите возраст от 0 до 120 лет и от 1 до 100 гостей.</p>
@@ -192,7 +216,7 @@
                 [disabled]="busy() || !!pending || !shift || !validGroup || count > walk.available"
                 (click)="walkSale()"
               >
-                Продать сейчас · {{ money(walk.policy.unit_kopecks * count) }} · {{ names[tender] }}
+                Продать сейчас · {{ money(walkTotal) }} · {{ names[tender] }}
               </button>
             } @else {
               <button (click)="price()" [disabled]="!selection || busy()">Рассчитать стоимость</button>

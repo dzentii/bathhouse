@@ -20,7 +20,7 @@
         <div class="cluster">
           <button class="btn btn-quiet btn-sm" type="button" [disabled]="!page()" (click)="changePage(-1)">Предыдущие даты</button>
           <span>{{ dm(from()) }} – {{ dm(to()) }}</span>
-          <button class="btn btn-quiet btn-sm" type="button" (click)="changePage(1)">Следующие даты</button>
+          <button class="btn btn-quiet btn-sm" type="button" [disabled]="to() >= end()" (click)="changePage(1)">Следующие даты</button>
         </div>
         <div class="cluster">
           @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) {
@@ -96,6 +96,8 @@
         </div>
         <div class="caps">
           <span>В стоимость включено до <strong>{{ (dept.hasValue() ? dept.value() : undefined)?.department?.baseGuests ?? '[уточняется]' }} гостей</strong></span>
+          <span>При расчёте доплаты учитываются гости от {{policy()?.saunaExtraFromAge ?? 13}} лет. Вместимость учитывает всех детей.</span>
+          <span>Следующий месяц открывается за {{policy()?.advanceDays ?? 7}} дн. до его начала.</span>
           <span>Максимальная вместимость — <strong>{{ (dept.hasValue() ? dept.value() : undefined)?.department?.maxGuests ?? '[уточняется]' }} человек</strong></span>
         </div>
       </section>
@@ -122,7 +124,7 @@
         <span class="price-lg">{{ canContinue() ? (q()?.total | money) : '—' }}</span>
       </div>
       <button class="btn btn-primary" type="button" [disabled]="!canContinue()" (click)="continue()">Продолжить оформление <span aria-hidden="true">→</span></button>
-      <span class="note">Сауна оплачивается полностью, без предоплаты. Время удерживается 10 минут после перехода к оплате.</span>
+      <span class="note">Сауна оплачивается полностью, без предоплаты. Время удерживается {{policy()?.webHoldMinutes ?? 10}} мин после перехода к оплате.</span>
     </aside>
   </div>
 </main>

@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
@@ -29,7 +29,20 @@ export class OrderPage {
   readonly restored=signal<import('../../core/models').OrderView|null>(null);
   constructor() {
     this.resume();
+    effect(() => {
+      const error = this.quote.error();
+      if (!error) return;
+      const err = asApiError(error);
+      if (err.conflictKind === 'resource') this.reselect(err);
+    });
   }
+  private reselect(err: ApiError) {
+    this.api.clearCache();
+    void this.router.navigate(this.backLink(), {
+      state: { conflict: err.message, conflictSeats: err.conflictSeats ?? [] },
+    });
+  }
+
   private resume(){
     this.api.resumeDraft().subscribe({next:o=>{
       if(o?.status==='held'||o?.status==='confirmed')void this.router.navigate(['/payment',o.id],{replaceUrl:true});
@@ -47,8 +60,15 @@ export class OrderPage {
   readonly error = signal<ApiError | null>(null);
   private idemKey: { payload: string; key: string } | null = null;
 
+  private readonly departmentParams = computed(
+    () => {
+      const s = this.draft()?.selection;
+      return s ? { b: s.banyaId, d: s.departmentId } : undefined;
+    },
+    { equal: (a, b) => a?.b === b?.b && a?.d === b?.d },
+  );
   readonly dept = rxResource({
-    params: () => { const d = this.draft(); return d ? { b: d.selection.banyaId, d: d.selection.departmentId } : undefined; },
+    params: () => this.departmentParams(),
     stream: ({ params }) => this.api.getDepartment(params.b, params.d),
   });
 
@@ -71,12 +91,32 @@ export class OrderPage {
   /** Возраст ребёнка 0–17 полных лет (контракт API). */
   readonly ages = Array.from({ length: 18 }, (_, i) => i);
   readonly missingAges = computed(() => (this.draft()?.guests.children ?? []).some((a) => a == null));
-  readonly guestsValid = computed(() => { const d = this.draft(); return !!d && d.guests.adults >= 1 && !this.missingAges(); });
-  private readonly maxGuests = computed(() => (this.draft()?.selection.kind === 'sauna' && this.dept.hasValue() ? this.dept.value()?.department.maxGuests ?? null : null));
+  readonly policy = computed(() => (this.dept.hasValue() ? this.dept.value().department : undefined));
+  readonly maxGuests = computed(() => this.policy()?.maxGuests ?? null);
+  readonly groupError = computed(() => {
+    const d = this.draft();
+    if (!d) return '';
+    if (guestsCount(d.guests) > (this.maxGuests() ?? Infinity))
+      return 'Вместимость с учётом детей — ' + this.maxGuests() + ' чел.';
+    if (d.selection.kind === 'session') {
+      if (this.seatCount() > (this.policy()?.maxOrderSeats ?? 100))
+        return 'Превышен лимит мест в заказе. Измените выбор.';
+      if (
+        !this.missingAges() &&
+        d.guests.adults + d.guests.children.filter((a) => a != null && a >= 8).length !== this.seatCount()
+      )
+        return 'Каждому гостю от 8 лет нужно отдельное место. Измените состав или выбор мест.';
+    }
+    return '';
+  });
+  readonly guestsValid = computed(
+    () => !!this.policy() && (this.draft()?.guests.adults ?? 0) >= 1 && !this.missingAges() && !this.groupError(),
+  );
+
   readonly adultsAtMax = computed(() => {
     const d = this.draft();
     if (!d) return true;
-    if (d.selection.kind === 'session') return d.guests.adults >= this.seatCount();
+    if (d.selection.kind === 'session' && d.guests.adults >= this.seatCount()) return true;
     const max = this.maxGuests();
     return max != null && guestsCount(d.guests) >= max;
   });
@@ -84,7 +124,7 @@ export class OrderPage {
     const d = this.draft();
     if (!d) return true;
     const max = this.maxGuests();
-    return d.guests.children.length >= 10 || (max != null && guestsCount(d.guests) >= max);
+    return d.guests.children.length >= 99 || (max != null && guestsCount(d.guests) >= max);
   });
   readonly resources = computed(() => { const d = this.draft(); return d ? resourcesText(d.selection) : ''; });
   readonly backLink = computed(() => {
@@ -130,7 +170,7 @@ export class OrderPage {
     }
     const buyer = { name: d.buyer.name.trim(), phone: normalizePhone(d.buyer.phone) };
     // Один ключ на одно и то же содержимое: повторное нажатие или сетевой повтор не создаст второе удержание.
-    const payload = JSON.stringify([d.selection, d.guests, buyer]);
+    const payload = JSON.stringify([d.selection, d.guests, buyer, q.total]);
     if (this.idemKey?.payload !== payload) this.idemKey = { payload, key: uuidv4() };
 
     this.busy.set(true);
@@ -145,7 +185,7 @@ export class OrderPage {
         const err = asApiError(e);
         if (err.code === 'conflict' && err.conflictKind !== 'version' && err.conflictKind !== 'idempotency') {
           // Ничего не удержано — возвращаем к выбору с объяснением.
-          this.router.navigate(this.backLink(), { state: { conflict: err.message, conflictSeats: err.conflictSeats ?? [] } });
+          this.reselect(err);
           return;
         }
         if(err.conflictKind==='version')this.resume();

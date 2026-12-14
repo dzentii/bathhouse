@@ -70,6 +70,66 @@ describe('Cashier screen', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it('prices children only with a child tariff and counts every guest towards capacity', async () => {
+    const c = (await screen()).componentInstance;
+    c.walk = {
+      active: true,
+      occupied: 0,
+      available: 4,
+      test_mode: true,
+      policy: { capacity: 4, version: 1, enabled: true, duration_minutes: 60, unit_kopecks: 10000 },
+    };
+    c.guests = [2, 7, 8, 18].map((age) => ({ age, count: 1 }));
+    expect(c.walkTotal).toBe(40000);
+    c.walk.policy.child_kopecks = 4000;
+    expect(c.walkTotal).toBe(24000);
+    c.walk.policy.child_kopecks = 0;
+    expect(c.walkTotal).toBe(20000);
+    expect(c.validGroup).toBe(true);
+    c.walk.available = 3;
+    expect(c.validGroup).toBe(false);
+    c.guests.pop();
+    expect(c.validGroup).toBe(false);
+  });
+  it('pays a known booking at its quoted amount with the original id and shift', async () => {
+    const f = await screen(),
+      c = f.componentInstance;
+    c.bookingNumber = 'known';
+    c.findBooking();
+    const path = base + 'orders/known/checkout';
+    http.expectOne({ method: 'GET', url: path }).flush({
+      version: 4,
+      quote: {
+        bath_id: 1,
+        resources: [],
+        starts_at: new Date(Date.now() + 3600000).toISOString(),
+        ends_at: new Date(Date.now() + 7200000).toISOString(),
+        amount_kopecks: 12500,
+      },
+    });
+    await f.whenStable();
+    c.tender = 'card';
+    c.payBooking();
+    c.payBooking();
+    const req = http.expectOne({ method: 'POST', url: path });
+    expect(req.request.body).toEqual({
+      version: 4,
+      test_tender: 'card',
+      shift_id: 'mine',
+      expected_amount_kopecks: 12500,
+    });
+    const key = req.request.headers.get('X-Idempotency-Key');
+    expect(key).toBeTruthy();
+    req.error(new ProgressEvent('offline'));
+    await f.whenStable();
+    c.retry();
+    const again = http.expectOne(path);
+    expect(again.request.headers.get('X-Idempotency-Key')).toBe(key);
+    again.flush({}, { status: 404, statusText: 'Not Found' });
+    await f.whenStable();
+    expect(c.error()).toContain('номер, баню и статус');
+    expect(c.checkout).toBeUndefined();
+  });
   it('shows only own shift, locks a double click and never changes the shift of a retry', async () => {
     const f = await screen(),
       c = f.componentInstance;

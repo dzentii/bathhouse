@@ -7,7 +7,11 @@
   } @else if (!token) {
     <app-notice kind="empty" title="Оформление не найдено">Доступ к этому оформлению есть только в браузере, где оно создано. <a routerLink="/">На главную</a></app-notice>
   } @else if (order.error(); as e) {
-    <app-load-error [message]="msg(e)" (retry)="order.reload()" />
+    @if (connectionLost(e)){
+      <app-notice title="Проверяем оплату" kind="warn">
+        Не удалось получить состояние заказа. <button class="btn btn-ghost" (click)="order.reload()">Проверить ещё раз</button>
+      </app-notice>
+    } @else {<app-load-error [message]="msg(e)" (retry)="order.reload()" />}
   } @else if ((order.hasValue() ? order.value() : undefined); as o) {
     <section aria-live="polite" class="hold" [class.low]="remaining() <= 60">
       <app-icon name="timer" [size]="32" />
@@ -17,7 +21,7 @@
       </div>
       <div class="timer">
         <span class="serif clock" role="timer" [attr.aria-label]="'Осталось ' + clock()">{{ clock() }}</span>
-        <div class="track"><div class="fill" [style.width.%]="remaining() / 6"></div></div>
+        <div class="track"><div class="fill" [style.width.%]="progress()"></div></div>
       </div>
     </section>
 
@@ -61,7 +65,7 @@
       <aside aria-label="Оплата" class="card side sticky pay">
         <h2 class="h2-card">К оплате</h2>
         <span class="serif total">{{ o.quote.total | money }}</span>
-        <span class="text-2 text-sm">Полная стоимость заказа. Предоплаты и доплаты нет.</span>
+        <span class="text-2 text-sm">К оплате полная стоимость заказа.</span>
 
         <fieldset class="seg" [disabled]="paying()">
           <legend class="label-caps">Тестовый режим · исход оплаты</legend>
@@ -78,7 +82,7 @@
         @if (needsConfirm(o)) {
           <button class="btn" type="button" disabled>Подтвердите новую сумму</button>
         } @else {
-          <button class="btn btn-primary" type="button" (click)="pay(o)" [disabled]="paying() || releasing() || remaining() <= 0">
+          <button class="btn btn-primary" type="button" (click)="pay(o)" [disabled]="paying() || releasing() || order.isLoading() || remaining() <= 0">
             {{ paying() ? 'Выполняем тестовую оплату…' : 'Оплатить ' + (o.quote.total | money) }}
           </button>
         }

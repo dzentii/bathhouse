@@ -7,7 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_ORDER_PAGE_SIZE, OrderView, SaunaSelection } from '../models';
-import { addDays, todayEkb } from '../format';
+import { saunaLastDate, addDays, todayEkb } from '../format';
 import { HttpBookingApi } from './http-booking-api';
 
 describe('HttpBookingApi', () => {
@@ -63,6 +63,74 @@ describe('HttpBookingApi', () => {
     } finally {
       sessionStorage.removeItem('sb-admin-session');
     }
+  });
+
+  it('uses the Ekaterinburg month boundary and inclusive advance window', () => {
+    const before = todayEkb(new Date('2027-01-24T18:59:59Z'));
+    const after = todayEkb(new Date('2027-01-24T19:00:00Z'));
+    expect(saunaLastDate(before,7)).toBe('2027-01-31');
+    expect(saunaLastDate(after,7)).toBe('2027-02-28');
+    expect(saunaLastDate('2027-12-31',1)).toBe('2028-01-31');
+    expect(saunaLastDate('2028-02-29',1)).toBe('2028-03-31');
+  });
+  it('splits the longest inclusive sale period without losing day 31', async()=>{
+    const start='2026-12-15';
+    const result=firstValueFrom(api.getSaleDates('hall',start));
+    const path='/api/v1/departments/hall';
+    http.expectOne(path).flush({id:'hall',mode:'session'});
+    http.expectOne(path+'/booking-config').flush({advance_days:31});
+    const pages=http.match(r=>r.url===path+'/availability-calendar');
+    expect(pages.map(p=>[p.request.params.get('from'),p.request.params.get('to')])).toEqual([
+      [start,'2027-01-14'],['2027-01-15','2027-01-15']]);
+    for(const page of pages)page.flush({items:[{date:page.request.params.get('to'),status:'available'}]});
+    expect(await result).toHaveLength(2);
+  });
+  it('applies reserve only to blocked counter seats and stops at the exact server deadline',async()=>{
+    const path='/api/v1/departments/hall';
+    const read=(now:string,initial:boolean)=>{
+      const result=firstValueFrom(api.getSessionAvailability('hall','2026-12-17',startsAt+'|'+endsAt));
+      const resources=[{id:'a',label:'1', state:'blocked'},{id:'b',label:'2',state:'booked'},{id:'c',label:'3',state:'blocked'}];
+      if(initial){
+        http.expectOne(path+'/booking-config').flush({counter_resource_ids:['a','b'],release_before_minutes:10,layout_publish_at:'2026-12-17T09:25:00Z'});
+        http.expectOne(path+'/resources').flush({resources,version:1,width:100,height:100});
+      }
+      http.expectOne(r=>r.url===path+'/availability').flush({server_time:now,items:[{starts_at:startsAt,ends_at:endsAt,resources}]});
+      return result;
+    };
+    const t=Date.now();
+    const before=await read('2026-12-17T09:19:59Z',true);
+    expect(before.seats).toEqual({1:'counter',2:'occupied',3:'blocked'});
+    expect(before.refreshAt!).toBeGreaterThanOrEqual(t+1000);
+    const after=await read('2026-12-17T09:20:00Z',false);
+    expect(after.seats['1']).toBe('blocked');
+    expect(after.refreshAt!).toBeGreaterThanOrEqual(t+300000);
+  });
+  it('separates the end of payment from processing and disallows a new POST', async()=>{
+    const o={...wireOrder,id:'deadline',booking_source:'web',status:'held',held_at:'2026-12-17T09:16:00Z',
+      expires_at:startsAt,processing_until:'2026-12-17T09:31:00Z'};
+    const path='/api/v1/orders/deadline';
+    const payment=firstValueFrom(api.payTest(o.id,'secret','success','k'));
+    http.expectOne(path).flush(o);
+    const view=await payment;
+    expect(view.holdSeconds).toBe(840);
+    expect(Date.parse(view.processingUntil!)-Date.parse(view.holdExpiresAt!)).toBe(60000);
+    http.expectNone({method:'POST',url:path+'/payments'});
+    const read=firstValueFrom(api.checkPayment(o.id,'secret'));
+    http.expectOne(r=>r.url===path+'/payments').flush({items:[{id:'p'}]});
+    http.expectOne(path+'/payments/p').flush({id:'p',status:'pending'});
+    http.expectOne(path).flush(o);
+    expect((await read).result).toBe('pending');
+  });
+  it('uses original indices after refunds, suppresses group QR and closes fully returned tickets',async()=>{
+    const visit={...wireOrder.quote,mode:'session',resources:[{id:'b',label:'20'},{id:'a',label:'3'}]};
+    const ticket=firstValueFrom(api.getTicket('opaque'));
+    http.expectOne('/api/v1/tickets/opaque').flush({order_id:'paid',paid_at:startsAt,visit,returned_seats:[1],verification_code:'old',
+      seat_passes:[{seat_index:1,label:'20',verification_code:'returned'},{seat_index:2,label:'3',verification_code:'current'}]});
+    expect(await ticket).toMatchObject({returnedLabels:['20'],fullyReturned:false,verificationCode:undefined,
+      seatPasses:[{seat_index:2,label:'3',verification_code:'current'}]});
+    const read=firstValueFrom(api.getOrder('paid','secret'));
+    http.expectOne('/api/v1/orders/paid').flush({...wireOrder,id:'paid',quote:visit,returned_seats:[2,1],refunded_kopecks:5000,ticket_url:'/ticket/old'});
+    expect(await read).toMatchObject({status:'confirmed',fullyReturned:true,ticketToken:undefined,refunded:5000,canRequest:false});
   });
 
   it('opens the historical ticket without requesting the current catalog', async () => {

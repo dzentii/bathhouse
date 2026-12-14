@@ -1,3 +1,4 @@
+import { StaffError } from '../core/api/staff';
 import { Component } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Workspace, controls, dirtyGuard } from './workspace';
@@ -37,6 +38,19 @@ export class Page extends Workspace {
   plan?: Layout;
   remote?: LayoutEditor;
   item?: Seat | LayoutElement;
+  publishOn = '';
+  publishDate = '';
+  dateConflict = false;
+  private refreshTimer?: ReturnType<typeof setTimeout>;
+  private scheduleRefresh(at?: string | null) {
+    clearTimeout(this.refreshTimer);
+    if (!at) return;
+    const delay = Math.min(2147483000, Math.max(5000, Date.parse(at) - Date.now() + 1000));
+    this.refreshTimer = setTimeout(() => {
+      if (this.busy() || document.hidden) this.scheduleRefresh(at);
+      else this.refresh();
+    }, delay);
+  }
   objects = objects;
   kinds = Object.keys(objects) as LayoutElement['kind'][];
   registry: ManagedResource[] = [];
@@ -64,6 +78,7 @@ export class Page extends Workspace {
   }
   constructor() {
     super();
+    this.life.onDestroy(() => clearTimeout(this.refreshTimer));
     this.run(async () => {
       await this.initScope();
       await this.read();
@@ -81,6 +96,10 @@ export class Page extends Workspace {
     this.registry = rows;
   }
   async read() {
+    clearTimeout(this.refreshTimer);
+    this.dateConflict = false;
+    this.publishOn = '';
+    this.publishDate = '';
     this.plan = undefined;
     this.state = undefined;
     this.remote = undefined;
@@ -93,6 +112,7 @@ export class Page extends Workspace {
     if (!this.dep || this.current?.mode === 'info') return;
     const [s] = await Promise.all([this.api.get<LayoutEditor>(this.path), this.registryLoad()]);
     this.state = s;
+    if (!this.life.destroyed) this.scheduleRefresh(s.publish_at);
     this.plan = structuredClone(s.draft?.plan ?? s.published);
   }
   change() {
@@ -136,7 +156,7 @@ export class Page extends Workspace {
     await this.registryLoad();
   }
   save(template = false) {
-    if (this.remote || !this.plan || !this.state) return;
+    if (this.state?.publish_at || this.remote || !this.plan || !this.state) return;
     const body = template
       ? {
           version: this.state.published.version,
@@ -154,19 +174,38 @@ export class Page extends Workspace {
     );
   }
   action(action: 'publish' | 'discard') {
+    if (!this.state || this.busy() || this.dirty || !this.revision || this.remote) return;
+    const publish = action === 'publish';
+    const when = this.publishOn === 'date' ? this.publishDate : this.publishOn;
+    if (publish && (this.state.publish_at || (this.publishOn === 'date' && when < this.tomorrow))) return;
     if (
-      !this.state ||
-      !this.revision ||
-      this.dirty ||
-      !confirm(action === 'publish' ? 'Опубликовать схему для гостей?' : 'Удалить сохранённый черновик?')
+      !confirm(
+        publish
+          ? when
+            ? 'Запланировать публикацию схемы?'
+            : 'Опубликовать схему сейчас?'
+          : 'Удалить сохранённый черновик вместе с запланированной публикацией?',
+      )
     )
       return;
+    const body = {
+      version: this.state.published.version,
+      revision: this.revision,
+      ...(publish && when ? { publish_on: when } : {}),
+    };
     this.run(
       async () => {
-        await this.api.send(this.path + '/' + action, {
-          version: this.state!.published.version,
-          revision: this.revision,
-        });
+        this.dateConflict = false;
+        try {
+          await this.api.send(this.path + '/' + action, body);
+        } catch (e) {
+          if (e instanceof StaffError && e.code === 'layout_date_conflict') {
+            this.dateConflict = true;
+            this.error.set('На эту дату есть брони. Выберите первый свободный день.');
+            return;
+          }
+          throw e;
+        }
         await this.read();
       },
       () => this.conflict(),
@@ -176,6 +215,7 @@ export class Page extends Workspace {
     this.row = r ? { ...r } : { id: '', x: 500, y: 500, active: true, version: 0, label: '' };
   }
   register(r: ManagedResource) {
+    if (this.state?.publish_at) return;
     if (this.dirty && !dirtyGuard(this)) return;
     this.run(
       async () => {

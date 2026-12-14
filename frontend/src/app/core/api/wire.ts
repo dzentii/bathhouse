@@ -54,7 +54,9 @@ export interface WTariff {
   extra_hourly_kopecks: number;
 }
 
-export interface WConfig {
+export interface WConfig extends Pick<import('./contract').BookingConfig,
+  'web_hold_minutes' | 'advance_days' | 'max_order_seats' | 'sauna_extra_from_age' |
+  'counter_resource_ids' | 'release_before_minutes' | 'layout_publish_at'> {
   id: string;
   bath_id: number;
   name: string;
@@ -107,7 +109,7 @@ export interface WPaymentSummary {
   paid_kopecks: number;
   attempts_unavailable?: true;
 }
-export interface WOrder {
+export interface WOrder extends Pick<import('./contract').Order, 'processing_until' | 'returned_seats' | 'refunded_kopecks'> {
   cancellation_requested_at?: string;
   cancellation_reviewed_at?: string;
   payment_link_status?: string;
@@ -135,7 +137,7 @@ export type WAttemptStatus = 'pending' | 'accepted' | 'declined' | 'rejected';
 export interface WAttempt { id: string; order_id: string; status: WAttemptStatus; reason: string }
 export interface WPaymentRequest { amount_kopecks: number; currency: 'RUB'; price_hash: string; outcome: 'success' | 'declined' }
 
-export interface WTicket { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
+export interface WTicket extends Pick<import('./contract').Ticket, 'returned_seats' | 'seat_passes'> { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
 
 export interface WSession { access_token: string; csrf_token: string; expires_at: string }
 export type WEmployee = Employee;

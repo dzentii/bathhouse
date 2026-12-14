@@ -35,14 +35,14 @@
               <dl class="today-facts">
                 <div><dt>Дата</dt><dd>{{ dateShort(o.selection.date) }}</dd></div>
                 <div><dt>Время</dt><dd class="b">{{ o.selection.start }} – {{ o.selection.end }}</dd></div>
-                <div><dt>{{ o.selection.kind === 'session' ? 'Места' : 'Аренда' }}</dt><dd class="b">{{ seatsOnly(o) }}</dd></div>
+                <div><dt>{{ o.selection.kind === 'session' ? 'Места' : 'Аренда' }}</dt><dd class="b">{{ seatsOnly(o) }} @if(o.returnedLabels?.length){ · Возвращено {{o.returnedLabels!.join(', ')}} · {{o.refunded | money}}}</dd></div>
                 <div><dt>Гости</dt><dd>{{ guestsShort(o) }}</dd></div>
               </dl>
             </div>
             <div class="today-side">
               <span class="today-order">Заказ {{ o.id }}</span>
               <span class="today-left">{{ timeNote(o) }}</span>
-              <a class="btn btn-light" [routerLink]="['/ticket', o.ticketToken]">Открыть билет <span aria-hidden="true">→</span></a>
+              @if(o.ticketToken){<a class="btn btn-light" [routerLink]="['/ticket', o.ticketToken]">Открыть билет <span aria-hidden="true">→</span></a>}@else{<span>{{o.fullyReturned?'Все места возвращены':'Билет недоступен'}}</span>}
             </div>
           </article>
         }
@@ -65,12 +65,12 @@
               </div>
               <div class="up-facts">
                 <span><span class="k">Время</span><br><b>{{ o.selection.start }} – {{ o.selection.end }}</b></span>
-                <span><span class="k">{{ o.selection.kind === 'session' ? 'Места' : 'Аренда' }}</span><br>{{ seatsOnly(o) }}</span>
+                <span><span class="k">{{ o.selection.kind === 'session' ? 'Места' : 'Аренда' }}</span><br>{{ seatsOnly(o) }} @if(o.returnedLabels?.length){ · Возвращено {{o.returnedLabels!.join(', ')}} · {{o.refunded | money}}}</span>
                 <span><span class="k">Гости</span><br>{{ guestsCount(o) }}</span>
               </div>
               <div class="up-foot">
                 <span class="k">{{ o.id }} · {{ o.quote.total | money }}</span>
-                <a class="btn btn-primary btn-sm" [routerLink]="['/ticket', o.ticketToken]">Открыть билет</a>
+                @if(o.ticketToken){<a class="btn btn-primary btn-sm" [routerLink]="['/ticket', o.ticketToken]">Открыть билет</a>}@else{<span>{{o.fullyReturned?'Все места возвращены':'Билет недоступен'}}</span>}
               </div>
             </article>
           }
@@ -98,9 +98,9 @@
                   <td>{{ o.banya.name }} · {{ o.department.name }}</td>
                   <td>{{ resources(o) }}</td>
                   <td>{{ guestsShort(o) }}</td>
-                  <td>{{ o.quote.total | money }}</td>
+                  <td>{{o.quote.total | money}} @if(o.returnedSeats?.length){ · возврат {{o.refunded | money}}}</td>
                   <td><span class="badge badge-expired small-badge">Завершён</span></td>
-                  <td><a [routerLink]="['/ticket', o.ticketToken]" class="text-sm">Билет <span aria-hidden="true">→</span></a></td>
+                  <td>@if(o.ticketToken){<a [routerLink]="['/ticket', o.ticketToken]" class="text-sm">Билет <span aria-hidden="true">→</span></a>}@else{<span>{{o.fullyReturned?'Все места возвращены':'Билет недоступен'}}</span>}</td>
                 </tr>
               } @empty {
                 <tr><td colspan="7" class="muted">В этой бане покупок не было.</td></tr>
@@ -112,12 +112,12 @@
         <ul class="hist-list">
           @for (o of historyFiltered(); track o.id) {
             <li>
-              <a [routerLink]="['/ticket', o.ticketToken]">
+              <a [routerLink]="o.ticketToken ? ['/ticket', o.ticketToken] : null">
                 <span class="stack stack-xs">
                   <b>{{ o.banya.name }} · {{ o.department.name }}</b>
                   <span class="k">{{ dateFull(o.selection.date).replace(' 2026', '') }} · {{ o.selection.start }}–{{ o.selection.end }}{{ o.selection.kind === 'session' ? ' · ' + resources(o).toLowerCase() : '' }}</span>
                 </span>
-                <span class="hist-sum">{{ o.quote.total | money }} <span aria-hidden="true" class="accent">→</span></span>
+                <span class="hist-sum">{{ o.quote.total | money }} @if(o.returnedSeats?.length){ · возврат {{o.refunded | money}}} @if(o.ticketToken){<span aria-hidden="true" class="accent">→</span>}</span>
               </a>
             </li>
           } @empty {

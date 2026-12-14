@@ -12,13 +12,13 @@
   @if (flash(); as f) { <app-notice class="mt-24" kind="error" title="Выбор нужно изменить">{{ f }}</app-notice> }
 
   <section aria-label="Дата" class="block">
-    <span class="label-caps">Дата · продажа на 7 дней вперёд</span>
+    <span class="label-caps">Дата · продажа на {{ policy()?.advanceDays ?? 7 }} дн. вперёд</span>
     @if (dates.error()) { <app-load-error (retry)="dates.reload()" /> }
     <div class="cluster">
       @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) {
-        <button class="chip" type="button" [class.on]="d.date === date()" [disabled]="!d.hasSessions"
+        <button class="chip" type="button" [class.on]="d.date === date()" [disabled]="dates.isLoading() || (!d.hasSessions && d.status!=='sold_out')"
                 [attr.aria-pressed]="d.date === date()" (click)="pickDate(d.date)">
-          <span class="chip-small">{{ wd(d.date) }}{{ d.hasSessions ? '' : ' · нет сеансов' }}</span>
+          <span class="chip-small">{{ wd(d.date) }}{{ d.hasSessions ? '' : d.status==='sold_out' ? ' · онлайн мест нет' : ' · нет сеансов' }}</span>
           <span class="chip-big">{{ dm(d.date) }}</span>
         </button>
       }
@@ -35,10 +35,10 @@
       }
       <div class="cluster">
         @for (s of list; track s.id) {
-          <button class="chip" type="button" [class.on]="s.id === sessionId()" [disabled]="s.free === 0"
+          <button class="chip" type="button" [class.on]="s.id === sessionId()" [disabled]="sessions.isLoading()"
                   [attr.aria-pressed]="s.id === sessionId()" (click)="pickSession(s.id)">
             <span class="chip-time">{{ s.start }}–{{ s.end }}</span>
-            <span class="chip-small chip-free">{{ s.free ? s.free + ' свободно' : 'мест нет' }}</span>
+            <span class="chip-small chip-free">{{ s.free ? s.free + ' свободно' : 'онлайн мест нет' }}</span>
           </button>
         }
       </div>
@@ -49,7 +49,9 @@
     <section aria-label="Схема зала" class="card main scheme">
       <div class="scheme-head">
         <h2 class="scheme-title">Схема зала{{ (avail.hasValue() ? avail.value() : undefined) ? ' · версия ' + (avail.hasValue() ? avail.value() : undefined)!.scheme.version : '' }}</h2>
+        <span class="note">До {{ limit() }} мест в заказе</span>
         <div class="legend">
+          <span><span class="lg lg-counter"></span>Только через кассу</span>
           <span><span class="lg lg-free"></span>Свободно</span>
           <span><span class="lg lg-picked"></span>Выбрано</span>
           <span><span class="lg lg-occupied"></span>Занято</span>
@@ -60,12 +62,16 @@
         <app-notice kind="empty">Выберите дату и сеанс — здесь появится схема с доступными местами.</app-notice>
       } @else if (avail.error()) {
         <app-load-error (retry)="avail.reload()" />
+      } @else if (!ready()) {
+        <p>Проверяем доступность мест…</p>
+        <button class="link-btn" (click)="refresh()">Обновить</button>
       } @else if ((avail.hasValue() ? avail.value() : undefined); as a) {
         @if (lostSeats().length && !flash()) {
           <app-notice kind="error" title="Место уже заняли">
             {{ lostSeats().length > 1 ? 'Места' : 'Место' }} {{ lostSeats().join(', ') }} стало недоступно и убрано из выбора. Ничего не удержано — выберите другое.
           </app-notice>
         }
+        @if(publication()){<p role="status">С {{publication()}} изменится схема зала. Для этого сеанса часть мест может быть недоступна.</p>}
         @if(a.scheme.plan?.layout;as layout){<seat-map [plan]="layout" [state]="a.seats" [selected]="picked()" [conflicts]="conflictSeats()" (choose)="toggle($event)"/>}
         @else if (plan(); as pl) {
           <div class="plan-wrap">
@@ -73,7 +79,7 @@
               @for (p of pl.seats; track p.label) {
                 @let st = a.seats[p.label];
                 <button type="button" class="seat plan-seat" [style.left.%]="p.left" [style.top.%]="p.top" [class.conflict]="conflictSeats().includes(p.label)"
-                        [class.on]="picked().includes(p.label)" [class.occupied]="st === 'occupied'" [class.blocked]="st === 'blocked'"
+                        [class.on]="picked().includes(p.label)" [class.occupied]="st === 'occupied'" [class.blocked]="st === 'blocked'" [class.counter]="st === 'counter'"
                         [disabled]="st !== 'free'" [attr.aria-pressed]="picked().includes(p.label)"
                         [attr.aria-label]="'Место ' + p.label + ', ' + seatWord(st, picked().includes(p.label))" (click)="toggle(p.label)">{{ p.label }}</button>
               }
@@ -88,7 +94,7 @@
             <div class="cluster">
               @for (s of z.seats; track s) {
                 @let st = a.seats[s];
-                <button type="button" class="seat" [class.conflict]="conflictSeats().includes(s)" [class.on]="picked().includes(s)" [class.occupied]="st === 'occupied'" [class.blocked]="st === 'blocked'"
+                <button type="button" class="seat" [class.conflict]="conflictSeats().includes(s)" [class.on]="picked().includes(s)" [class.occupied]="st === 'occupied'" [class.blocked]="st === 'blocked'" [class.counter]="st === 'counter'"
                         [disabled]="st !== 'free'" [attr.aria-pressed]="picked().includes(s)"
                         [attr.aria-label]="'Место ' + s + ', ' + seatWord(st, picked().includes(s))" (click)="toggle(s)">{{ s }}</button>
               }
@@ -97,7 +103,7 @@
         }
         }@if (!plan()) { <div class="divider">Вход · раздевалка</div> }
         <span class="note">Номера — по проверенной схеме зала; пропуски в нумерации сохраняются.</span>
-        <div><button type="button" class="link-btn text-sm" (click)="avail.reload()">Обновить доступность</button></div>
+        <div><button type="button" class="link-btn text-sm" (click)="refresh()">Обновить доступность</button></div>
       } @else {
         <span class="note">Загружаем схему…</span>
       }
@@ -124,8 +130,8 @@
         <span class="price-lg">{{ picked().length ? (q()?.total | money) : '—' }}</span>
       </div>
       @if (picked().length && quote.error(); as e) { <app-notice kind="warn">{{ msg(e) }}</app-notice> }
-      <button class="btn btn-primary" type="button" [disabled]="!picked().length" (click)="continue()">Продолжить оформление <span aria-hidden="true">→</span></button>
-      <span class="note">Места пока не закреплены за вами. Мы проверим их и удержим на 10 минут при переходе к оплате.</span>
+      <button class="btn btn-primary" type="button" [disabled]="!ready() || !picked().length || picked().length>limit() || !q() || quote.isLoading()" (click)="continue()">Продолжить оформление <span aria-hidden="true">→</span></button>
+      <span class="note">Места пока не закреплены за вами. Мы проверим их и удержим на {{policy()?.webHoldMinutes ?? 10}} мин при переходе к оплате.</span>
     </aside>
   </div>
 </main>

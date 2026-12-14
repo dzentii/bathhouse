@@ -2,6 +2,7 @@ import { Component, input, output } from '@angular/core';
 import { Layout } from '../core/api/contract';
 export const objects = {
   wall: 'Стена',
+  washing_entrance: 'Вход в моечную',
   window: 'Окно',
   door: 'Дверь',
   entrance: 'Вход',
@@ -29,7 +30,13 @@ export const objects = {
         (click)="position($event)"
       >
         @for (e of plan().elements; track e.id) {
-          <g class="decor" [attr.transform]="transform(e)" (click)="object.emit($index); $event.stopPropagation()">
+          <g
+            class="decor"
+            [attr.data-kind]="e.kind"
+            [attr.aria-label]="objects[e.kind]"
+            [attr.transform]="transform(e)"
+            (click)="object.emit($index); $event.stopPropagation()"
+          >
             <rect [attr.x]="-e.width / 2" [attr.y]="-e.height / 2" [attr.width]="e.width" [attr.height]="e.height" />
             <text y="6">{{ e.label || objects[e.kind] }}</text>
           </g>
@@ -39,6 +46,8 @@ export const objects = {
           <g
             [class.picked]="on"
             [class.closed]="!free"
+            [class.counter]="state()?.[label] === 'counter'"
+            [attr.aria-label]="'Место ' + label + ', ' + words[state()?.[label] || 'free']"
             [class.conflict]="conflicts().includes(label)"
             [attr.transform]="transform(s)"
             (click)="$event.stopPropagation(); free && choose.emit(label)"
@@ -50,7 +59,7 @@ export const objects = {
               [attr.height]="s.height"
               rx="6"
             />
-            <text y="6">{{ on ? '✓ ' : free ? '' : '× ' }}{{ label }}</text>
+            <text y="6">{{ on ? '✓ ' : free ? '' : state()?.[label] === 'counter' ? 'К ' : '× ' }}{{ label }}</text>
             @if (s.row) {
               <text [attr.y]="-s.height / 2 - 5">{{ s.row }}</text>
             }
@@ -118,6 +127,15 @@ export const objects = {
       fill: #e2ded1;
       stroke: #857c68;
     }
+    .decor[data-kind='window'] rect {
+      fill: #d7effb;
+      stroke: #397999;
+    }
+    .decor[data-kind='washing_entrance'] rect {
+      fill: #cbe8db;
+      stroke: #2f5d4a;
+      stroke-dasharray: 6 3;
+    }
     .picked rect {
       fill: #2f5d4a;
     }
@@ -129,6 +147,13 @@ export const objects = {
     }
     .closed {
       cursor: default;
+    }
+    .counter rect {
+      fill: #f7d682;
+      stroke: #8d5b14;
+    }
+    .counter {
+      opacity: 1;
     }
     .conflict rect {
       stroke: #862912;
@@ -152,6 +177,7 @@ export class SeatMap {
   zoom = 1;
   objects = objects;
   words: Record<string, string> = {
+    counter: 'Только через кассу',
     free: 'Свободно',
     held: 'Удерживается',
     booked: 'Занято',

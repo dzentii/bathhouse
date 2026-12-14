@@ -1,4 +1,4 @@
-import { Component, computed, inject, input } from '@angular/core';
+import { HostListener, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { BookingApi } from '../../core/api/booking-api';
@@ -25,6 +25,9 @@ export class DepartmentPage {
     stream: ({ params }) => this.api.getDepartment(params.b, params.d),
   });
 
+  @HostListener('document:visibilitychange') refresh() {
+    if(!document.hidden && this.data.hasValue() && this.data.value().department.mode === 'info') this.data.reload();
+  }
   readonly isSauna = computed(() => (this.data.hasValue() ? this.data.value() : undefined)?.department.mode === 'sauna');
 
   msg(e: unknown): string { return asApiError(e).message; }

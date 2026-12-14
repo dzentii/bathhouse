@@ -1,5 +1,5 @@
 import { Component, signal } from '@angular/core';
-import { Workspace, controls } from './workspace';
+import { controls } from './workspace';
 import { shifts, ownShift } from './shifts';
 import { StaffError } from '../core/api/staff';
 import {
@@ -13,17 +13,16 @@ import {
   Selection,
   Quote,
   PaymentLink,
-  Ticket,
-  TestVisit,
   Layout,
 } from '../core/api/contract';
 import { uuidv4, isValidPhone, normalizePhone } from '../core/format';
 import { SeatMap } from '../shared/seat-map';
-import { Scanner } from './scanner';
+import { Admission, TicketCheck } from './admission';
+type Checkout = Pick<Order, 'version' | 'quote'> & { id: string };
 
 type Sale = { key: string; path: string; body: object; bath: number };
-@Component({ imports: [...controls, Scanner, SeatMap], templateUrl: './cashier.html' })
-export class Page extends Workspace {
+@Component({ imports: [...controls, TicketCheck, SeatMap], templateUrl: './cashier.html' })
+export class Page extends Admission {
   private activeShift = signal<Shift | undefined>(undefined);
   get shift() {
     return this.activeShift();
@@ -69,13 +68,17 @@ export class Page extends Workspace {
   tick() {
     this.remaining = Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
   }
-  ticket?: Ticket;
-  code = '';
+  bookingNumber = '';
+  checkout?: Checkout;
   pending?: Sale;
   private key = 'sb-staff:operation';
   constructor() {
     super();
     const timer = setInterval(() => {
+      if (this.checkout && !this.busy() && Date.parse(this.checkout.quote.starts_at) <= Date.now()) {
+        this.checkout = undefined;
+        this.error.set('Начало посещения уже наступило. Проверьте статус брони.');
+      }
       if (this.remaining && this.deadline) {
         this.tick();
         this.cd.markForCheck();
@@ -96,7 +99,8 @@ export class Page extends Workspace {
   get validGroup() {
     return (
       this.count > 0 &&
-      this.count <= 100 &&
+      this.count <= Math.min(100, this.walk?.available ?? this.config?.max_guests ?? 100) &&
+      this.guests.some((g) => g.age! >= 18) &&
       this.guests.every(
         (g) => Number.isInteger(g.age) && g.age! >= 0 && g.age! <= 120 && Number.isInteger(g.count) && g.count > 0,
       )
@@ -110,7 +114,18 @@ export class Page extends Workspace {
   }
   get selection(): Selection | undefined {
     const i = this.slot;
-    if (!i || !this.resources.length || !this.validGroup) return;
+    if (
+      !i ||
+      !this.resources.length ||
+      !this.validGroup ||
+      this.resources.length > (this.config?.max_order_seats ?? 100)
+    )
+      return;
+    if (
+      this.config?.mode === 'session' &&
+      this.guests.reduce((n, g) => n + (g.age! >= 8 ? g.count : 0), 0) !== this.resources.length
+    )
+      return;
     return {
       department_id: this.dep,
       starts_at: i.starts_at,
@@ -128,10 +143,16 @@ export class Page extends Workspace {
     return this.link ? location.origin + '/' + this.link.payment_path.replace(/^\//, '') : '';
   }
   get ticketToken() {
+    const o = this.order;
+    if (o?.quote.resources.length && o.quote.resources.every((_, i) => o.returned_seats?.includes(i + 1)))
+      return undefined;
     return this.order?.ticket_url?.split('/').pop();
   }
   get ticketPdf() {
-    return '/api/v1/tickets/' + encodeURIComponent(this.ticketToken || '') + '/pdf';
+    const count = this.order?.returned_seats?.length;
+    return (
+      '/api/v1/tickets/' + encodeURIComponent(this.ticketToken || '') + '/pdf' + (count ? '?revision=' + count : '')
+    );
   }
   get state() {
     return Object.fromEntries((this.slot?.resources || []).map((r) => [r.label, r.state || 'free']));
@@ -142,6 +163,15 @@ export class Page extends Workspace {
   toggle(label: string) {
     const r = this.slot?.resources.find((r) => r.label === label);
     if (!r || r.state !== 'free') return;
+    if (
+      this.config?.mode === 'session' &&
+      !this.resources.includes(r.id) &&
+      this.resources.length >= (this.config.max_order_seats ?? 100)
+    ) {
+      this.error.set('Достигнут лимит мест в заказе.');
+      return;
+    }
+    this.error.set('');
     this.resources = this.resources.includes(r.id)
       ? this.resources.filter((id) => id !== r.id)
       : this.config?.mode === 'sauna'
@@ -186,6 +216,7 @@ export class Page extends Workspace {
       return;
     }
     this.config = await this.api.get<BookingConfig>(this.base + '/booking-config', {}, true);
+    this.minutes = this.config.cash_hold_minutes ?? 10;
     this.duration = this.config.min_duration_minutes;
     this.cd.markForCheck();
     if (this.config.online_sales_enabled) {
@@ -198,8 +229,9 @@ export class Page extends Workspace {
     this.guests = [{ age: 30, count: 1 }];
     this.order = undefined;
     this.link = undefined;
-    this.ticket = undefined;
-    this.code = '';
+    this.clearCode();
+    this.checkout = undefined;
+    this.bookingNumber = '';
     this.shift = undefined;
     this.holds = [];
     this.run(() => this.load());
@@ -224,7 +256,27 @@ export class Page extends Workspace {
       }),
     ]);
     this.occupancy = occ;
-    this.slots = a.items;
+    // Public availability hides counter seats. A real block or allocation always wins.
+    const cfg = this.config;
+    this.slots = a.items.map((i) => ({
+      ...i,
+      resources: i.resources.map((r) => {
+        if (
+          r.state !== 'blocked' ||
+          !cfg?.counter_resource_ids?.includes(r.id) ||
+          Date.parse(a.server_time) >= Date.parse(i.starts_at) - (cfg.release_before_minutes ?? 0) * 60000 ||
+          (cfg.layout_publish_at && Date.parse(i.ends_at) > Date.parse(cfg.layout_publish_at)) ||
+          occ.some(
+            (x) =>
+              x.resource_id === r.id &&
+              Date.parse(x.starts_at) < Date.parse(i.ends_at) &&
+              Date.parse(x.ends_at) > Date.parse(i.starts_at),
+          )
+        )
+          return r;
+        return { ...r, state: 'free' as const };
+      }),
+    }));
     this.index = this.slots.findIndex((i) => i.starts_at === slot?.starts_at && i.ends_at === slot?.ends_at);
     this.resources = selected.filter((id) => this.slot?.resources.some((r) => r.id === id && r.state === 'free'));
   }
@@ -242,7 +294,7 @@ export class Page extends Workspace {
       this.run(async () => {
         await this.loadShift();
         await this.loadHolds();
-        if (this.order?.status === 'held') await this.review(this.order.id);
+        if (this.order && ['held', 'confirmed'].includes(this.order.status)) await this.review(this.order.id);
         if (this.walk) this.walk = await this.api.get<WalkStatus>(this.walkPath);
         else if (this.config?.online_sales_enabled) await this.times();
       });
@@ -286,14 +338,21 @@ export class Page extends Workspace {
     );
   }
   walkSale() {
-    if (!this.walk || !this.shift || !this.validGroup || this.order?.status === 'confirmed') return;
+    if (
+      !this.walk?.active ||
+      !this.walk.policy.enabled ||
+      !this.shift ||
+      !this.validGroup ||
+      this.order?.status === 'confirmed'
+    )
+      return;
     const p = this.walk.policy;
     this.submit(this.walkPath + '/sales', {
       version: p.version,
       shift_id: this.shift.id,
       test_tender: this.tender,
       guests: this.guests,
-      expected_amount_kopecks: p.unit_kopecks * this.count,
+      expected_amount_kopecks: this.walkTotal,
     });
   }
   submit(path: string, body: object) {
@@ -318,7 +377,13 @@ export class Page extends Workspace {
             this.order = undefined;
           } else this.order = await this.api.send<Order>(op.path, op.body, 'POST', {}, false, op.key);
         } catch (e) {
-          if (e instanceof StaffError && !e.uncertain) this.clearPending();
+          if (e instanceof StaffError && !e.uncertain) {
+            this.clearPending();
+            if (op.path.endsWith('/checkout')) {
+              this.checkout = undefined;
+              if (e.status === 404) throw new Error('Проверьте номер, баню и статус брони.');
+            }
+          }
           if (e instanceof StaffError && e.code === 'shift_required')
             this.note.set('Оформление сохранено. Проверьте текущую смену и подтвердите оплату заново.');
           if (id) {
@@ -335,6 +400,11 @@ export class Page extends Workspace {
           throw e;
         }
         this.clearPending();
+        if (op.path.endsWith('/checkout')) {
+          this.checkout = undefined;
+          this.bookingNumber = this.order?.id ?? this.bookingNumber;
+          this.note.set('Бронь оплачена. Билет доступен в заказе ' + this.bookingNumber);
+        }
         this.resources = [];
         this.quote = undefined;
         this.dirty = false;
@@ -364,31 +434,50 @@ export class Page extends Workspace {
       this.note.set('Ссылка скопирована');
     });
   }
-  verify(code: string) {
-    if (this.busy()) return;
-    this.code = code.trim();
-    this.ticket = undefined;
+  protected async afterVisit() {
+    if (this.walk) this.walk = await this.api.get<WalkStatus>(this.walkPath);
+  }
+  get walkTotal() {
+    const p = this.walk?.policy;
+    return !p
+      ? 0
+      : this.guests.reduce((n, g) => {
+          const price = p.child_kopecks == null || g.age! >= 8 ? p.unit_kopecks : g.age! < 3 ? 0 : p.child_kopecks;
+          return n + price * g.count;
+        }, 0);
+  }
+  findBooking() {
+    const id = this.bookingNumber.trim();
+    if (!id || this.busy()) return;
+    this.checkout = undefined;
     this.run(async () => {
-      const neutral = new Error('Билет недоступен. Проверьте код и выбранную баню.');
-      if (!/^BAN1\.[\da-f-]{36}\.[\w-]+$/i.test(this.code)) throw neutral;
+      const missing = new Error('Бронь недоступна. Проверьте номер, баню и статус брони.');
       try {
-        const t = await this.api.send<Ticket>('tickets/verify', { code: this.code });
-        if (t.visit.bath_id !== this.bath) throw neutral;
-        this.ticket = t;
+        const c = await this.api.get<Checkout>('orders/' + encodeURIComponent(id) + '/checkout');
+        if (c.quote.bath_id !== this.bath) throw missing;
+        this.checkout = { ...c, id };
       } catch (e) {
-        if (e instanceof StaffError && [400, 403, 404, 410].includes(e.status)) throw neutral;
+        if (e instanceof StaffError && [400, 403, 404].includes(e.status)) throw missing;
         throw e;
       }
     });
   }
-  visit(action: 'enter' | 'exit') {
-    if (!this.ticket) return;
-    this.run(async () => {
-      const v = await this.api.send<TestVisit>('tickets/visit', { code: this.code, bath_id: this.bath, action });
-      this.ticket = undefined;
-      this.code = '';
-      this.note.set((action === 'enter' ? 'Вход' : 'Выход') + ' зарегистрирован · ' + v.guests + ' чел.');
-      if (this.walk) this.walk = await this.api.get<WalkStatus>(this.walkPath);
+  payBooking() {
+    const c = this.checkout;
+    if (
+      !c ||
+      c.id !== this.bookingNumber.trim() ||
+      Date.parse(c.quote.starts_at) <= Date.now() ||
+      !this.shift ||
+      c.quote.bath_id !== this.bath ||
+      this.shift.bath_id !== this.bath
+    )
+      return;
+    this.submit('orders/' + encodeURIComponent(c.id) + '/checkout', {
+      version: c.version,
+      shift_id: this.shift.id,
+      test_tender: this.tender,
+      expected_amount_kopecks: c.quote.amount_kopecks,
     });
   }
 }

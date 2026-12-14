@@ -23,6 +23,9 @@ export function local(iso: string | null) {
   return iso ? new Date(Date.parse(iso) + 18000000).toISOString().slice(0, 16) : '';
 }
 export const names: Record<string, string> = {
+  ticket: 'Билет',
+  overtime: 'Доплата',
+  refund: 'Возврат',
   cash: 'Наличные',
   card: 'Карта',
   phone: 'Телефон',

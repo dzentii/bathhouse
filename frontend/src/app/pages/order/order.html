@@ -47,13 +47,15 @@
           <div>
             <button class="link-btn text-sm" type="button" (click)="addChild()" [disabled]="childrenAtMax()">+ Добавить ребёнка</button>
           </div>
+          @if(dept.error()){<p role="alert">Не удалось проверить правила отделения.</p><button class="btn btn-ghost" type="button" (click)="dept.reload()">Повторить проверку</button>}
+          @if(groupError()){<p role="alert" class="field-error">{{groupError()}}</p>}
           @if (showErrors() && missingAges()) { <span class="field-error">Укажите возраст каждого ребёнка — от него зависят тариф и место.</span> }
           @if (fieldError('guests'); as m) { <span class="field-error">{{ m }}</span> }
           <span class="note">
             @if (d.selection.kind === 'session') {
-              Выбрано мест: {{ seatCount() }}. Место нужно каждому взрослому; нужно ли место ребёнку и какой тариф применить, определяет возраст — проверим при расчёте.
+              Выбрано мест — {{seatCount()}}. Отдельное место нужно с 8 лет. Нужен взрослый от 18 лет.
             } @else {
-              Возраст детей влияет на число гостей в тарифе. Имена гостей не нужны.
+              Включено гостей — {{policy()?.baseGuests}}. Доплата за дополнительных гостей от {{policy()?.saunaExtraFromAge ?? 13}} лет. Имена гостей не нужны.
             }
           </span>
         </section>
@@ -108,10 +110,10 @@
         </button>
         <ul class="note hints">
           @if (d.selection.kind === 'session') {
-            <li>Проверим все места разом и удержим их на 10 минут.</li>
+            <li>Проверим все места разом и удержим их на {{policy()?.webHoldMinutes ?? 10}} мин.</li>
             <li>Если хотя бы одно место заняли — ничего не удерживаем и предложим выбрать заново.</li>
           } @else {
-            <li>Проверим интервал и удержим сауну целиком на 10 минут.</li>
+            <li>Проверим интервал и удержим сауну целиком на {{policy()?.webHoldMinutes ?? 10}} мин.</li>
           }
           <li>Сумма может уточниться — покажем её до оплаты.</li>
         </ul>

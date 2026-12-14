@@ -12,7 +12,6 @@ import { LoadError } from '../../shared/load-error';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Icon } from '../../shared/icon';
 
-const HOLD_SECONDS = 600;
 
 @Component({
   selector: 'app-payment',
@@ -84,7 +83,11 @@ export class PaymentPage {
 
   readonly remaining = computed(() => {
     const exp = (this.order.hasValue() ? this.order.value() : undefined)?.holdExpiresAt;
-    return exp ? Math.max(0, Math.min(HOLD_SECONDS, Math.floor((Date.parse(exp) - this.now()) / 1000))) : 0;
+    return exp ? Math.max(0, Math.ceil((Date.parse(exp) - this.now()) / 1000)) : 0;
+  });
+  readonly progress = computed(() => {
+    const total = this.order.hasValue() && this.order.value().holdSeconds;
+    return total ? Math.min(100, (100 * this.remaining()) / total) : 0;
   });
   readonly clock = computed(() => {
     const r = this.remaining();
@@ -107,18 +110,9 @@ export class PaymentPage {
         (o.status !== 'held' ||
           ['pending', 'accepted', 'unavailable'].includes(o.paymentStatus || '') ||
           o.paymentAttemptsUnavailable ||
-          (!this.paying() && this.api.hasPaymentInProgress(o.id)))
+          (!this.paying() && (!this.remaining() || this.api.hasPaymentInProgress(o.id))))
       ) {
         this.router.navigate(['/result', o.id], { replaceUrl: true });
-      }
-    });
-    // Срок вышел по часам — уточняем у сервера, он источник истины.
-    let checkedFor = '';
-    effect(() => {
-      const o = this.order.hasValue() ? this.order.value() : undefined;
-      if (o?.status === 'held' && this.remaining() === 0 && !this.paying() && checkedFor !== o.holdExpiresAt) {
-        checkedFor = o.holdExpiresAt ?? '';
-        setTimeout(() => this.order.reload(), 1500);
       }
     });
   }
@@ -149,7 +143,7 @@ export class PaymentPage {
   }
 
   pay(o: OrderView): void {
-    if (!this.token || this.paying() || this.releasing() || !this.remaining() || this.needsConfirm(o)) return;
+    if (!this.token || this.paying() || this.releasing() || this.order.isLoading() || !o.holdExpiresAt || Date.parse(o.holdExpiresAt) <= Date.now() || this.needsConfirm(o)) return;
     this.paying.set(true);
     this.payError.set(null);
     this.api.payTest(o.id, this.token, this.outcome(), this.payKey).subscribe({
@@ -193,5 +187,6 @@ export class PaymentPage {
   long(d: string): string { return dateLong(d); }
   res(o: OrderView): string { return resourcesText(o.selection); }
   guests(o: OrderView): string { return guestsText(o.guests); }
+  connectionLost(e: unknown):boolean {return asApiError(e).code==='network';}
   msg(e: unknown): string { return asApiError(e).message; }
 }

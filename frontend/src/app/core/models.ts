@@ -21,6 +21,12 @@ export interface Banya {
 }
 
 export interface Department {
+  walkin?: import('./api/contract').WalkStatus;
+  advanceDays?: number;
+  maxOrderSeats?: number;
+  saunaExtraFromAge?: number;
+  webHoldMinutes?: number;
+  layoutPublishAt?: string;
   pause?: string;
   hours?: string[];
   minDuration?: number;
@@ -64,8 +70,9 @@ export interface DateAvailability {
   status?: DateStatus;
 }
 
-export type SeatState = 'free' | 'occupied' | 'blocked';
+export type SeatState = 'counter' | 'free' | 'occupied' | 'blocked';
 export interface SessionAvailability {
+  refreshAt?: number;
   scheme: SeatScheme;
   seats: Record<string, SeatState>;
 }
@@ -174,6 +181,14 @@ export interface OrderView {
   paymentAttemptsUnavailable?: true;
   createdAt: string;
   ticketToken?: string;
+  processingUntil?: string;
+  holdSeconds?: number;
+  seatPasses?: import('./api/contract').Ticket['seat_passes'];
+  originalSeats?: string[];
+  returnedSeats?: number[];
+  returnedLabels?: string[];
+  fullyReturned?: boolean;
+  refunded?: number;
   verificationCode?: string;
   cancelledAt?: string;
   reviewedAt?: string;

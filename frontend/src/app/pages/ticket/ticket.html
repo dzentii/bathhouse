@@ -1,5 +1,5 @@
 <app-site-header>
-  @if ((ticket.hasValue() ? ticket.value() : undefined)) {
+  @if (current() && !current()?.fullyReturned) {
     <div class="no-print cluster">
       <button class="btn btn-ghost btn-sm" type="button" (click)="copy()"><app-icon name="copy" /> {{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку' }}</button>
       <button class="btn btn-ghost btn-sm" type="button" (click)="print()">Распечатать</button>
@@ -8,9 +8,10 @@
   }
 </app-site-header>
 <main class="wrap">
-  @if ((ticket.hasValue() ? ticket.value() : undefined); as o) {
+  @if (current(); as o) {
+    @if (o.fullyReturned) { <p>Все места возвращены. Билет недействителен.</p> } @else {
     <article aria-label="Электронный билет" class="ticket">
-      <div class="band"><span>Тестовый электронный билет</span><span>Один билет на весь заказ</span></div>
+      <div class="band"><span>Тестовый электронный билет</span><span>{{passes().length ? 'По местам' : 'Общий билет'}}</span></div>
       <div class="paper">
         <div class="head">
           <div class="stack stack-sm brand">
@@ -24,12 +25,31 @@
           </div>
         </div>
         <div class="cut"></div>
-        @if(qrImage();as src){<div class="stack" style="overflow-wrap:anywhere"><img [src]="src" alt="QR для проверки билета" width="220" height="220"><small>{{o.verificationCode}}</small></div>}
+        @if (o.returnedLabels?.length) {<p>Возвращены места {{o.returnedLabels!.join(', ')}}. Скачайте обновлённый PDF.</p>}
+        @if (qrImage(); as src) {
+          <section class="stack pass" (touchstart)="startSwipe($event)" (touchend)="endSwipe($event)">
+            @if (pass(); as p) {
+              <strong aria-live="polite">Место {{p.label}} · проход №{{p.seat_index}}</strong>
+            }
+            <img [src]="src" alt="QR для проверки билета" width="220" height="220">
+            @if(passes().length > 1) {
+              <div class="cluster no-print">
+                <button class="btn btn-ghost btn-sm" [disabled]="!index()" (click)="index.set(index()-1)">Назад</button>
+                <span>{{index()+1}} из {{passes().length}}</span>
+                <button class="btn btn-ghost btn-sm" [disabled]="index()+1>=passes().length" (click)="index.set(index()+1)">Далее</button>
+              </div>
+            }
+            <small>{{code()}}</small>
+            @if (passes().length) {
+              <span class="note">После первого входа сменить формат прохода нельзя. Дети без места проходят с местом №1.</span>
+            }
+          </section>
+        }
         <dl class="grid">
           <div><dt class="k">Дата</dt><dd class="v">{{ full(o.selection.date) }}</dd></div>
           <div><dt class="k">Время</dt><dd class="v v-lg">{{ o.selection.start }} – {{ o.selection.end }}</dd><span class="hint">окончание фиксировано, без дополнительного времени</span></div>
           <div><dt class="k">{{ o.selection.kind === 'session' ? 'Места' : 'Помещение' }}</dt><dd class="v v-lg">{{ res(o) }}</dd></div>
-          <div><dt class="k">Гости</dt><dd class="v">
+          <div><dt class="k">{{o.returnedSeats?.length ? 'Гости при покупке' : 'Гости'}}</dt><dd class="v">
             @for (g of guestLines(o); track g) { {{ g }}<br> }
           </dd></div>
           @if (o.quote.tariffName) { <div><dt class="k">Тариф</dt><dd class="v">{{ o.quote.tariffName }}</dd></div> }
@@ -51,13 +71,16 @@
     </article>
     <section class="text-2 about">
       <span>Сохраните ссылку — по ней билет откроется на телефоне и компьютере без входа в аккаунт.</span>
-      <span class="note">Срок действия ссылки и способ её восстановления — на согласовании.</span>
+      <button class="btn btn-ghost btn-sm" (click)="ticket.reload()">Обновить билет</button>
     </section>
+    }
   } @else if (ticket.error(); as e) {
     @if (notFound(e)) {
       <section class="invalid">
         <strong class="invalid-title">Билет не найден</strong>
-        <span class="text-2 text-sm">Ссылка устарела или указана с ошибкой. Данные заказа не показываются.</span>
+        <span class="text-2 text-sm">Проверьте ссылку или обновите заказ в браузере, где оформляли покупку.</span>
+        @if(orderId){<a [routerLink]="['/result',orderId]">Обновить заказ</a>}
+        <button class="btn btn-ghost" (click)="ticket.reload()">Проверить ещё раз</button>
         <a routerLink="/" class="text-sm">На главную</a>
       </section>
     } @else {

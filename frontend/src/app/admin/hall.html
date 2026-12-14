@@ -5,140 +5,172 @@
     <p>Для этого отделения схема не нужна.</p>
   }
   @if (plan && state) {
-    <details>
-      <summary>Реестр мест · {{ registry.length }}</summary>
-      <div class="work-row">
-        <button [disabled]="!registryPage" (click)="registryPage = registryPage - 1">Назад</button>
-        <button [disabled]="registryPage + 20 >= registry.length" (click)="registryPage = registryPage + 1">
-          Далее
-        </button>
-        <button (click)="edit()">Создать место</button>
-      </div>
-      <div class="work-row">
-        @for (r of registry.slice(registryPage, registryPage + 20); track r.id) {
-          <button (click)="edit(r)">{{ r.label }} · {{ r.active ? 'активно' : 'архив' }} · {{ r.x }}, {{ r.y }}</button>
-        }
-      </div>
-      @if (row; as r) {
-        <div class="work-row">
-          <label>Метка<input [(ngModel)]="r.label" /></label><label>X<input type="number" [(ngModel)]="r.x" /></label
-          ><label>Y<input type="number" [(ngModel)]="r.y" /></label>
-          @if (r.id) {
-            <label><input type="checkbox" [(ngModel)]="r.active" />Активно</label>
-          }
-          <button [disabled]="busy() || !r.label.trim()" (click)="register(r)">Сохранить в реестре</button>
-        </div>
-      }
-    </details>
-    @if (remote; as r) {
+    @if (state.publish_at; as at) {
       <section>
-        <h2>Серверная версия {{ r.published.version }} · ревизия {{ r.draft?.revision || 0 }}</h2>
-        <p>Ваш ввод остался ниже. Сравните схемы перед загрузкой.</p>
-        <seat-map [plan]="r.draft?.plan ?? r.published" [list]="false" /><button (click)="change()">
-          Взять серверную версию
-        </button>
+        <h2>Публикация {{ dt(at) }} · ревизия {{ revision }}</h2>
+        <p>До публикации правки закрыты. Отмена удалит и сохранённый черновик.</p>
+        <div class="work-row">
+          <button [disabled]="busy()" (click)="change()">Обновить дату</button>
+          <button [disabled]="busy()" (click)="action('discard')">Отменить публикацию и удалить черновик</button>
+        </div>
+        <seat-map [plan]="plan" [list]="false" />
       </section>
-    }
-    @if (stale) {
-      <p class="work-error">
-        Реестр мест изменён. Черновик устарел. Сравните с опубликованной схемой и отмените старый черновик перед
-        редактированием.
-      </p>
-    }
-    <section>
-      <h2>Версия {{ state.published.version }} · {{ revision ? 'черновик ' + revision : 'опубликовано' }}</h2>
-      <p>
-        Поле 1000 × 1000. Выберите место или ориентир, затем нажмите на свободную точку для перемещения. Координаты
-        задают центр.
-      </p>
-      <seat-map
-        [plan]="plan"
-        [selected]="item && item.label ? [item.label] : []"
-        [list]="false"
-        (place)="move($event)"
-        (choose)="pick($event)"
-        (object)="item = plan.elements[$event]"
-      />
-      <div class="work-row">
-        <label
-          >Место или ориентир<select [(ngModel)]="item">
-            <option [ngValue]="undefined">Выберите</option>
-            @for (r of plan.resources; track $index) {
-              <option [ngValue]="r">Место {{ r.label }}</option>
-            }
-            @for (e of plan.elements; track e.id) {
-              <option [ngValue]="e">{{ objects[e.kind] }} {{ e.label }}</option>
-            }
-          </select></label
-        ><button (click)="add(false)">Добавить место</button><button (click)="add(true)">Добавить ориентир</button>
-      </div>
-      @if (item; as i) {
-        <div class="work-row" (input)="dirty = true" (change)="dirty = true">
-          @if ('kind' in i) {
-            <label
-              >Вид<select [(ngModel)]="i.kind">
-                @for (k of kinds; track k) {
-                  <option [value]="k">{{ objects[k] }}</option>
-                }
-              </select></label
-            >
-          } @else {
-            <label>Ряд<input [(ngModel)]="i.row" /></label>
-          }
-          <label>Подпись<input [disabled]="!('kind' in i) && !!i.id" [(ngModel)]="i.label" /></label>
-          <label>X<input type="number" min="0" max="1000" [(ngModel)]="i.x" /></label
-          ><label>Y<input type="number" min="0" max="1000" [(ngModel)]="i.y" /></label>
-          <label>Ширина<input type="number" [(ngModel)]="i.width" /></label
-          ><label>Высота<input type="number" [(ngModel)]="i.height" /></label>
-          <label>Поворот, °<input type="number" min="0" max="359" [(ngModel)]="i.rotation" /></label>
-          @if (canRemove) {
-            <button (click)="remove()">Убрать из черновика</button>
+    } @else {
+      <details>
+        <summary>Реестр мест · {{ registry.length }}</summary>
+        <div class="work-row">
+          <button [disabled]="!registryPage" (click)="registryPage = registryPage - 1">Назад</button>
+          <button [disabled]="registryPage + 20 >= registry.length" (click)="registryPage = registryPage + 1">
+            Далее
+          </button>
+          <button (click)="edit()">Создать место</button>
+        </div>
+        <div class="work-row">
+          @for (r of registry.slice(registryPage, registryPage + 20); track r.id) {
+            <button (click)="edit(r)">
+              {{ r.label }} · {{ r.active ? 'активно' : 'архив' }} · {{ r.x }}, {{ r.y }}
+            </button>
           }
         </div>
-      }
-      <div class="work-row">
-        <button class="primary" [disabled]="busy() || !dirty || !!remote || !!stale" (click)="save()">
-          Сохранить черновик
-        </button>
-        @if (revision) {
-          <button [disabled]="busy() || dirty || !!remote || !!stale" (click)="action('publish')">Опубликовать</button
-          ><button [disabled]="busy() || dirty || !!remote" (click)="action('discard')">Отменить черновик</button>
+        @if (row; as r) {
+          <div class="work-row">
+            <label>Метка<input [(ngModel)]="r.label" /></label><label>X<input type="number" [(ngModel)]="r.x" /></label
+            ><label>Y<input type="number" [(ngModel)]="r.y" /></label>
+            @if (r.id) {
+              <label><input type="checkbox" [(ngModel)]="r.active" />Активно</label>
+            }
+            <button [disabled]="busy() || !r.label.trim()" (click)="register(r)">Сохранить в реестре</button>
+          </div>
         }
-      </div>
-    </section>
-    <details>
-      <summary>Опубликовано для гостей</summary>
-      <seat-map [plan]="state.published" [list]="false" />
-    </details>
-    <section>
-      <h2>История и копирование</h2>
-      <button [disabled]="busy()" (click)="history()">Показать версии и источники</button>
-      <div class="work-row">
-        @for (v of versions; track v.version) {
-          <button (click)="compare(dep, v.version)">
-            № {{ v.version }} · {{ dt(v.saved_at) }} · мест {{ v.seats }}
+      </details>
+      @if (remote; as r) {
+        <section>
+          <h2>Серверная версия {{ r.published.version }} · ревизия {{ r.draft?.revision || 0 }}</h2>
+          <p>Ваш ввод остался ниже. Сравните схемы перед загрузкой.</p>
+          <seat-map [plan]="r.draft?.plan ?? r.published" [list]="false" /><button (click)="change()">
+            Взять серверную версию
           </button>
-        }
-      </div>
-      @if (sources.length) {
+        </section>
+      }
+      @if (stale) {
+        <p class="work-error">
+          Реестр мест изменён. Черновик устарел. Сравните с опубликованной схемой и отмените старый черновик перед
+          редактированием.
+        </p>
+      }
+      <section>
+        <h2>Версия {{ state.published.version }} · {{ revision ? 'черновик ' + revision : 'опубликовано' }}</h2>
+        <p>
+          Поле 1000 × 1000. Выберите место или ориентир, затем нажмите на свободную точку для перемещения. Координаты
+          задают центр.
+        </p>
+        <seat-map
+          [plan]="plan"
+          [selected]="item && item.label ? [item.label] : []"
+          [list]="false"
+          (place)="move($event)"
+          (choose)="pick($event)"
+          (object)="item = plan.elements[$event]"
+        />
         <div class="work-row">
           <label
-            >Другое отделение<select [(ngModel)]="source">
-              @for (d of sources; track d.id) {
-                <option [value]="d.id">{{ d.name }}</option>
+            >Место или ориентир<select [(ngModel)]="item">
+              <option [ngValue]="undefined">Выберите</option>
+              @for (r of plan.resources; track $index) {
+                <option [ngValue]="r">Место {{ r.label }}</option>
+              }
+              @for (e of plan.elements; track e.id) {
+                <option [ngValue]="e">{{ objects[e.kind] }} {{ e.label }}</option>
               }
             </select></label
-          ><button [disabled]="!source" (click)="compare(source)">Сравнить</button>
+          ><button (click)="add(false)">Добавить место</button><button (click)="add(true)">Добавить ориентир</button>
         </div>
-      }
-      @if (template) {
-        <seat-map [plan]="template" [list]="false" />
-        <p>{{ difference }}</p>
-        <button [disabled]="!!revision || busy() || dirty || !!remote" (click)="save(true)">
-          Создать черновик по образцу
-        </button>
-      }
-    </section>
+        @if (item; as i) {
+          <div class="work-row" (input)="dirty = true" (change)="dirty = true">
+            @if ('kind' in i) {
+              <label
+                >Вид<select [(ngModel)]="i.kind">
+                  @for (k of kinds; track k) {
+                    <option [value]="k">{{ objects[k] }}</option>
+                  }
+                </select></label
+              >
+            } @else {
+              <label>Ряд<input [(ngModel)]="i.row" /></label>
+            }
+            <label>Подпись<input [disabled]="!('kind' in i) && !!i.id" [(ngModel)]="i.label" /></label>
+            <label>X<input type="number" min="0" max="1000" [(ngModel)]="i.x" /></label
+            ><label>Y<input type="number" min="0" max="1000" [(ngModel)]="i.y" /></label>
+            <label>Ширина<input type="number" [(ngModel)]="i.width" /></label
+            ><label>Высота<input type="number" [(ngModel)]="i.height" /></label>
+            <label>Поворот, °<input type="number" min="0" max="359" [(ngModel)]="i.rotation" /></label>
+            @if (canRemove) {
+              <button (click)="remove()">Убрать из черновика</button>
+            }
+          </div>
+        }
+        <div class="work-row">
+          <button class="primary" [disabled]="busy() || !dirty || !!remote || !!stale" (click)="save()">
+            Сохранить черновик
+          </button>
+          @if (revision) {
+            <label
+              >Публикация<select [(ngModel)]="publishOn">
+                <option value="">Сейчас</option>
+                <option value="next_monday">В следующий понедельник</option>
+                <option value="first_free">В первый свободный день</option>
+                <option value="date">Выбрать дату</option>
+              </select></label
+            >
+            @if (publishOn === 'date') {
+              <label>Дата публикации<input type="date" [min]="tomorrow" [(ngModel)]="publishDate" /></label>
+            }
+            @if (dateConflict) {
+              <button (click)="publishOn = 'first_free'; dateConflict = false">Выбрать первый свободный день</button>
+            }
+            <button
+              [disabled]="busy() || dirty || !!remote || !!stale || (publishOn === 'date' && publishDate < tomorrow)"
+              (click)="action('publish')"
+            >
+              Опубликовать</button
+            ><button [disabled]="busy() || dirty || !!remote" (click)="action('discard')">Отменить черновик</button>
+          }
+        </div>
+      </section>
+      <details>
+        <summary>Опубликовано для гостей</summary>
+        <seat-map [plan]="state.published" [list]="false" />
+      </details>
+      <section>
+        <h2>История и копирование</h2>
+        <button [disabled]="busy()" (click)="history()">Показать версии и источники</button>
+        <div class="work-row">
+          @for (v of versions; track v.version) {
+            <button (click)="compare(dep, v.version)">
+              № {{ v.version }} · {{ dt(v.saved_at) }} · мест {{ v.seats }}
+            </button>
+          }
+        </div>
+        @if (sources.length) {
+          <div class="work-row">
+            <label
+              >Другое отделение<select [(ngModel)]="source">
+                @for (d of sources; track d.id) {
+                  <option [value]="d.id">{{ d.name }}</option>
+                }
+              </select></label
+            ><button [disabled]="!source" (click)="compare(source)">Сравнить</button>
+          </div>
+        }
+        @if (template) {
+          <seat-map [plan]="template" [list]="false" />
+          <p>{{ difference }}</p>
+          <button [disabled]="!!revision || busy() || dirty || !!remote" (click)="save(true)">
+            Создать черновик по образцу
+          </button>
+        }
+      </section>
+    }
     <sales-readiness [dep]="dep" [bath]="bath" [revision]="state.published.version" />
   }
 </div>

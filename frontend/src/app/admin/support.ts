@@ -1,6 +1,8 @@
 import { Component, Input, output, OnChanges } from '@angular/core';
 import { Workspace, controls } from './workspace';
-import { Settlement, Attempt, History } from '../core/api/contract';
+import { StaffError } from '../core/api/staff';
+import { requireShift } from './shifts';
+import { RefundPreview, RefundInput, Settlement, Attempt, History } from '../core/api/contract';
 import { OrderView } from '../core/models';
 import { historyText } from '../core/api/http-booking-api';
 import { WHistoryEntry } from '../core/api/wire';
@@ -9,6 +11,103 @@ export class OrderSupport extends Workspace implements OnChanges {
   @Input({ required: true }) order!: OrderView;
   reload = output<void>();
   balance?: Settlement;
+  part = false;
+  indices: number[] = [];
+  preview?: RefundPreview;
+  pendingRefund?: RefundInput;
+  private recalculate = false;
+  private currentId = '';
+  get refundable() {
+    return this.admin && this.balance?.refund_enabled && this.order.status === 'confirmed' && !this.order.fullyReturned;
+  }
+  get availableSeats() {
+    return (this.order.originalSeats ?? [])
+      .map((label, i) => ({ label, index: i + 1 }))
+      .filter((s) => !this.order.returnedSeats?.includes(s.index));
+  }
+  get canSplit() {
+    return (
+      this.order.department.mode === 'session' && !this.order.guests.children.length && this.availableSeats.length > 1
+    );
+  }
+  toggleSeat(index: number) {
+    this.preview = undefined;
+    this.indices = this.indices.includes(index)
+      ? this.indices.filter((i) => i !== index)
+      : [...this.indices, index].sort((a, b) => a - b);
+  }
+  private async calculate() {
+    this.preview = undefined;
+    if (!this.refundable || !this.order.version || this.pendingRefund) return;
+    if (this.part && (!this.indices.length || !this.canSplit)) throw new Error('Проверьте состав возврата.');
+    this.preview = await this.api.send<RefundPreview>(this.path + '/refund-preview', {
+      version: this.order.version,
+      ...(this.part ? { seat_indices: this.indices } : {}),
+    });
+  }
+  private async refundRequest(fn: () => Promise<void>) {
+    try {
+      await fn();
+    } catch (e) {
+      if (e instanceof StaffError && !e.uncertain) {
+        this.pendingRefund = undefined;
+        if (e.code === 'insufficient_cash') throw new Error('В смене недостаточно наличных для возврата.');
+        if (e.status === 409) {
+          this.preview = undefined;
+          this.recalculate = ['refund_changed', 'version_conflict'].includes(e.code);
+          this.reload.emit();
+        }
+      }
+      throw e;
+    }
+  }
+  estimate() {
+    this.run(() => this.refundRequest(() => this.calculate()));
+  }
+  confirmRefund() {
+    const preview = this.preview;
+    if (!this.refundable || !preview || this.busy() || this.pendingRefund) return;
+    if (
+      !confirm(
+        'Вернуть ' +
+          this.money(preview.refund_kopecks) +
+          ' · ' +
+          this.names[preview.method] +
+          ' по заказу ' +
+          this.order.id +
+          '?',
+      )
+    )
+      return;
+    this.run(() =>
+      this.refundRequest(async () => {
+        const shift_id =
+          preview.method === 'web' ? undefined : await requireShift(this.api, this.me.id, Number(this.order.banya.id));
+        if (this.life.destroyed || this.preview !== preview || !this.refundable) return;
+        this.pendingRefund = {
+          version: preview.version,
+          seat_indices: preview.seat_indices,
+          expected_amount_kopecks: preview.refund_kopecks,
+          ...(shift_id ? { shift_id } : {}),
+        };
+        await this.submitRefund();
+      }),
+    );
+  }
+  retryRefund() {
+    if (this.admin && this.pendingRefund) this.run(() => this.refundRequest(() => this.submitRefund()));
+  }
+  private async submitRefund() {
+    await this.api.send(this.path + '/refund', this.pendingRefund);
+    this.pendingRefund = undefined;
+    this.preview = undefined;
+    this.part = false;
+    this.indices = [];
+    try {
+      localStorage.setItem('sb-refund', String(Date.now()));
+    } catch {}
+    this.reload.emit();
+  }
   attempts: Attempt[] = [];
   unavailable = false;
   reason = '';
@@ -53,6 +152,16 @@ export class OrderSupport extends Workspace implements OnChanges {
     return this.notes.some((h) => h.replaces === id);
   }
   ngOnChanges() {
+    if (this.currentId !== this.order.id) {
+      this.currentId = this.order.id;
+      this.indices = [];
+      this.part = false;
+      this.recalculate = false;
+      this.pendingRefund = undefined;
+    }
+    this.preview = undefined;
+    if (!this.canSplit && !this.recalculate) this.part = false;
+    this.indices = this.indices.filter((i) => !this.order.returnedSeats?.includes(i));
     this.cursor = this.order.historyCursor;
     this.older = [];
     this.partial = false;
@@ -70,6 +179,17 @@ export class OrderSupport extends Workspace implements OnChanges {
           .then((a) => (this.attempts = a))
           .catch(() => (this.unavailable = true)),
       ]);
+      if (this.recalculate) {
+        this.recalculate = false;
+        if (this.refundable && (!this.part || (this.canSplit && this.indices.length))) {
+          await this.calculate();
+          this.note.set('Данные изменились. Проверьте новый расчёт и подтвердите возврат ещё раз.');
+        } else {
+          this.part = false;
+          this.indices = [];
+          this.note.set('Состав заказа изменился. Проверьте доступные места.');
+        }
+      }
     });
   }
   more() {

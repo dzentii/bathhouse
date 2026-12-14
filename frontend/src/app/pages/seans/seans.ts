@@ -1,12 +1,12 @@
 import {SeatMap} from '../../shared/seat-map';
-import {HostListener, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {DestroyRef, HostListener, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { SessionSelection } from '../../core/models';
-import { asApiError, dateLong, dayMonthShort, plural, sortSeats, weekdayShort } from '../../core/format';
+import { atMidnightEkb, dateTimeEkb, asApiError, dateLong, dayMonthShort, plural, sortSeats, weekdayShort } from '../../core/format';
 import { SiteHeader } from '../../shared/site-header';
 import { Notice } from '../../shared/notice';
 import { LoadError } from '../../shared/load-error';
@@ -50,6 +50,25 @@ export class SeansPage {
   });
 
   readonly session = computed(() => (this.sessions.hasValue() ? this.sessions.value() : undefined)?.find((s) => s.id === this.sessionId()) ?? null);
+  readonly policy = computed(() => (this.dept.hasValue() ? this.dept.value().department : undefined));
+  readonly limit = computed(() => Math.min(this.policy()?.maxOrderSeats ?? 100, this.policy()?.maxGuests ?? 100));
+  readonly publication = computed(() => {
+    const at = this.policy()?.layoutPublishAt;
+    const end = this.sessionId()?.split('|')[1];
+    return at && end && Date.parse(end) > Date.parse(at) ? dateTimeEkb(at) : '';
+  });
+  readonly ready = computed(
+    () =>
+      this.dept.hasValue() &&
+      !this.dept.isLoading() &&
+      this.dates.hasValue() &&
+      !this.dates.isLoading() &&
+      this.sessions.hasValue() &&
+      !this.sessions.isLoading() &&
+      this.avail.hasValue() &&
+      !this.avail.isLoading(),
+  );
+
   readonly sortedPicked = computed(() => sortSeats(this.picked()));
 
   /** Схема по координатам сервера (0–1000), обрезанная по крайним местам. */
@@ -68,7 +87,8 @@ export class SeansPage {
 
   private readonly selection = computed<SessionSelection | null>(() => {
     const s = this.session();
-    if (!s || !this.date() || !this.picked().length) return null;
+    if (!this.ready() || !s || !this.date() || !this.picked().length || this.picked().length > this.limit() ||
+       this.picked().some(label => this.avail.value()?.seats[label] !== 'free')) return null;
     return { kind: 'session', banyaId: this.banyaId(), departmentId: this.departmentId(), date: this.date()!, sessionId: s.id, start: s.start, end: s.end, seats: this.sortedPicked() };
   });
 
@@ -80,16 +100,43 @@ export class SeansPage {
   /** Итог без исключения: в состоянии ошибки value() ресурса бросает. */
   readonly q = computed(() => (this.quote.hasValue() ? this.quote.value() : undefined));
 
-  @HostListener('document:visibilitychange') refresh(){if(!document.hidden){this.dates.reload();this.sessions.reload();this.avail.reload()}}
+  @HostListener('document:visibilitychange') refresh() {
+    if (document.hidden) return;
+    this.api.clearCache();
+    this.dept.reload();
+    this.dates.reload();
+    this.sessions.reload();
+    this.avail.reload();
+  }
+
   constructor() {
+    inject(DestroyRef).onDestroy(atMidnightEkb(() => this.refresh()));
+    effect(cleanup => {
+      const at = this.avail.hasValue() && this.avail.value().refreshAt;
+      if (!at || this.avail.isLoading()) return;
+      const timer = setTimeout(() => this.refresh(), Math.min(2147483000,Math.max(100, at - Date.now() + 100)));
+      cleanup(() => clearTimeout(timer));
+    });
+    let lastConflict = '';
+    effect(() => {
+      const err = this.quote.error();
+      if (!err || asApiError(err).conflictKind !== 'resource') return;
+      const key = JSON.stringify(this.selection());
+      this.flash.set(asApiError(err).message);
+      if (key !== lastConflict) {
+        lastConflict = key;
+        untracked(() => this.refresh());
+      }
+    });
     // Восстанавливаем прежний выбор этого отделения (например, после «Изменить выбор»).
     const d = this.store.draft();
     effect(() => {
       const list = (this.dates.hasValue() ? this.dates.value() : undefined);
-      if (!list || this.date()) return;
+      if (!list || list.some(x => x.date === this.date() && (x.hasSessions || x.status === 'sold_out'))) return;
+      if (this.date()) untracked(() => {this.sessionId.set(null);this.picked.set([]);});
       const prev = d?.selection.kind === 'session' && d.selection.departmentId === untracked(this.departmentId) ? d.selection : null;
       const pick = prev && list.some((x) => x.date === prev.date && (x.hasSessions || x.status === 'sold_out'))
-        ? prev.date : list.find((x) => x.hasSessions)?.date ?? null;
+        ? prev.date : list.find((x) => x.hasSessions)?.date ?? list.find(x=>x.status==='sold_out')?.date ?? null;
       untracked(() => {
         this.date.set(pick);
         if (prev && pick === prev.date) { this.sessionId.set(prev.sessionId); this.picked.set(prev.seats); }
@@ -103,7 +150,7 @@ export class SeansPage {
       const cur = untracked(this.sessionId);
       if (cur && list.some((s) => s.id === cur)) return;
       untracked(() => {
-        this.sessionId.set(list.find((s) => s.free > 0)?.id ?? null);
+        this.sessionId.set(list.find((s) => s.free > 0)?.id ?? list[0]?.id ?? null);
         this.picked.set([]);
         this.conflictSeats.set([]);
       });
@@ -141,6 +188,11 @@ export class SeansPage {
   }
 
   toggle(seat: string): void {
+    if (!this.ready() || this.avail.value()?.seats[seat] !== 'free') return;
+    if (!this.picked().includes(seat) && this.picked().length >= this.limit()) {
+      this.flash.set('Максимум мест в заказе — ' + this.limit());
+      return;
+    }
     this.flash.set(null);
     this.conflictSeats.set([]);
     this.picked.update((p) => (p.includes(seat) ? p.filter((x) => x !== seat) : [...p, seat]));
@@ -148,7 +200,7 @@ export class SeansPage {
 
   continue(): void {
     const sel = this.selection();
-    if (!sel) return;
+    if (!sel || !this.q() || this.quote.isLoading()) return;
     const prev = this.store.draft();
     const sameSeats = prev?.selection.kind === 'session' && prev.selection.seats.length === sel.seats.length;
     this.store.setSelection(sel, sameSeats ? prev!.guests : undefined);
@@ -161,7 +213,7 @@ export class SeansPage {
   }
 
   seatsWord(): string { return plural(this.picked().length, 'место', 'места', 'мест'); }
-  seatWord(st: string, on: boolean): string { return on ? 'выбрано' : st === 'occupied' ? 'занято' : st === 'blocked' ? 'закрыто' : 'свободно'; }
+  seatWord(st: string, on: boolean): string { return on ? 'выбрано' : st === 'counter' ? 'только через кассу' : st === 'occupied' ? 'занято' : st === 'blocked' ? 'закрыто' : 'свободно'; }
   wd(d: string): string { return weekdayShort(d); }
   dm(d: string): string { return dayMonthShort(d); }
   long(d: string): string { return dateLong(d); }

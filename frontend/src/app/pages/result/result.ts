@@ -24,6 +24,7 @@ export class ResultPage {
   private store = inject(CheckoutStore);
   private now = signal(Date.now());
   constructor() {
+    let finalCheck = '';
     const timer = setInterval(() => {
       this.now.set(Date.now());
       if (
@@ -32,8 +33,14 @@ export class ResultPage {
         this.view() === 'pending' &&
         this.payment.hasValue() &&
         this.payment.value().result === 'pending'
-      )
+      ) {
+        const deadline = this.order()?.processingUntil;
+        if (deadline && Date.parse(deadline) <= Date.now()) {
+          if (finalCheck === this.orderId()) return;
+          finalCheck = this.orderId();
+        }
         this.payment.reload();
+      }
     }, 5000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
@@ -43,6 +50,11 @@ export class ResultPage {
   readonly sending = signal(false);
   readonly error = signal('');
   private requestKey = uuidv4();
+  @HostListener('window:online')
+  @HostListener('window:storage', ['$event'])
+  onStorage(e?: StorageEvent) {
+    if (!e || e.key === 'sb-refund') this.refresh();
+  }
   @HostListener('document:visibilitychange') refresh() {
     if (!document.hidden && this.token) this.payment.reload();
   }

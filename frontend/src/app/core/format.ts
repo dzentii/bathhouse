@@ -173,3 +173,26 @@ export function uuidv4(): string {
   const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
+
+/** Даты продажи в Екатеринбурге, граница включительно. */
+export function saunaLastDate(today: string, advance: number): string {
+  const next = addDays(today.slice(0, 7) + '-01', 31).slice(0, 7) + '-01';
+  const after = addDays(next, 31).slice(0, 7) + '-01';
+  return addDays(today >= addDays(next, -advance) ? after : next, -1);
+}
+
+export function atMidnightEkb(refresh: () => void) {
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule() {
+    const next = Date.parse(addDays(todayEkb(), 1) + 'T00:00:00+05:00');
+    timer = setTimeout(
+      () => {
+        refresh();
+        schedule();
+      },
+      Math.max(100, next - Date.now() + 100),
+    );
+  }
+  schedule();
+  return () => clearTimeout(timer);
+}

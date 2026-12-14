@@ -27,3 +27,5 @@
   .zone-fallback { display: flex; }
 }
 .seat.conflict { outline: 2px solid var(--error-accent); outline-offset: 2px; }
+
+.lg-counter, .seat.counter:disabled {background: #f7d682; color:#533800; border: 1px solid #8d5b14; opacity:1;}

@@ -12,6 +12,7 @@ export const roles: Record<Role, string> = {
   admin: 'Администратор',
   manager: 'Заведующий',
   cashier: 'Кассир',
+  controller: 'Контролёр',
   accountant: 'Бухгалтер',
 };
 const main: Role[] = ['owner', 'admin'],
@@ -23,8 +24,8 @@ export const sections: [string, string, Role[]][] = [
   ['orders', 'Заказы', main],
   ['cashier', 'Касса', sell],
   ['shifts', 'Смены', [...sell, 'accountant']],
-  ['visits', 'Посещения', [...manage, 'cashier']],
-  ['baths', 'Бани', Object.keys(roles) as Role[]],
+  ['visits', 'Посещения', [...manage, 'cashier', 'controller']],
+  ['baths', 'Бани', [...manage, 'cashier', 'accountant']],
   ['departments', 'Отделения', manage],
   ['schedule', 'Расписание', [...manage, 'cashier']],
   ['tariffs', 'Тарифы', manage],
@@ -54,9 +55,15 @@ export class AdminAuth {
   readonly isLoggedIn = computed(() => !!this.token);
   readonly home = computed(
     () =>
-      ({ manager: 'baths', cashier: 'cashier', accountant: 'reports', owner: 'today', admin: 'today', '': 'login' })[
-        this.role()
-      ],
+      ({
+        controller: 'visits',
+        manager: 'baths',
+        cashier: 'cashier',
+        accountant: 'reports',
+        owner: 'today',
+        admin: 'today',
+        '': 'login',
+      })[this.role()],
   );
   readonly can = (path: string) => {
     const r = this.role();

@@ -8,17 +8,21 @@
       @switch (view()) {
         @case ('success') {
           <div class="ico ico-success"><app-icon name="check" [size]="30" [stroke]="2" /></div>
-          <h1 class="ttl">Заказ оплачен</h1>
+          <h1 class="ttl">{{o?.fullyReturned ? 'Все места возвращены' : 'Заказ оплачен'}}</h1>
           <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
+          @if (o?.returnedLabels?.length) {
+            <p>Возвращены места {{o!.returnedLabels!.join(', ')}}. Сумма возврата {{o?.refunded | money}}.</p>
+            @if(!o?.fullyReturned){<p>Откройте обновлённый билет и скачайте новый PDF. Старый общий код больше не действует.</p>}
+          }
           @if(o?.canRequest){<button class="btn btn-ghost" (click)="cancel(o!)" [disabled]="sending()">Запросить отмену</button>}
-          @if(o?.cancelledAt){<p>Заявка отправлена {{dt(o!.cancelledAt!)}}. @if(o?.reviewedAt){Рассмотрена {{dt(o!.reviewedAt!)}}.} Билет действует. Возврат не выполнен.</p>}
+          @if(o?.cancelledAt){<p>Заявка отправлена {{dt(o!.cancelledAt!)}}. @if(o?.reviewedAt){Рассмотрена {{dt(o!.reviewedAt!)}}.} Рассмотрение заявки само по себе не означает возврат денег.</p>}
           @if(error()){<p role="alert">{{error()}}</p>}
           @if (o?.ticketToken; as ticketToken) {
             <div class="actions">
-              <a class="btn btn-primary" [routerLink]="['/ticket', ticketToken]">Открыть билет</a>
+              <a class="btn btn-primary" [state]="{orderId:orderId()}" [routerLink]="['/ticket', ticketToken]">Открыть билет</a>
               <button class="btn btn-ghost" type="button" (click)="copy(o!)">{{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку' }}</button>
             </div>
-          } @else {
+          } @else if (!o?.fullyReturned) {
             <p class="note">Ссылка на билет недоступна.</p>
           }
         }
@@ -36,7 +40,7 @@
         }
         @case ('pending') {
           <div class="ico spinner" aria-hidden="true"></div>
-          <h1 class="ttl">Результат уточняется</h1>
+          <h1 class="ttl">Проверяем оплату</h1>
           <p class="txt">Проверьте сохранённый результат. Повторно платить не нужно.</p>
           <div class="actions">
             <button class="btn btn-ghost" type="button" (click)="payment.reload()" [disabled]="payment.isLoading()">{{ payment.isLoading() ? 'Проверяем…' : 'Проверить ещё раз' }}</button>
@@ -47,7 +51,7 @@
         @case ('expired') {
           <div class="ico ico-neutral"><app-icon name="timer" [size]="30" [stroke]="1.8" /></div>
           <h1 class="ttl">Время удержания вышло</h1>
-          <p class="txt">10 минут истекли до подтверждения оплаты, {{ o?.selection?.kind === 'sauna' ? 'сауна освобождена' : 'места освобождены' }}. Выберите заново — доступность и цену проверим ещё раз.</p>
+          <p class="txt">Время для новой оплаты истекло. При повторном выборе проверим доступность и цену.</p>
           <div class="actions"><a class="btn btn-primary" [routerLink]="backLink()">Выбрать заново</a></div>
         }
         @case ('released') {

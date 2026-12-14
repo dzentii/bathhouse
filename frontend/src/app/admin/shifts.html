@@ -17,14 +17,14 @@
       <h2>{{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</h2>
       <p>{{ dt(s.opened_at) }} — {{ s.closed_at ? dt(s.closed_at) : 'открыта' }} · тестовая смена</p>
       <p>
-        Начало {{ money(s.opening_kopecks) }} · {{ s.count }} продаж · наличные {{ money(s.cash_kopecks) }} · карта
+        Начало {{ money(s.opening_kopecks) }} · {{ s.count }} операций · наличные {{ money(s.cash_kopecks) }} · карта
         {{ money(s.card_kopecks) }}
       </p>
       <strong>В кассе ожидается {{ money(s.expected_kopecks) }}</strong>
       @if (s.closed_at) {
         <p>По факту {{ money(s.actual_kopecks!) }} · {{ difference(s.difference_kopecks!) }} · {{ s.comment }}</p>
         <p>
-          {{ verify(sales, s) ? 'Итоги совпадают с продажами' : 'Расхождение с реестром продаж. Требуется сверка.' }}
+          {{ verify(sales, s) ? 'Итоги совпадают с реестром' : 'Расхождение с реестром операций. Требуется сверка.' }}
         </p>
       } @else if ((s.actor_id === me.id && auth.can('cashier')) || auth.role() === 'owner') {
         <div class="work-row">
@@ -58,18 +58,22 @@
         </div>
       }
       <div class="work-list">
-        @for (r of sales.slice(start, start + 20); track r.order_id) {
+        @for (r of sales.slice(start, start + 20); track $index) {
           <div>
-            {{ r.order_id }} · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
+            {{ names[r.kind ?? 'ticket'] }}
+            @if (r.seat_index) {
+              · проход №{{ r.seat_index }}
+            }
+            · {{ r.order_id }} · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
             {{ money(r.amount_kopecks) }}
           </div>
         } @empty {
-          Нет продаж
+          Нет операций
         }
       </div>
       <div class="work-row">
         <button [disabled]="!start" (click)="start = start - 20">Назад</button
-        ><button [disabled]="start + 20 >= sales.length" (click)="start = start + 20">Ещё продажи</button>
+        ><button [disabled]="start + 20 >= sales.length" (click)="start = start + 20">Ещё операции</button>
       </div>
     </section>
   }

@@ -1,11 +1,11 @@
-import {HostListener, Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import {DestroyRef,HostListener, Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { DateStatus, SaunaSelection } from '../../core/models';
-import { addDays, asApiError, dateLong, dayMonthShort, daysBetween, durationLabel, plural, todayEkb, weekdayShort } from '../../core/format';
+import { atMidnightEkb, saunaLastDate, addDays, asApiError, dateLong, dayMonthShort, daysBetween, durationLabel, plural, todayEkb, weekdayShort } from '../../core/format';
 import { SiteHeader } from '../../shared/site-header';
 import { Notice } from '../../shared/notice';
 import { LoadError } from '../../shared/load-error';
@@ -31,7 +31,7 @@ export class SaunaPage {
   readonly banyaId = input.required<string>();
   readonly departmentId = input.required<string>();
 
-  private readonly today = todayEkb();
+  private readonly today = signal(todayEkb());
   private readonly draft = this.store.draft();
   private readonly previous = computed(() => {
     const sel = this.draft?.selection;
@@ -39,10 +39,18 @@ export class SaunaPage {
   });
   readonly page = linkedSignal(() => {
     const previous = this.previous();
-    return previous ? Math.max(0, Math.floor(daysBetween(this.today, previous.date) / PAGE_DAYS)) : 0;
+    return previous && previous.date <= this.end()
+      ? Math.max(0, Math.floor(daysBetween(this.today(), previous.date) / PAGE_DAYS))
+      : 0;
   });
-  readonly from = computed(() => addDays(this.today, this.page() * PAGE_DAYS));
-  readonly to = computed(() => addDays(this.from(), PAGE_DAYS - 1));
+  readonly from = computed(() => addDays(this.today(), this.page() * PAGE_DAYS));
+  readonly policy = computed(() => (this.dept.hasValue() ? this.dept.value().department : undefined));
+  readonly end = computed(() => saunaLastDate(this.today(), this.policy()?.advanceDays ?? 7));
+  readonly to = computed(() => {
+    const last = addDays(this.from(), PAGE_DAYS - 1);
+    return last < this.end() ? last : this.end();
+  });
+
   private readonly pickedDate = linkedSignal(() => this.previous()?.date ?? null);
   readonly start = linkedSignal(() => this.previous()?.startsAt ?? this.previous()?.start ?? null);
   readonly minutes = linkedSignal(() => this.previous()?.minutes);
@@ -55,11 +63,11 @@ export class SaunaPage {
     stream: ({ params }) => this.api.getDepartment(params.b, params.d),
   });
   readonly dates = rxResource({
-    params: () => this.dept.hasValue()?{ d: this.departmentId(), from: this.from(), to: this.to(),duration:this.minutes()??this.dept.value().department.minDuration }:undefined,
+    params: () => this.dept.hasValue() && this.from()<=this.to()?{ d: this.departmentId(), from: this.from(), to: this.to(),duration:this.minutes()??this.dept.value().department.minDuration }:undefined,
     stream: ({ params }) => this.api.getSaleDates(params.d, params.from, params.to,params.duration),
   });
   readonly date = computed(() => {
-    if (!this.dates.hasValue() || this.dates.isLoading()) return null;
+    if (!this.dept.hasValue() || this.dept.isLoading() || !this.dates.hasValue() || this.dates.isLoading()) return null;
     const available = this.dates.value().filter((d) => d.hasSessions);
     return available.find((d) => d.date === this.pickedDate())?.date ?? available[0]?.date ?? null;
   });
@@ -86,6 +94,7 @@ export class SaunaPage {
   readonly selection = computed<SaunaSelection | null>(() => {
     const interval = this.selectedInterval();
     const date = this.date();
+    if (!this.policy() || this.adults()+this.kids() > (this.policy()?.maxGuests ?? 100)) return null;
     if (!interval || !date || !this.day.hasValue()) return null;
     const { start, end, startsAt, endsAt, resourceId, resourceLabel } = interval;
     return {
@@ -104,8 +113,17 @@ export class SaunaPage {
 
   readonly canContinue = computed(() => !!this.selection() && !!this.q() && !this.quote.error() && !this.quote.isLoading());
 
-  @HostListener('document:visibilitychange') refresh(){if(!document.hidden)this.dates.reload()}
+  @HostListener('document:visibilitychange') refresh() {
+    if (!document.hidden) {
+      this.today.set(todayEkb());
+      this.api.clearCache();
+      this.dept.reload();
+      this.dates.reload();
+    }
+  }
+
   constructor() {
+    inject(DestroyRef).onDestroy(atMidnightEkb(() => this.refresh()));
     effect(() => {
       const guests = this.previous() ? this.draft?.guests : undefined;
       untracked(() => {
@@ -122,6 +140,7 @@ export class SaunaPage {
     }
   }
   changePage(delta: number): void {
+    if(delta>0 && this.to()>=this.end())return;
     this.page.update((p) => Math.max(0, p + delta));
     this.start.set(null);
   }

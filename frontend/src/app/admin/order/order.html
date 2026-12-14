@@ -34,6 +34,10 @@
       <dl class="dl">
         @if (o.quote.tariffName) { <dt>Тариф</dt><dd>{{ o.quote.tariffName }}</dd> }
         @for (l of o.quote.lines; track $index) { <dt>{{ l.label }}</dt><dd>{{ l.amount | money }}</dd> }
+        @if(o.returnedLabels?.length) {
+          <dt>{{o.fullyReturned?'Возвращены все места':'Возвращены места'}}</dt><dd>{{o.returnedLabels!.join(', ')}}</dd>
+          <dt>Сумма возврата</dt><dd>{{o.refunded | money}}</dd>
+        }
         <dt>Зафиксировано</dt><dd class="strong">{{ o.quote.total | money }} (полная)</dd>
         <dt>Тестовая оплата</dt>
         <dd>

@@ -1,6 +1,14 @@
 <div class="work">
   <h1 class="admin-h1">Посещения</h1>
-  <work-scope [p]="this" [all]="true" [anyDep]="true" (changed)="load(0)" />
+  <work-scope [p]="this" [all]="me.role !== 'controller'" [anyDep]="true" (changed)="load(0)" />
+  @if (bath && scopeReady) {
+    <ticket-check [page]="this" />
+  } @else if (scopeReady) {
+    <p>Для проверки билета выберите баню.</p>
+  }
+  @if (pending) {
+    <button [disabled]="busy()" (click)="retry()">Повторить запрос доплаты</button>
+  }
   <div class="work-row">
     <label
       >Тестовая регистрация<select [(ngModel)]="status" (change)="load(0)">
@@ -12,21 +20,36 @@
     <button (click)="refresh()">Обновить</button>
   </div>
   <work-status [page]="this" />
-  <p>На странице групп — {{ rows.length }}, гостей — {{ people }}</p>
-  @for (r of rows; track r.order_id) {
+  <p>На странице проходов — {{ rows.length }}, гостей — {{ people }}</p>
+  @for (r of rows; track key(r)) {
     <section>
       <strong>{{ bathName(r.bath_id) }} · {{ r.department_id }} · {{ r.guests }} чел.</strong>
-      <p>Заказ {{ r.order_id }}</p>
+      <p>Заказ {{ r.order_id }} · {{ who(r) }}</p>
       <p>
         Вход {{ dt(r.entered_at) }} · план до {{ dt(r.scheduled_end) }} ·
         {{ r.exited_at ? 'Выход ' + dt(r.exited_at) : 'Внутри' }} · превышение {{ r.overtime_seconds }} с
       </p>
+      <p>
+        Доплата {{ money(r.overtime_kopecks ?? 0) }} ·
+        {{ r.overtime_paid ? 'Оплачено' : r.overtime_kopecks ? 'Не оплачено' : 'Не требуется' }}
+      </p>
+      @if (canCollect(r)) {
+        <div class="work-row">
+          <label
+            >Способ доплаты<select [(ngModel)]="tender">
+              <option value="cash">Наличные</option>
+              <option value="card">Карта</option>
+            </select></label
+          >
+          <button [disabled]="busy() || !!pending" (click)="collect(r)">Принять доплату</button>
+        </div>
+      }
       @if (admin && !r.exited_at) {
-        @if (manual === r.order_id) {
+        @if (manual === key(r)) {
           <label>Причина выхода без кода<input [(ngModel)]="reason" maxlength="300" /></label>
           <button (click)="exit(r)" [disabled]="!reason.trim() || busy()">Подтвердить выход</button>
         } @else {
-          <button (click)="manual = r.order_id; reason = ''">Выход без QR</button>
+          <button (click)="manual = key(r); reason = ''">Выход без QR</button>
         }
       }
     </section>

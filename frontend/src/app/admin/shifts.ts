@@ -5,6 +5,11 @@ export const shifts = 'cashier/shifts';
 export function ownShift(rows: Shift[], id: string, bath: number) {
   return rows.find((s) => !s.closed_at && s.actor_id === id && s.bath_id === bath);
 }
+export async function requireShift(api: import('../core/api/staff').Staff, actor: string, bath: number) {
+  const shift = ownShift(await api.all<Shift>(shifts, { bath_id: bath, status: 'open' }), actor, bath);
+  if (!shift) throw new Error('Откройте свою смену в этой бане и повторите операцию.');
+  return shift.id;
+}
 export function verifySales(rows: ShiftSale[], s: Shift) {
   const total = (key: string) => rows.filter((r) => r.test_tender === key).reduce((a, r) => a + r.amount_kopecks, 0);
   return rows.length === s.count && total('cash') === s.cash_kopecks && total('card') === s.card_kopecks;

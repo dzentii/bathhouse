@@ -28,3 +28,7 @@
 .total { font-weight: 700; font-size: 44px; line-height: 1; }
 .about { display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.6; }
 .invalid-title { font-size: 18px; font-weight: 600; }
+
+.pass { align-items: center; text-align: center; overflow-wrap: anywhere; touch-action: pan-y pinch-zoom; }
+.pass img { max-width: 100%; height: auto; image-rendering: pixelated; }
+.pass small { max-width: 100%; }

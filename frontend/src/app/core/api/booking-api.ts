@@ -40,7 +40,7 @@ export abstract class BookingApi {
 
   // Доступность
   /**
-   * Календарь продаж. Без from/to — первая порция: 7 дней для сеансов, до 31 дня для сауны.
+   * Календарь продаж. Без from/to — первая порция: горизонт из правил отделения для сеансов, до 31 дня для сауны.
    * Доступность даты определяет сервер (status), клиент своё правило не вводит. Один запрос — не больше 31 дня.
    */
   abstract getSaleDates(departmentId: string, from?: string, to?: string, durationMinutes?: number): Observable<DateAvailability[]>;
@@ -51,7 +51,7 @@ export abstract class BookingApi {
 
   // Расчёт, удержание, оплата
   abstract quote(selection: Selection, guests: Guests): Observable<Quote>;
-  /** Переход к оплате: сервер проверяет весь выбор и удерживает его на 10 минут («всё или ничего»). */
+  /** Переход к оплате: сервер проверяет весь выбор и удерживает его до expires_at («всё или ничего»). */
   /** customerToken — если покупатель вошёл в кабинет, заказ привязывается к нему. */
   abstract createHold(selection: Selection, guests: Guests, buyer: Buyer, expectedTotal: number, idempotencyKey: string, customerToken?: string): Observable<HoldResult>;
   abstract getOrder(orderId: string, accessToken: string): Observable<OrderView>;

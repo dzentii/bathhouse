@@ -143,7 +143,7 @@ export function toApiError(e: unknown): ApiError {
     // Здесь в conflictSeats пока внутренние id ресурсов; в номера мест их переводит createHold.
     case 409:
       if (code === 'request_in_progress') return { code: 'network', message };
-      if (code === 'resource_unavailable') return { code: 'conflict', message, conflictKind: 'resource', conflictSeats: body?.error?.details?.resource_ids };
+      if (code === 'resource_unavailable' || code === 'counter_reserved' || code === 'layout_pending') return { code: 'conflict', message, conflictKind: 'resource', conflictSeats: body?.error?.details?.resource_ids };
       if (code === 'price_changed') return { code: 'conflict', message, conflictKind: 'price' };
       if (code === 'version_conflict' || code === 'idempotency_conflict') {
         return { code: 'conflict', message, conflictKind: code === 'version_conflict' ? 'version' : 'idempotency' };
@@ -268,63 +268,118 @@ export class HttpBookingApi extends BookingApi {
   }
 
   getDepartment(banyaId: string, departmentId: string): Observable<DepartmentDetails> {
-    return this.dept(departmentId).pipe(switchMap((d) => {
-      if (String(d.bath_id) !== banyaId) return throwError(() => ({ code: 'not_found', message: 'Отделение не найдено в этой бане.' } satisfies ApiError));
-      return forkJoin({
-        banya: this.bath(banyaId),
-        cfg: d.mode === 'info' ? of(undefined) : this.config(d.id),
-        layout: d.mode === 'session' ? this.layout(d.id).pipe(catchError(() => of(undefined))) : of(undefined),
-      }).pipe(map(({ banya, cfg, layout }) => ({
-        banya,
-        department: toDepartment(d, cfg, layout),
-        scheduleRows: cfg ? scheduleRows(cfg) : [],
-        tariffRows: cfg ? tariffRows(cfg) : [],
-      })));
-    }));
+    return this.dept(departmentId).pipe(
+      switchMap((d) => {
+        if (String(d.bath_id) !== banyaId)
+          return throwError(
+            () => ({ code: 'not_found', message: 'Отделение не найдено в этой бане.' }) satisfies ApiError,
+          );
+        return forkJoin({
+          banya: this.bath(banyaId),
+          walkin:
+            d.mode === 'info'
+              ? this.get<import('./contract').WalkStatus>('/walkins/' + encodeURIComponent(d.id)).pipe(
+                  catchError(() => of(undefined)),
+                )
+              : of(undefined),
+          cfg: d.mode === 'info' ? of(undefined) : this.config(d.id),
+          layout: d.mode === 'session' ? this.layout(d.id).pipe(catchError(() => of(undefined))) : of(undefined),
+        }).pipe(
+          map(({ banya, cfg, layout, walkin }) => ({
+            banya,
+            department: { ...toDepartment(d, cfg, layout), walkin },
+            scheduleRows: cfg ? scheduleRows(cfg) : [],
+            tariffRows: cfg ? tariffRows(cfg) : [],
+          })),
+        );
+      }),
+    );
   }
 
   /* ---------- Доступность ---------- */
 
-  getSaleDates(departmentId: string, from?: string, to?: string, durationMinutes?: number): Observable<DateAvailability[]> {
+  getSaleDates(
+    departmentId: string,
+    from?: string,
+    to?: string,
+    durationMinutes?: number,
+  ): Observable<DateAvailability[]> {
+    const start = from ?? todayEkb();
+    const calendar = (first: string, last: string) =>
+      this.get<WCalendar>(`/departments/${encodeURIComponent(departmentId)}/availability-calendar`, {
+        from: first,
+        to: last,
+        duration_minutes: durationMinutes,
+      }).pipe(
+        map((c) => c.items.map((i) => ({ date: i.date, status: i.status, hasSessions: i.status === 'available' }))),
+      );
     return this.dept(departmentId).pipe(
-      switchMap((d) => {
-        const start = from ?? todayEkb();
-        const end = to ?? addDays(start, (d.mode === 'sauna' ? SAUNA_SALE_DAYS : SESSION_SALE_DAYS) - 1);
-        return this.get<WCalendar>(`/departments/${encodeURIComponent(departmentId)}/availability-calendar`, {
-          from: start,
-          to: end,
-          duration_minutes: durationMinutes,
-        });
-      }),
-      map((c) => c.items.map((i) => ({ date: i.date, status: i.status, hasSessions: i.status === 'available' }))),
+      switchMap((d) =>
+        to
+          ? of(to)
+          : d.mode === 'sauna'
+            ? of(addDays(start, SAUNA_SALE_DAYS - 1))
+            : this.config(departmentId).pipe(map((cfg) => addDays(start, cfg.advance_days ?? SESSION_SALE_DAYS))),
+      ),
+      switchMap((end) =>
+        end <= addDays(start, 30)
+          ? calendar(start, end)
+          : forkJoin([calendar(start, addDays(start, 30)), calendar(addDays(start, 31), end)]).pipe(
+              map((parts) => parts.flat()),
+            ),
+      ),
     );
   }
 
   getSessions(departmentId: string, date: string): Observable<SessionSlot[]> {
-    return this.availability(departmentId, date).pipe(map((a) => a.items.map((i) => ({
-      id: `${i.starts_at}|${i.ends_at}`,
-      start: ekb(i.starts_at).time,
-      end: ekb(i.ends_at).time,
-      free: i.resources.filter((r) => r.state === 'free').length,
-    }))));
+    return this.availability(departmentId, date).pipe(
+      map((a) =>
+        a.items.map((i) => ({
+          id: `${i.starts_at}|${i.ends_at}`,
+          start: ekb(i.starts_at).time,
+          end: ekb(i.ends_at).time,
+          free: i.resources.filter((r) => r.state === 'free').length,
+        })),
+      ),
+    );
   }
 
   getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability> {
-    return forkJoin({ layout: this.layout(departmentId), a: this.availability(departmentId, date) }).pipe(
-      switchMap(({ layout, a }) => {
+    return forkJoin({
+      cfg: this.config(departmentId),
+      layout: this.layout(departmentId),
+      a: this.availability(departmentId, date),
+    }).pipe(
+      switchMap(({ cfg, layout, a }) => {
         const item = a.items.find((i) => `${i.starts_at}|${i.ends_at}` === sessionId);
         if (!item)
           return throwError(
             () => ({ code: 'conflict', message: 'Этот сеанс больше недоступен. Выберите другой.' }) satisfies ApiError,
           );
-        const state = new Map(item.resources.map((r) => [r.id, r.state ?? 'free']));
+        const now = Date.parse(a.server_time);
+        const release = Date.parse(item.starts_at) - (cfg.release_before_minutes ?? 0) * 60000;
+        const publish = Date.parse(cfg.layout_publish_at ?? '');
+        const counter = new Set(cfg.counter_resource_ids);
+        const boundary = Math.min(
+          counter.size && release > now ? release : Infinity,
+          Number.isFinite(publish) ? (publish > now ? publish : now + 10000) : Infinity,
+        );
+        const state = new Map(item.resources.map((r) => [r.id, r.state]));
         const active = layout.resources.filter((r) => r.active !== false);
         const seats: SessionAvailability['seats'] = {};
         for (const r of active) {
           const st = state.get(r.id);
-          seats[r.label] = st === 'free' ? 'free' : st === 'blocked' || st === undefined ? 'blocked' : 'occupied';
+          seats[r.label] =
+            st === 'blocked' && counter.has(r.id) && now < release
+              ? 'counter'
+              : st === 'free'
+                ? 'free'
+                : st === 'blocked' || st === undefined
+                  ? 'blocked'
+                  : 'occupied';
         }
         return of({
+          refreshAt: Number.isFinite(boundary) ? Date.now() + boundary - now : undefined,
           scheme: {
             version: String(layout.version),
             zones: [{ name: 'Места', seats: sortSeats(active.map((r) => r.label)) }],
@@ -615,6 +670,7 @@ export class HttpBookingApi extends BookingApi {
         if (o.status !== 'held') return of(this.view(o));
         if (o.payment?.attempts_unavailable || ['unavailable', 'accepted', 'pending'].includes(o.payment?.status || ''))
           return paymentTimeoutError();
+        if (!o.expires_at || Date.parse(o.server_time) >= Date.parse(o.expires_at)) return of(this.view(o));
         const request: SavedPayment = {
           key: idempotencyKey,
           body: {
@@ -701,6 +757,7 @@ export class HttpBookingApi extends BookingApi {
   private waitPayment(orderId: string, token: string): Observable<OrderView> {
     const poll = (): Observable<OrderView> => this.checkPayment(orderId, token).pipe(switchMap(({ order, result }) => {
       if (result === 'declined') return throwError(() => ({ code: 'declined', message: 'Тестовая оплата отклонена. Билет не выдан.' } satisfies ApiError));
+      if (result === 'pending' && order.processingUntil && Date.parse(order.processingUntil) <= Date.now()) return paymentTimeoutError();
       if (result === 'pending' || result === 'unknown') return timer(1000).pipe(switchMap(poll));
       return of(order);
     }));
@@ -720,7 +777,9 @@ export class HttpBookingApi extends BookingApi {
         paidAt: t.paid_at,
         createdAt: t.paid_at,
         ticketToken,
-        verificationCode: t.verification_code,
+        ...seatReturns(t.visit, t.returned_seats),
+        seatPasses: t.seat_passes?.filter((p) => !t.returned_seats?.includes(p.seat_index)),
+        verificationCode: t.seat_passes?.length || t.returned_seats?.length ? undefined : t.verification_code,
         history: [],
       })),
     );
@@ -1036,7 +1095,7 @@ export class HttpBookingApi extends BookingApi {
           name: z.name,
           seats: z.seats.map((label): AdminSeatState => {
             const st = a.seats[label];
-            return { label, state: st === 'free' ? 'free' : st === 'blocked' ? 'blocked' : 'sold' };
+            return { label, state: st === 'free' ? 'free' : (st === 'blocked' || st === 'counter') ? 'blocked' : 'sold' };
           }),
         })),
       },
@@ -1140,7 +1199,12 @@ function toDepartment(d: WDepartment, cfg?: WConfig, layout?: WLayout): Departme
     gender: genders.size === 1 && genders.has('male') ? 'male' : genders.size === 1 && genders.has('female') ? 'female' : undefined,
     priceFrom: prices.length ? Math.min(...prices) : undefined,
     baseGuests: d.mode === 'sauna' ? cfg?.base_guests ?? null : undefined,
-    maxGuests: d.mode === 'sauna' ? cfg?.max_guests ?? null : undefined,
+    maxGuests: cfg?.max_guests,
+    advanceDays: cfg?.advance_days,
+    maxOrderSeats: cfg?.max_order_seats,
+    saunaExtraFromAge: d.mode === 'sauna' ? cfg?.sauna_extra_from_age ?? 13 : undefined,
+    webHoldMinutes: cfg?.web_hold_minutes,
+    layoutPublishAt: cfg?.layout_publish_at,
     rules: [],
     seatsTotal: layout ? layout.resources.filter((r) => r.active !== false).length : undefined,
   };
@@ -1225,17 +1289,43 @@ function toSelection(q: WQuote): Selection {
   return { kind: 'session', ...base, sessionId: `${q.starts_at}|${q.ends_at}`, seats: sortSeats(q.resources.map((r) => r.label)) };
 }
 
+// seat_index refers to the original quote order, even after a partial refund.
+function seatReturns(q: WQuote, returned: number[] = []) {
+  const originalSeats = q.resources.map((r) => r.label);
+  const returnedLabels = originalSeats.filter((_, i) => returned.includes(i + 1));
+  return {
+    originalSeats,
+    returnedSeats: returned,
+    returnedLabels,
+    fullyReturned: originalSeats.length > 0 && returnedLabels.length === originalSeats.length,
+  };
+}
+
 function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderStatus): OrderView {
   const visit = o.quote;
+  const returns = seatReturns(visit, o.returned_seats);
   // Срок удержания пересчитываем по часам сервера: часы устройства могут спешить или отставать.
   const skew = Date.now() - Date.parse(o.server_time);
   const ticket = o.ticket_url ? decodeURIComponent(o.ticket_url.replace(/\/+$/, '').split('/').pop() ?? '') : undefined;
   return {
     id: o.id,
     version: o.version,
-    bookingSource: o.booking_source,serverTime:o.server_time,paidAmount:o.payment?.paid_kopecks,linkStatus:o.payment_link_status,
-    cancelledAt:o.cancellation_requested_at,reviewedAt:o.cancellation_reviewed_at,
-    canRequest:(o.booking_source??'web')==='web'&&o.status==='confirmed'&&!o.cancellation_requested_at&&Date.parse(o.quote.starts_at)>Date.parse(o.server_time),
+    bookingSource: o.booking_source,
+    serverTime: o.server_time,
+    paidAmount: o.payment?.paid_kopecks,
+    linkStatus: o.payment_link_status,
+    cancelledAt: o.cancellation_requested_at,
+    reviewedAt: o.cancellation_reviewed_at,
+    ...returns,
+    refunded: o.refunded_kopecks,
+    processingUntil: o.processing_until ? new Date(Date.parse(o.processing_until) + skew).toISOString() : undefined,
+    holdSeconds: o.expires_at && o.held_at ? (Date.parse(o.expires_at) - Date.parse(o.held_at)) / 1000 : undefined,
+    canRequest:
+      !returns.fullyReturned &&
+      (o.booking_source ?? 'web') === 'web' &&
+      o.status === 'confirmed' &&
+      !o.cancellation_requested_at &&
+      Date.parse(o.quote.starts_at) > Date.parse(o.server_time),
     status: status ?? publicStatus(o.status),
     ...visitDetails(visit),
     selection: toSelection(visit),
@@ -1250,7 +1340,7 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     paymentStatus: o.payment?.status,
     paymentAttemptsUnavailable: o.payment?.attempts_unavailable,
     createdAt: o.created_at,
-    ticketToken: ticket || undefined,
+    ticketToken: returns.fullyReturned ? undefined : ticket || undefined,
     history: [],
   };
 }
@@ -1261,6 +1351,8 @@ function paymentResult(order: OrderView, attempt?: WAttempt['status']): PaymentC
   if (order.status === 'confirmed' || order.status === 'expired' || order.status === 'released') return order.status;
   if (order.status === 'draft') return 'released';
   if (order.paymentAttemptsUnavailable || ['pending', 'accepted', 'unavailable'].includes(order.paymentStatus || '')) return 'pending';
+  if (attempt === 'pending' || attempt === 'accepted') return 'pending';
+  if (order.holdExpiresAt && Date.parse(order.holdExpiresAt) <= Date.now()) return 'expired';
   if (attempt === 'declined' || attempt === 'rejected') return 'declined';
   return attempt ? 'pending' : 'unknown';
 }
@@ -1279,7 +1371,11 @@ export function historyText(h: WHistoryEntry): string {
     'order.cancellation_requested':'Покупатель запросил отмену','order.cancellation_reviewed':'Заявка на отмену рассмотрена',
     'order.created': 'Создан черновик заказа',
     'order.updated': 'Черновик изменён',
-    'order.held': 'Выбор удержан на 10 минут',
+    'order.test_refund': 'Тестовый возврат',
+    'visit.overtime_paid': 'Зарегистрирована доплата за время',
+    'visit.enter': 'Зарегистрирован вход',
+    'visit.exit': 'Зарегистрирован выход',
+    'order.held': 'Выбор удержан до срока оплаты',
     'order.released': 'Удержание снято покупателем',
     'order.expired': 'Удержание истекло',
     'order.confirmed': 'Заказ подтверждён, билет выпущен',

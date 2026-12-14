@@ -80,8 +80,34 @@
         <div class="work-row">
           <label><input type="checkbox" [(ngModel)]="setup.enabled" />Включить</label>
           <label>Цена за человека, ₽<input type="number" [(ngModel)]="price" step=".01" min=".01" /></label>
+          <label
+            >Детская цена, ₽<input
+              type="number"
+              step=".01"
+              min="0"
+              placeholder="Единый тариф"
+              [ngModel]="setup.child_kopecks == null ? null : setup.child_kopecks / 100"
+              (ngModelChange)="setup.child_kopecks = kopecks($event)"
+          /></label>
           <label>Минут<input type="number" min="1" max="1440" [(ngModel)]="setup.duration_minutes" /></label>
           <label>Вместимость<input type="number" min="1" max="10000" [(ngModel)]="setup.capacity" /></label>
+        </div>
+        <p>
+          Пустое поле оставляет единый тариф. При заданной детской цене до 3 лет бесплатно, с 3 до 7 лет действует
+          детский тариф, с 8 лет полный.
+        </p>
+        <h3>Доплата за время</h3>
+        <p>За каждый начатый интервал одного прохода. При цене 0 доплата выключена.</p>
+        <div class="work-row">
+          <label>Интервал, мин<input type="number" min="1" max="1440" [(ngModel)]="setup.overtime_minutes" /></label>
+          <label
+            >Цена интервала, ₽<input
+              type="number"
+              min="0"
+              step=".01"
+              [ngModel]="setup.overtime_kopecks == null ? null : setup.overtime_kopecks / 100"
+              (ngModelChange)="setup.overtime_kopecks = kopecks($event)"
+          /></label>
         </div>
         <button
           [disabled]="
@@ -111,6 +137,68 @@
             <label>Уборка, мин<input type="number" min="0" max="240" [(ngModel)]="p.buffer_minutes" /></label>
           }
           <label><input type="checkbox" [(ngModel)]="p.online_sales_enabled" />Онлайн-продажа</label>
+        </div>
+        <div class="work-row">
+          <label
+            >Удержание на сайте, мин<input type="number" min="1" max="30" [(ngModel)]="p.web_hold_minutes"
+          /></label>
+          <label
+            >Удержание в кассе, мин<input type="number" min="1" max="30" [(ngModel)]="p.cash_hold_minutes"
+          /></label>
+          <label>Вход до начала, мин<input type="number" min="0" max="60" [(ngModel)]="p.entry_lead_minutes" /></label>
+          <label>Открытие продаж, дней<input type="number" min="1" max="31" [(ngModel)]="p.advance_days" /></label>
+          <label>Мест в заказе<input type="number" min="1" max="100" [(ngModel)]="p.max_order_seats" /></label>
+          @if (mode === 'sauna') {
+            <label
+              >Доплата за гостя с возраста, лет<input
+                type="number"
+                min="0"
+                max="18"
+                [(ngModel)]="p.sauna_extra_from_age"
+            /></label>
+            <label
+              >Будущая предоплата<select [(ngModel)]="p.sauna_deposit_percent">
+                <option [ngValue]="0">0%</option>
+                <option [ngValue]="50">50%</option>
+              </select></label
+            >
+            <p>Сейчас доступна только полная оплата. Процент сохраняется на будущее.</p>
+          }
+        </div>
+        <h3>Кассовый резерв</h3>
+        <div class="work-row">
+          <label
+            >Снятие резерва до начала, мин<input
+              type="number"
+              min="0"
+              max="1440"
+              [(ngModel)]="p.release_before_minutes"
+          /></label>
+          <button (click)="p.counter_resource_ids = []; editSettings()">Снять весь резерв</button>
+        </div>
+        <div class="work-row">
+          @for (r of resources; track r.id) {
+            <label
+              ><input
+                type="checkbox"
+                [checked]="p.counter_resource_ids?.includes(r.id)"
+                (change)="toggleReserve(r.id)"
+              />{{ r.label }}</label
+            >
+          }
+        </div>
+        <h3>Доплата за время</h3>
+        <p>За каждый начатый интервал одного прохода. При цене 0 доплата выключена.</p>
+        <div class="work-row">
+          <label>Интервал, мин<input type="number" min="1" max="1440" [(ngModel)]="p.overtime_minutes" /></label>
+          <label
+            >Цена интервала, ₽<input
+              type="number"
+              min="0"
+              step=".01"
+              [ngModel]="p.overtime_kopecks == null ? null : p.overtime_kopecks / 100"
+              (ngModelChange)="p.overtime_kopecks = kopecks($event)"
+          /></label>
         </div>
         @if (!p.online_sales_enabled) {
           <label>Публичная причина паузы<input maxlength="500" [(ngModel)]="p.sales_pause_reason" /></label

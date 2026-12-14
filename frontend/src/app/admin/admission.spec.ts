@@ -1,0 +1,163 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AdminAuth } from '../core/admin-auth.service';
+import { Staff, StaffError } from '../core/api/staff';
+import { OrderView } from '../core/models';
+import { TestVisit, RefundPreview } from '../core/api/contract';
+import { OrderSupport } from './support';
+import { Page as Visits } from './visits';
+
+describe('Refund and admission controls', () => {
+  const order = {
+    id: 'o',
+    version: 7,
+    status: 'confirmed',
+    department: { mode: 'session' },
+    banya: { id: '3' },
+    originalSeats: ['20', '3', '12'],
+    returnedSeats: [1],
+    guests: { adults: 3, children: [] },
+    history: [],
+  } as unknown as OrderView;
+  const preview: RefundPreview = {
+    version: 7,
+    seat_indices: [2],
+    base_kopecks: 5000,
+    withheld_kopecks: 0,
+    refund_kopecks: 5000,
+    method: 'web',
+    test_mode: true,
+  };
+  const api = { send: vi.fn(), get: vi.fn(), all: vi.fn() };
+  const shift = { actor_id: 'employee', bath_id: 3, id: 'mine' };
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.get.mockResolvedValue({ order_id: 'o', version: 7, refund_enabled: true, quoted_kopecks: 15000 });
+    api.all.mockImplementation(async (path: string) => (path === 'cashier/shifts' ? [shift] : []));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: Staff, useValue: api },
+        { provide: AdminAuth, useValue: { employee: () => ({ id: 'employee', role: 'admin' }), can: () => true } },
+      ],
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+  async function card() {
+    const f = TestBed.createComponent(OrderSupport);
+    f.componentRef.setInput('order', order);
+    f.detectChanges();
+    await vi.waitFor(() => expect(f.componentInstance.busy()).toBe(false));
+    return f;
+  }
+  it('never sends an empty partial refund, then confirms exactly the web preview', async () => {
+    const p = (await card()).componentInstance;
+    p.part = true;
+    p.estimate();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).not.toHaveBeenCalled();
+    p.toggleSeat(2);
+    api.send.mockResolvedValueOnce(preview);
+    p.estimate();
+    await vi.waitFor(() => expect(p.preview).toEqual(preview));
+    expect(api.send).toHaveBeenCalledWith('orders/o/refund-preview', { version: 7, seat_indices: [2] });
+    p.confirmRefund();
+    p.confirmRefund();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenCalledTimes(2);
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/refund', {
+      version: 7,
+      seat_indices: [2],
+      expected_amount_kopecks: 5000,
+    });
+  });
+  it('uses the original cash shift after losing a response, and explains insufficient funds', async () => {
+    const p = (await card()).componentInstance;
+    p.preview = { ...preview, method: 'cash' };
+    api.send
+      .mockRejectedValueOnce(new StaffError(0, 'offline', 'offline', true))
+      .mockRejectedValueOnce(new StaffError(409, 'insufficient_cash', 'conflict', false));
+    p.confirmRefund();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(p.pendingRefund?.shift_id).toBe('mine');
+    api.all.mockResolvedValueOnce([{ ...shift, id: 'new' }]);
+    p.retryRefund();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send.mock.calls[0]).toEqual(api.send.mock.calls[1]);
+    expect(p.error()).toContain('недостаточно наличных');
+  });
+  it('refreshes a stale preview without silently confirming the new amount', async () => {
+    const f = await card(),
+      p = f.componentInstance;
+    p.preview = preview;
+    const updated = { ...preview, version: 8, refund_kopecks: 4500 };
+    api.send
+      .mockRejectedValueOnce(new StaffError(409, 'refund_changed', 'conflict', false))
+      .mockResolvedValueOnce(updated);
+    const reload = vi.fn();
+    p.reload.subscribe(reload);
+    p.confirmRefund();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    f.componentRef.setInput('order', { ...order, version: 8 });
+    f.detectChanges();
+    await vi.waitFor(() => expect(p.preview).toEqual(updated));
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/refund-preview', { version: 8 });
+    expect(window.confirm).toHaveBeenCalledOnce();
+    expect(p.canSplit).toBe(true);
+    p.order = { ...order, guests: { adults: 2, children: [5] } };
+    expect(p.canSplit).toBe(false);
+    p.order = { ...order, department: { ...order.department, mode: 'sauna' } };
+    expect(p.canSplit).toBe(false);
+  });
+  it('distinguishes seat passes, verifies without entering, exits manually by index and only then takes overtime', async () => {
+    api.get.mockResolvedValue({ items: [] });
+    const f = TestBed.createComponent(Visits),
+      p = f.componentInstance;
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    p.bath = 3;
+    const code = 'BAN2.00000000-0000-0000-0000-000000000001.2.test';
+    const row = { seat_index: 2, order_id: 'o', bath_id: 3, overtime_kopecks: 650 } as TestVisit;
+    expect(p.key(row)).not.toBe(p.key({ ...row, seat_index: 0 }));
+    api.send
+      .mockResolvedValueOnce({
+        seat_index: 2,
+        admission_state: 'available',
+        visit: {
+          bath_id: 3,
+          resources: [{ label: '20' }, { label: '3' }],
+          starts_at: '2027-01-01T10:00:00Z',
+          ends_at: '2027-01-01T11:00:00Z',
+        },
+      })
+      .mockResolvedValueOnce({ ...row, guests: 1 });
+    p.verify(code);
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenCalledTimes(1);
+    expect(api.send).toHaveBeenCalledWith('tickets/verify', { code });
+    p.visit('enter');
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenLastCalledWith('tickets/visit', { code, bath_id: 3, action: 'enter' });
+    expect(p.canCollect(row)).toBe(false);
+    p.reason = 'Без кода';
+    p.exit(row);
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/manual-exit', {
+      seat_index: 2,
+      bath_id: 3,
+      action: 'exit',
+      reason: 'Без кода',
+    });
+    row.exited_at = '2027-01-01T11:01:00Z';
+    p.collect(row);
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/overtime', {
+      seat_index: 2,
+      shift_id: 'mine',
+      test_tender: 'cash',
+      expected_amount_kopecks: 650,
+    });
+    expect(p.canCollect({ ...row, overtime_paid: true })).toBe(false);
+  });
+});
