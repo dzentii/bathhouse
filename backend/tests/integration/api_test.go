@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -82,7 +84,7 @@ func newSuite(t *testing.T) *suite {
 	require.NoError(t, e)
 	env := map[string]string{}
 	for _, line := range strings.Split(string(b), "\n") {
-		k, v, ok := strings.Cut(line, "=")
+		k, v, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "=")
 		if ok {
 			env[k] = v
 		}
@@ -139,6 +141,14 @@ func (s *suite) rawResponse(method, path, token, key string, body any) (int, []b
 }
 func (s *suite) call(method, path, token, key string, body any, want int, out any) {
 	s.t.Helper()
+	b := s.callBytes(method, path, token, key, body, want)
+	if out != nil {
+		require.NoError(s.t, json.Unmarshal(b, out))
+	}
+}
+
+func (s *suite) callBytes(method, path, token, key string, body any, want int) []byte {
+	s.t.Helper()
 	if key == "" && (method == "POST" || method == "PUT" || method == "PATCH") {
 		key = uuid.NewString()
 	}
@@ -166,10 +176,15 @@ func (s *suite) call(method, path, token, key string, body any, want int, out an
 		_ = json.Unmarshal(b, &failure)
 		s.t.Fatalf("%s %s: wanted %d got %d (%s: %s)", method, label, want, code, failure.Error.Code, failure.Error.Message)
 	}
-	if out != nil {
-		require.NoError(s.t, json.Unmarshal(b, out))
-	}
+	return b
 }
+
+func (s *suite) checkTicketPDF(ticketPath string) {
+	s.t.Helper()
+	pdf := s.callBytes(http.MethodGet, ticketPath+"/pdf", "", "", nil, http.StatusOK)
+	require.True(s.t, bytes.HasPrefix(pdf, []byte("%PDF-")), "expected a PDF ticket")
+}
+
 func (s *suite) find(dep string, n int) selection {
 	s.t.Helper()
 	loc, _ := time.LoadLocation("Asia/Yekaterinburg")
@@ -241,6 +256,29 @@ func (s *suite) login() {
 }
 func paymentBody(h held, outcome string) map[string]any {
 	return map[string]any{"amount_kopecks": h.Order.Amount, "currency": "RUB", "price_hash": h.Order.Quote.Hash, "outcome": outcome}
+}
+
+func TestTicketPDFRetriesRateLimit(t *testing.T) {
+	const ticketPath = "/api/v1/tickets/test-ticket"
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != ticketPath+"/pdf" {
+			http.NotFound(w, r)
+			return
+		}
+		if attempts.Add(1) == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = io.WriteString(w, "%PDF-1.7\n")
+	}))
+	defer server.Close()
+
+	s := &suite{t: t, base: server.URL}
+	s.checkTicketPDF(ticketPath)
+	require.Equal(t, int32(2), attempts.Load())
 }
 
 func TestEndToEnd(t *testing.T) {

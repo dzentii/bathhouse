@@ -243,10 +243,7 @@ func TestManagedBathLifecycle(t *testing.T) {
 	o := s.read(c)
 	u, err := url.Parse(o.TicketURL)
 	require.NoError(t, err)
-	code, pdf, err := s.raw("GET", u.Path+"/pdf", "", "", nil)
-	require.NoError(t, err)
-	require.Equal(t, 200, code)
-	require.True(t, strings.HasPrefix(string(pdf), "%PDF-"))
+	s.checkTicketPDF(u.Path)
 	var history struct {
 		Items    []platform.HistoryEntry `json:"items"`
 		Before   string                  `json:"next_before"`

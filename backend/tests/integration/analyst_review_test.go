@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -260,10 +259,7 @@ func TestAnalystBackendReview(t *testing.T) {
 		s.call("GET", "/api/v1/departments/"+dep.ID, "", "", nil, 404, nil)
 		s.call("GET", u.Path, "", "", nil, 200, &after)
 		require.Equal(t, before, after)
-		status, pdf, err := s.raw("GET", u.Path+"/pdf", "", "", nil)
-		require.NoError(t, err)
-		require.Equal(t, 200, status)
-		require.True(t, strings.HasPrefix(string(pdf), "%PDF-"))
+		s.checkTicketPDF(u.Path)
 		var historical map[string]any
 		s.call("GET", "/api/v1/admin/orders/"+c.Order.ID, s.admin, "", nil, 200, &historical)
 		require.Equal(t, visit, historical["quote"])
