@@ -93,7 +93,7 @@ func TestClientKeysAndRateBudgets(t *testing.T) {
 }
 
 func TestOperationalReadBudgets(t *testing.T) {
-	for _, path := range []string{"/api/v1/admin/orders/search", "/api/v1/admin/departments/x/occupancy", "/api/v1/admin/security-events"} {
+	for _, path := range []string{"/api/v1/admin/orders/search", "/api/v1/admin/departments/x/occupancy", "/api/v1/admin/security-events", "/api/v1/admin/reports/sales", "/api/v1/admin/resource-blocks/preview", "/api/v1/admin/reports/daily", "/api/v1/admin/reports/period", "/api/v1/admin/reports/orders"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		if strings.HasSuffix(path, "/search") {
 			r.Method = http.MethodPost

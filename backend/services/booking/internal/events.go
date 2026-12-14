@@ -86,6 +86,8 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	}
 	decision.Status = "rejected"
 	switch {
+	case o.StaffActorID != nil:
+		decision.Reason = "staff_order"
 	case o.Status != "held":
 		decision.Reason = "order_" + o.Status
 	case o.ExpiresAt == nil || !now.Before(*o.ExpiresAt):

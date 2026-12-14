@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"banya.local/backend/internal/platform"
@@ -23,7 +24,7 @@ func (s *Service) adminConfig(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 200, salesView(d, d.ServerTime))
 }
 func audit(ctx context.Context, tx pgx.Tx, admin platform.Admin, action, id string, before, after any) error {
-	_, e := tx.Exec(ctx, "INSERT INTO audit(admin_id,action,entity_id,before_value,after_value) VALUES($1,$2,$3,$4,$5)", admin.ID, action, id, bytesJSON(before), bytesJSON(after))
+	_, e := tx.Exec(ctx, "INSERT INTO audit(admin_id,action,entity_id,before_value,after_value,actor_name) VALUES($1,$2,$3,$4,$5,$6)", admin.ID, action, id, bytesJSON(before), bytesJSON(after), admin.DisplayName)
 	return e
 }
 func (s *Service) invalidate(ctx context.Context, id string) {
@@ -175,7 +176,7 @@ func (s *Service) saveTariffs(w http.ResponseWriter, r *http.Request) {
 type Block struct {
 	ID           string    `json:"id"`
 	DepartmentID string    `json:"department_id" validate:"required,max=80"`
-	ResourceIDs  []string  `json:"resource_ids" validate:"required,min=1,max=100,dive,max=100"`
+	ResourceIDs  []string  `json:"resource_ids" validate:"required,min=1,max=500,unique,dive,required,max=100"`
 	StartsAt     time.Time `json:"starts_at" validate:"required"`
 	EndsAt       time.Time `json:"ends_at" validate:"required"`
 	Reason       string    `json:"reason" validate:"required,min=1,max=300"`
@@ -184,17 +185,25 @@ type Block struct {
 }
 
 func (s *Service) block(w http.ResponseWriter, r *http.Request) {
-	var b Block
-	if e := platform.Decode(w, r, &b); e != nil {
+	var request struct {
+		Block
+		SchemeVersion *int64 `json:"scheme_version" validate:"omitempty,min=1"`
+	}
+	if e := platform.Decode(w, r, &request); e != nil {
 		platform.Fail(w, e)
 		return
 	}
+	b := request.Block
 	if b.ID != "" || b.Version != 0 || b.Active {
 		platform.Fail(w, platform.Bad("id, version и active задаются сервером"))
 		return
 	}
-	if !b.EndsAt.After(b.StartsAt) || b.EndsAt.Sub(b.StartsAt) > 366*24*time.Hour {
+	if !validBlockPeriod(b.StartsAt, b.EndsAt) || !platform.SafeText(strings.TrimSpace(b.Reason), 1, 300, false) {
 		platform.Fail(w, platform.Bad("Недопустимый период блокировки"))
+		return
+	}
+	if e := checkDepartmentBath(r.Context(), s.DB, b.DepartmentID); e != nil {
+		platform.Fail(w, e)
 		return
 	}
 	tx, e := s.DB.Begin(r.Context())
@@ -214,6 +223,10 @@ func (s *Service) block(w http.ResponseWriter, r *http.Request) {
 	d, e := department(r.Context(), tx, b.DepartmentID, true)
 	if e != nil {
 		platform.Fail(w, e)
+		return
+	}
+	if request.SchemeVersion != nil && *request.SchemeVersion != d.SchemeVersion {
+		platform.Fail(w, platform.Conflict("version_conflict", "Изменилась схема. Проверьте выбор мест"))
 		return
 	}
 	if e = expireDepartment(r.Context(), tx, d.ID); e != nil {
@@ -339,6 +352,10 @@ func (s *Service) listBlocks(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Bad("department_id обязателен"))
 		return
 	}
+	if e := checkDepartmentBath(r.Context(), s.DB, dep); e != nil {
+		platform.Fail(w, e)
+		return
+	}
 	limit, offset, e := platform.Page(r)
 	if e != nil {
 		platform.Fail(w, e)
@@ -422,6 +439,10 @@ func (s *Service) adminOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	where := " WHERE true"
 	args := []any{}
+	if actor := platform.CurrentAdmin(r.Context()); actor.RestrictedBaths() {
+		args = append(args, actor.BathIDs)
+		where += " AND department_id IN (SELECT id FROM departments WHERE bath_id=ANY($1::integer[]))"
+	}
 	add := func(field string, v any) {
 		args = append(args, v)
 		where += fmt.Sprintf(" AND %s=$%d", field, len(args))
@@ -491,12 +512,58 @@ func (s *Service) adminOrders(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset, "test_mode": true})
 }
 func (s *Service) auditList(w http.ResponseWriter, r *http.Request) {
+	if platform.CurrentAdmin(r.Context()).RestrictedBaths() {
+		platform.Fail(w, platform.Err(403, "forbidden", "Для общего журнала нужен доступ ко всем площадкам"))
+		return
+	}
 	limit, offset, e := page(r)
 	if e != nil {
 		platform.Fail(w, e)
 		return
 	}
-	rows, e := s.DB.Query(r.Context(), "SELECT id,admin_id::text,action,entity_id,before_value,after_value,created_at FROM audit ORDER BY id DESC LIMIT $1 OFFSET $2", limit, offset)
+	q := r.URL.Query()
+	filters, err := parseReportFilters(q)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	actor, action := q.Get("admin_id"), q.Get("action")
+	if (actor != "" && uuid.Validate(actor) != nil) || !platform.SafeText(action, 0, 100, false) {
+		platform.Fail(w, platform.Bad("Некорректный сотрудник или действие"))
+		return
+	}
+	var from, until *time.Time
+	if q.Get("from") != "" {
+		v, e := parseReportDate(q, "from")
+		if e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		from = &v
+	}
+	if q.Get("to") != "" {
+		v, e := parseReportDate(q, "to")
+		if e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		v = v.AddDate(0, 0, 1)
+		until = &v
+	}
+	if from != nil && until != nil && !from.Before(*until) {
+		platform.Fail(w, platform.Bad("Начало периода позже окончания"))
+		return
+	}
+	rows, e := s.DB.Query(r.Context(), `SELECT a.id,a.admin_id::text,a.action,a.entity_id,a.before_value,a.after_value,a.created_at,a.actor_name
+ FROM audit a
+ WHERE ($3='' OR a.admin_id=NULLIF($3,'')::uuid) AND ($4='' OR a.action=$4)
+ AND ($5::timestamptz IS NULL OR a.created_at>=$5) AND ($6::timestamptz IS NULL OR a.created_at<$6)
+ AND ($7::int IS NULL OR EXISTS(
+ SELECT 1 FROM departments d WHERE d.bath_id=$7 AND
+ (d.id=a.entity_id OR EXISTS(SELECT 1 FROM resource_blocks b WHERE b.department_id=d.id AND b.id::text=a.entity_id)
+ OR EXISTS(SELECT 1 FROM orders o WHERE o.department_id=d.id AND o.id::text=a.entity_id)))
+ OR EXISTS(SELECT 1 FROM report_snapshots s WHERE s.id::text=a.entity_id AND $7=ANY(s.bath_ids)))
+ ORDER BY a.id DESC LIMIT $1 OFFSET $2`, limit, offset, actor, action, from, until, filters.bathID)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -505,14 +572,14 @@ func (s *Service) auditList(w http.ResponseWriter, r *http.Request) {
 	items := []map[string]any{}
 	for rows.Next() {
 		var id int64
-		var admin, action, entity string
+		var admin, action, entity, actorName string
 		var before, after json.RawMessage
 		var at time.Time
-		if e = rows.Scan(&id, &admin, &action, &entity, &before, &after, &at); e != nil {
+		if e = rows.Scan(&id, &admin, &action, &entity, &before, &after, &at, &actorName); e != nil {
 			platform.Fail(w, e)
 			return
 		}
-		items = append(items, map[string]any{"id": id, "admin_id": admin, "action": action, "entity_id": entity, "before": before, "after": after, "created_at": at})
+		items = append(items, map[string]any{"id": id, "admin_id": admin, "actor_name": actorName, "action": action, "entity_id": entity, "before": before, "after": after, "created_at": at})
 	}
 	if e = rows.Err(); e != nil {
 		platform.Fail(w, e)

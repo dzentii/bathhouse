@@ -2,8 +2,10 @@ package identity
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,13 +25,14 @@ type Employee struct {
 	Active      bool      `json:"active"`
 	Version     int64     `json:"version"`
 	CreatedAt   time.Time `json:"created_at"`
+	BathIDs     []int32   `json:"bath_ids"`
 }
 
-const employeeColumns = "id::text,username,display_name,role,active,version,created_at"
+const employeeColumns = "id::text,username,display_name,role,active,version,created_at,bath_ids"
 
 func employee(row pgx.Row) (Employee, error) {
 	var e Employee
-	err := row.Scan(&e.ID, &e.Username, &e.DisplayName, &e.Role, &e.Active, &e.Version, &e.CreatedAt)
+	err := row.Scan(&e.ID, &e.Username, &e.DisplayName, &e.Role, &e.Active, &e.Version, &e.CreatedAt, &e.BathIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Сотрудник не найден")
 	}
@@ -201,10 +204,11 @@ func (s *Service) employees(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) createEmployee(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Username    string `json:"username" validate:"required,min=3,max=80"`
-		DisplayName string `json:"display_name" validate:"required,min=1,max=100"`
-		Password    string `json:"password" validate:"required"`
-		Role        string `json:"role" validate:"required,oneof=owner admin"`
+		Username    string          `json:"username" validate:"required,min=3,max=80"`
+		DisplayName string          `json:"display_name" validate:"required,min=1,max=100"`
+		Password    string          `json:"password" validate:"required"`
+		Role        string          `json:"role" validate:"required,oneof=owner admin manager cashier accountant"`
+		BathIDs     json.RawMessage `json:"bath_ids"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
@@ -235,12 +239,17 @@ func (s *Service) createEmployee(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	baths, err := s.employeeBaths(r.Context(), in.BathIDs, in.Role)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), 12)
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	e, err := employee(tx.QueryRow(r.Context(), "INSERT INTO admins(id,username,display_name,password_hash,role) VALUES($1,$2,$3,$4,$5) RETURNING "+employeeColumns, uuid.NewString(), in.Username, in.DisplayName, string(hash), in.Role))
+	e, err := employee(tx.QueryRow(r.Context(), "INSERT INTO admins(id,username,display_name,password_hash,role,bath_ids) VALUES($1,$2,$3,$4,$5,$6) RETURNING "+employeeColumns, uuid.NewString(), in.Username, in.DisplayName, string(hash), in.Role, baths))
 	if err != nil {
 		var pgerr *pgconn.PgError
 		if errors.As(err, &pgerr) && pgerr.Code == "23505" {
@@ -257,11 +266,12 @@ func (s *Service) createEmployee(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Version     int64   `json:"version" validate:"required,min=1"`
-		DisplayName *string `json:"display_name"`
-		Role        *string `json:"role"`
-		Active      *bool   `json:"active"`
-		Password    *string `json:"password"`
+		Version     int64           `json:"version" validate:"required,min=1"`
+		DisplayName *string         `json:"display_name"`
+		Role        *string         `json:"role"`
+		Active      *bool           `json:"active"`
+		Password    *string         `json:"password"`
+		BathIDs     json.RawMessage `json:"bath_ids"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
@@ -270,7 +280,7 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "employeeID")
 	a := platform.CurrentAdmin(r.Context())
 	parsedID, parseErr := uuid.Parse(id)
-	if parseErr != nil || in.DisplayName == nil && in.Role == nil && in.Active == nil && in.Password == nil {
+	if parseErr != nil || in.DisplayName == nil && in.Role == nil && in.Active == nil && in.Password == nil && in.BathIDs == nil {
 		platform.Fail(w, platform.Bad("Нужны корректный сотрудник и изменения"))
 		return
 	}
@@ -317,10 +327,18 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 	if in.Active != nil {
 		e.Active = *in.Active
 	}
-	if !platform.SafeText(e.DisplayName, 1, 100, false) || (e.Role != "owner" && e.Role != "admin") {
+	if !platform.SafeText(e.DisplayName, 1, 100, false) || !platform.ValidStaffRole(e.Role) {
 		platform.Fail(w, platform.Bad("Некорректные имя или роль"))
 		return
 	}
+	if in.BathIDs != nil || e.Role == "owner" {
+		e.BathIDs, err = s.employeeBaths(r.Context(), in.BathIDs, e.Role)
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+	}
+	accessChanged := (e.BathIDs == nil) != (before.BathIDs == nil) || !slices.Equal(e.BathIDs, before.BathIDs)
 	if !e.Active || e.Role != "owner" {
 		var owners int
 		if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM admins WHERE role='owner' AND active AND id<>$1", id).Scan(&owners); err != nil {
@@ -342,18 +360,18 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 		value := string(h)
 		passwordHash = &value
 	}
-	e, err = employee(tx.QueryRow(r.Context(), "UPDATE admins SET display_name=$2,role=$3,active=$4,password_hash=COALESCE($5,password_hash),version=version+1 WHERE id=$1 RETURNING "+employeeColumns, id, e.DisplayName, e.Role, e.Active, passwordHash))
+	e, err = employee(tx.QueryRow(r.Context(), "UPDATE admins SET display_name=$2,role=$3,active=$4,password_hash=COALESCE($5,password_hash),bath_ids=$6,version=version+1 WHERE id=$1 RETURNING "+employeeColumns, id, e.DisplayName, e.Role, e.Active, passwordHash, e.BathIDs))
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	if !e.Active || in.Password != nil || in.Role != nil {
+	if !e.Active || in.Password != nil || in.Role != nil || accessChanged {
 		if _, err = tx.Exec(r.Context(), "DELETE FROM sessions WHERE admin_id=$1", id); err != nil {
 			platform.Fail(w, err)
 			return
 		}
 	}
-	if err = auditEmployeePatch(r.Context(), tx, a.ID, before, e, in.Password != nil); err != nil {
+	if err = auditEmployeePatch(r.Context(), tx, a.ID, before, e, in.Password != nil, accessChanged); err != nil {
 		platform.Fail(w, err)
 		return
 	}

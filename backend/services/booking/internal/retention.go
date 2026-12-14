@@ -14,6 +14,7 @@ func (s *Service) PurgeContacts(ctx context.Context) error {
 	for {
 		tag, err := s.DB.Exec(ctx, `WITH expired AS (SELECT id FROM orders WHERE contacts_purged_at IS NULL AND contact_purge_at<=clock_timestamp() ORDER BY contact_purge_at LIMIT 500 FOR UPDATE SKIP LOCKED),
  purged AS (UPDATE orders SET status=CASE WHEN status='draft' THEN 'expired' ELSE status END,buyer='{}'::jsonb,access_hash='',request_hash='',contacts_purged_at=clock_timestamp() WHERE id IN(SELECT id FROM expired) RETURNING id),
+ notes AS (UPDATE order_history SET details=details-'text' WHERE action='order.note' AND order_id IN(SELECT id FROM expired)),
  removed AS (DELETE FROM api_requests WHERE order_id IN(SELECT id FROM purged) RETURNING 1)
  SELECT id FROM purged`)
 		if err != nil {

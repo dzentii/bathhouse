@@ -42,11 +42,11 @@ func department(ctx context.Context, db queryer, id string, lock bool) (Departme
 	return d, err
 }
 
-const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text"
+const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND orders.expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),'')"
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var o Order
-	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID)
+	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -246,11 +246,14 @@ func spanEnd(d Department, s Selection) time.Time {
 	return s.EndsAt
 }
 func availability(ctx context.Context, db queryer, d Department, start, end time.Time) ([]Resource, error) {
+	return availabilityExcept(ctx, db, d, start, end, "")
+}
+func availabilityExcept(ctx context.Context, db queryer, d Department, start, end time.Time, except string) ([]Resource, error) {
 	rows, e := db.Query(ctx, `SELECT r.id,r.label,r.x,r.y,CASE
  WHEN EXISTS(SELECT 1 FROM resource_blocks b WHERE b.department_id=r.department_id AND b.active AND r.id=ANY(b.resource_ids) AND tstzrange(b.starts_at,b.ends_at,'[)') && tstzrange($2,$3,'[)')) THEN 'blocked'
- WHEN EXISTS(SELECT 1 FROM allocations a JOIN orders o ON o.id=a.order_id WHERE a.resource_id=r.id AND a.active AND a.span && tstzrange($2,$3,'[)') AND o.status='confirmed') THEN 'booked'
- WHEN EXISTS(SELECT 1 FROM allocations a JOIN orders o ON o.id=a.order_id WHERE a.resource_id=r.id AND a.active AND a.span && tstzrange($2,$3,'[)') AND o.status='held' AND o.expires_at>clock_timestamp()) THEN 'held'
- ELSE 'free' END FROM resources r WHERE r.department_id=$1 AND r.active ORDER BY length(r.label),r.label`, d.ID, start, end)
+ WHEN EXISTS(SELECT 1 FROM allocations a JOIN orders o ON o.id=a.order_id WHERE a.resource_id=r.id AND ($4::uuid IS NULL OR a.order_id<>$4) AND a.active AND a.span && tstzrange($2,$3,'[)') AND o.status='confirmed') THEN 'booked'
+ WHEN EXISTS(SELECT 1 FROM allocations a JOIN orders o ON o.id=a.order_id WHERE a.resource_id=r.id AND ($4::uuid IS NULL OR a.order_id<>$4) AND a.active AND a.span && tstzrange($2,$3,'[)') AND o.status='held' AND o.expires_at>clock_timestamp()) THEN 'held'
+ ELSE 'free' END FROM resources r WHERE r.department_id=$1 AND r.active ORDER BY length(r.label),r.label`, d.ID, start, end, optionalOrderID(except))
 	if e != nil {
 		return nil, e
 	}
@@ -267,7 +270,16 @@ func availability(ctx context.Context, db queryer, d Department, start, end time
 }
 
 func requireAvailable(ctx context.Context, tx pgx.Tx, d Department, sel Selection) error {
-	states, err := availability(ctx, tx, d, sel.StartsAt, spanEnd(d, sel))
+	return requireAvailableExcept(ctx, tx, d, sel, "")
+}
+func optionalOrderID(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+func requireAvailableExcept(ctx context.Context, tx pgx.Tx, d Department, sel Selection, except string) error {
+	states, err := availabilityExcept(ctx, tx, d, sel.StartsAt, spanEnd(d, sel), except)
 	if err != nil {
 		return err
 	}

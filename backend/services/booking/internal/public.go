@@ -15,6 +15,8 @@ import (
 func (s *Service) Routes(r chi.Router) {
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/quotes", s.quote)
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders", s.create)
+	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders/{orderID}/cancellation-request", s.requestCancellation)
+	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders/{orderID}/claim", s.claimPaymentLink)
 	r.Get("/api/v1/orders/{orderID}", s.read)
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Patch("/api/v1/orders/{orderID}", s.patchOrder)
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders/{orderID}/hold", s.hold)
@@ -28,12 +30,31 @@ func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(platform.Internal(s.Config.InternalKey))
 		r.Get("/internal/orders/{orderID}/payment-context", s.paymentContext)
+		r.Get("/internal/orders/{orderID}/bath", s.orderBath)
 		r.Post("/internal/catalog/validate-department", s.validateCatalog)
 	})
 	r.Group(func(r chi.Router) {
-		r.Use(platform.AdminOnly(s.Config), platform.RequireIdempotency(s.Config.InternalKey))
+		r.Use(platform.AdminOnly(s.Config), s.authorizeBathRoute, platform.RequireIdempotency(s.Config.InternalKey))
+		r.Get("/api/v1/admin/reports/daily", s.dailyReport)
+		r.Get("/api/v1/admin/reports/period", s.periodReport)
+		r.Get("/api/v1/admin/reports/orders", s.reportOrderDetails)
+		r.Get("/api/v1/admin/reports/snapshots", s.snapshots)
+		r.Post("/api/v1/admin/reports/snapshots", s.saveSnapshot)
+		r.Get("/api/v1/admin/reports/snapshots/{snapshotID}", s.snapshot)
+		r.Post("/api/v1/admin/tickets/verify", s.verifyTicket)
+		r.Post("/api/v1/admin/cashier/holds", s.createCashHold)
+		r.Get("/api/v1/admin/cashier/holds", s.cashHolds)
+		r.Get("/api/v1/admin/cashier/holds/{orderID}", s.cashHold)
+		r.Post("/api/v1/admin/cashier/holds/{orderID}/confirm", s.confirmCash)
+		r.Post("/api/v1/admin/cashier/holds/{orderID}/release", s.releaseCash)
+		r.Get("/api/v1/admin/departments/{departmentID}/readiness", s.readiness)
+		r.Post("/api/v1/admin/orders/{orderID}/cancellation-review", s.reviewCancellation)
 		r.Get("/api/v1/admin/orders", s.adminOrders)
+		r.Post("/api/v1/admin/orders/payment-links", s.createPaymentLink)
+		r.Post("/api/v1/admin/orders/{orderID}/revoke-link", s.revokePaymentLink)
 		r.Post("/api/v1/admin/orders/staff-bookings", s.createStaffBooking)
+		r.Post("/api/v1/admin/orders/{orderID}/notes", s.addNote)
+		r.Post("/api/v1/admin/orders/{orderID}/reschedule-preview", s.previewMove)
 		r.Post("/api/v1/admin/orders/{orderID}/reschedule", s.rescheduleStaffBooking)
 		r.Post("/api/v1/admin/orders/{orderID}/cancel", s.cancelStaffBooking)
 		r.Post("/api/v1/admin/orders/search", s.searchOrders)
@@ -55,6 +76,8 @@ func (s *Service) Routes(r chi.Router) {
 		r.Put("/api/v1/admin/schedules/{departmentID}", s.saveSchedule)
 		r.Get("/api/v1/admin/tariffs/{departmentID}", s.adminConfig)
 		r.Put("/api/v1/admin/tariffs/{departmentID}", s.saveTariffs)
+		r.Post("/api/v1/admin/resource-blocks/preview", s.previewBlocks)
+		r.Get("/api/v1/admin/reports/sales", s.salesReport)
 		r.Get("/api/v1/admin/resource-blocks", s.listBlocks)
 		r.Post("/api/v1/admin/resource-blocks", s.block)
 		r.Post("/api/v1/admin/resource-blocks/release", s.releaseBlockSelection)
@@ -65,6 +88,12 @@ func (s *Service) Routes(r chi.Router) {
 		r.Get("/api/v1/admin/departments/{departmentID}/history", s.departmentHistory)
 		r.Get("/api/v1/admin/departments/{departmentID}/booking-policy", s.getPolicy)
 		r.Patch("/api/v1/admin/departments/{departmentID}/booking-policy", s.patchPolicy)
+		r.Get("/api/v1/admin/departments/{departmentID}/layout", s.resourceList)
+		r.Get("/api/v1/admin/departments/{departmentID}/layout/versions", s.layoutVersions)
+		r.Get("/api/v1/admin/departments/{departmentID}/layout/versions/{layoutVersion}", s.layoutVersions)
+		r.Patch("/api/v1/admin/departments/{departmentID}/layout/draft", s.editLayout)
+		r.Post("/api/v1/admin/departments/{departmentID}/layout/publish", s.publishLayout)
+		r.Post("/api/v1/admin/departments/{departmentID}/layout/discard", s.discardLayout)
 		r.Get("/api/v1/admin/departments/{departmentID}/resources", s.adminResources)
 		r.Post("/api/v1/admin/departments/{departmentID}/resources", s.createResource)
 		r.Patch("/api/v1/admin/departments/{departmentID}/resources/{resourceID}", s.patchResource)
@@ -92,20 +121,6 @@ func (s *Service) config(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.Redis.Set(r.Context(), key, bytesJSON(d), 30*time.Second).Err()
 	platform.JSON(w, 200, salesView(d, d.ServerTime))
-}
-func (s *Service) resourceList(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "departmentID")
-	d, e := department(r.Context(), s.DB, id, false)
-	if e != nil {
-		platform.Fail(w, e)
-		return
-	}
-	a, e := resources(r.Context(), s.DB, id)
-	if e != nil {
-		platform.Fail(w, e)
-		return
-	}
-	platform.JSON(w, 200, map[string]any{"version": d.SchemeVersion, "width": 1000, "height": 1000, "resources": a})
 }
 func (s *Service) available(w http.ResponseWriter, r *http.Request) {
 	d, err := department(r.Context(), s.DB, chi.URLParam(r, "departmentID"), false)

@@ -26,8 +26,10 @@ func (s *Service) orderHistory(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), `SELECT id,action,details,actor_id,created_at FROM (
- SELECT CASE WHEN source_event_id IS NULL THEN 'booking:'||id::text ELSE 'event:'||source_event_id::text END AS id,action,details,COALESCE(actor_id::text,'') AS actor_id,created_at FROM order_history WHERE order_id=$1
+	rows, err := s.DB.Query(r.Context(), `SELECT id,action,details,actor_id,actor_name,created_at FROM (
+ SELECT CASE WHEN source_event_id IS NULL THEN 'booking:'||id::text ELSE 'event:'||source_event_id::text END AS id,action,CASE WHEN action='order.note' THEN
+ (CASE WHEN EXISTS(SELECT 1 FROM orders WHERE id=$1 AND contact_purge_at>clock_timestamp() AND contacts_purged_at IS NULL) THEN details ELSE details-'text' END)||jsonb_build_object('note_id',id)
+ ELSE details END AS details,COALESCE(actor_id::text,'') AS actor_id,actor_name,created_at FROM order_history WHERE order_id=$1
  ) history WHERE (created_at,id COLLATE "C")<($2,$3) ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $4`, id, window.Before, window.BeforeID, window.Limit)
 	if err != nil {
 		platform.Fail(w, err)
@@ -38,7 +40,7 @@ func (s *Service) orderHistory(w http.ResponseWriter, r *http.Request) {
 		var e platform.HistoryEntry
 		e.Source = "booking"
 		e.EntityID = id
-		if err = rows.Scan(&e.ID, &e.Action, &e.Details, &e.ActorID, &e.CreatedAt); err != nil {
+		if err = rows.Scan(&e.ID, &e.Action, &e.Details, &e.ActorID, &e.ActorName, &e.CreatedAt); err != nil {
 			rows.Close()
 			platform.Fail(w, err)
 			return
@@ -107,8 +109,8 @@ func (s *Service) departmentHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := response.Items
-	rows, err := s.DB.Query(r.Context(), `SELECT id,action,entity_id,admin_id,before_value,after_value,created_at FROM (
- SELECT 'booking-audit:'||id::text AS id,action,entity_id,admin_id::text,before_value,after_value,created_at FROM audit
+	rows, err := s.DB.Query(r.Context(), `SELECT id,action,entity_id,admin_id,actor_name,before_value,after_value,created_at FROM (
+ SELECT 'booking-audit:'||id::text AS id,action,entity_id,admin_id::text,actor_name,before_value,after_value,created_at FROM audit
  WHERE entity_id=$1 OR entity_id IN(SELECT id::text FROM resource_blocks WHERE department_id=$1)
  ) history WHERE (created_at,id COLLATE "C")<($2,$3) ORDER BY created_at DESC,id COLLATE "C" DESC LIMIT $4`, id, window.Before, window.BeforeID, window.Limit)
 	if err != nil {
@@ -119,7 +121,7 @@ func (s *Service) departmentHistory(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var e platform.HistoryEntry
 		e.Source = "booking"
-		if err = rows.Scan(&e.ID, &e.Action, &e.EntityID, &e.ActorID, &e.Before, &e.After, &e.CreatedAt); err != nil {
+		if err = rows.Scan(&e.ID, &e.Action, &e.EntityID, &e.ActorID, &e.ActorName, &e.Before, &e.After, &e.CreatedAt); err != nil {
 			platform.Fail(w, err)
 			return
 		}

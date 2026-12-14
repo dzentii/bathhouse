@@ -73,6 +73,13 @@ func (a availabilitySnapshot) states(start, end time.Time) []Resource {
 
 // Iterate candidate intervals without building quotes, price hashes or detailed resource arrays.
 func visitCandidates(ctx context.Context, d Department, date time.Time, duration int, now time.Time, resource string, visit func(Selection, string)) error {
+	return scheduledCandidates(ctx, d, date, duration, now, resource, func(sel Selection, gender string) {
+		if sellable(d, sel) {
+			visit(sel, gender)
+		}
+	})
+}
+func scheduledCandidates(ctx context.Context, d Department, date time.Time, duration int, now time.Time, resource string, visit func(Selection, string)) error {
 	if d.Archived {
 		return nil
 	}
@@ -91,7 +98,7 @@ func visitCandidates(ctx context.Context, d Department, date time.Time, duration
 				break
 			}
 			sel := Selection{DepartmentID: d.ID, ResourceIDs: []string{resource}, StartsAt: date.Add(time.Duration(m) * time.Minute), EndsAt: date.Add(time.Duration(n) * time.Minute), Guests: []Guest{{Age: 18, Count: 1}}}
-			if ValidateSelection(d, sel, now, true) == nil && sellable(d, sel) {
+			if ValidateSelection(d, sel, now, true) == nil {
 				visit(sel, slot.Gender)
 			}
 			if d.Mode == "session" {

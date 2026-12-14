@@ -77,6 +77,39 @@
         "properties": {
           "type": {
             "enum": [
+              "order.cashier_held",
+              "order.cashier_released",
+              "order.cashier_confirmed"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "channel": {
+                "const": "cashier"
+              }
+            },
+            "required": [
+              "order_id",
+              "channel"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "enum": [
               "order.held"
             ]
           }

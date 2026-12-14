@@ -167,7 +167,7 @@ func (s *Service) session(r *http.Request) (platform.Admin, string, error) {
 	if len(token) != 64 {
 		return a, "", platform.Err(401, "unauthorized", "Сессия недействительна")
 	}
-	err := s.DB.QueryRow(r.Context(), "SELECT a.id::text,a.username,a.role,s.id::text,s.csrf_hash FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND a.active", platform.Hash(token)).Scan(&a.ID, &a.Username, &a.Role, &a.SessionID, &csrf)
+	err := s.DB.QueryRow(r.Context(), "SELECT a.id::text,a.username,a.display_name,a.role,s.id::text,s.csrf_hash,a.bath_ids FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND a.active", platform.Hash(token)).Scan(&a.ID, &a.Username, &a.DisplayName, &a.Role, &a.SessionID, &csrf, &a.BathIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, "", platform.Err(401, "unauthorized", "Сессия недействительна")
 	}

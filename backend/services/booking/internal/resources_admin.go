@@ -119,6 +119,10 @@ func (s *Service) createResource(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Conflict("label_exists", "Метка уже используется"))
 		return
 	}
+	if err = archiveCurrentLayout(r.Context(), tx, d); err != nil {
+		platform.Fail(w, err)
+		return
+	}
 	if _, err = tx.Exec(r.Context(), "INSERT INTO resources(id,department_id,label,x,y) VALUES($1,$2,$3,$4,$5)", a.ID, d.ID, a.Label, a.X, a.Y); err != nil {
 		platform.Fail(w, err)
 		return
@@ -246,6 +250,10 @@ func (s *Service) patchResource(w http.ResponseWriter, r *http.Request) {
 			platform.Fail(w, platform.Conflict("resource_limit", "Сауна имеет один активный ресурс"))
 			return
 		}
+	}
+	if err = archiveCurrentLayout(r.Context(), tx, d); err != nil {
+		platform.Fail(w, err)
+		return
 	}
 	a, err = scanResource(tx.QueryRow(r.Context(), "UPDATE resources SET label=$3,x=$4,y=$5,active=$6,version=version+1 WHERE department_id=$1 AND id=$2 RETURNING id,label,x,y,active,version", d.ID, a.ID, a.Label, a.X, a.Y, a.Active))
 	if err != nil {

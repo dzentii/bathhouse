@@ -12,19 +12,22 @@ import (
 	"banya.local/backend/assets/fonts"
 	"banya.local/backend/internal/platform"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/signintech/gopdf"
+	"github.com/skip2/go-qrcode"
 )
 
 const ticketWarning = "Тестовый билет: не является чеком, подтверждением реальной оплаты или разрешением на фактический проход."
 
 type Ticket struct {
-	OrderID  string    `json:"order_id"`
-	Status   string    `json:"status"`
-	PaidAt   time.Time `json:"paid_at"`
-	TestMode bool      `json:"test_mode"`
-	Warning  string    `json:"warning"`
-	Visit    Quote     `json:"visit"`
+	VerificationCode string    `json:"verification_code,omitempty"`
+	OrderID          string    `json:"order_id"`
+	Status           string    `json:"status"`
+	PaidAt           time.Time `json:"paid_at"`
+	TestMode         bool      `json:"test_mode"`
+	Warning          string    `json:"warning"`
+	Visit            Quote     `json:"visit"`
 }
 
 func (s *Service) loadTicket(ctx context.Context, token string) (Ticket, error) {
@@ -36,7 +39,45 @@ func (s *Service) loadTicket(ctx context.Context, token string) (Ticket, error) 
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Билет не найден")
 	}
+	if err == nil {
+		t.VerificationCode = s.verificationCode(t.OrderID)
+	}
 	return t, err
+}
+
+// Separate purpose from the public ticket bearer. Scanning is read-only.
+func (s *Service) verificationCode(id string) string {
+	return "BAN1." + id + "." + capability(id, s.Config.TicketKey, "verify-test-ticket")
+}
+func (s *Service) verifyTicket(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Code string `json:"code" validate:"required,max=128"`
+	}
+	if err := platform.Decode(w, r, &in); err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	missing := platform.Err(404, "not_found", "Билет не найден")
+	parts := strings.Split(in.Code, ".")
+	if len(parts) != 3 || uuid.Validate(parts[1]) != nil || !platform.Equal(s.verificationCode(parts[1]), in.Code) {
+		platform.Fail(w, missing)
+		return
+	}
+	id := parts[1]
+	ctx := r.Context()
+	var bath int32
+	var visit Quote
+	var paid time.Time
+	err := s.DB.QueryRow(ctx, `SELECT d.bath_id,o.quote,o.confirmed_at FROM orders o JOIN departments d ON d.id=o.department_id
+ WHERE o.id=$1 AND o.status='confirmed' AND o.ticket_hash=$2 AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(capability(id, s.Config.TicketKey, "ticket"))).Scan(&bath, &visit, &paid)
+	if err == pgx.ErrNoRows || err == nil && !platform.CurrentAdmin(ctx).CanAccessBath(bath) {
+		err = missing
+	}
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	platform.JSON(w, 200, Ticket{OrderID: id, Status: "confirmed", PaidAt: paid, TestMode: true, Warning: ticketWarning, Visit: visit})
 }
 
 type ticketLayout struct {
@@ -191,6 +232,19 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	if err := p.newPage(); err != nil {
 		return nil, err
 	}
+	if t.VerificationCode != "" {
+		data, err := qrcode.Encode(t.VerificationCode, qrcode.Medium, -6)
+		if err != nil {
+			return nil, err
+		}
+		holder, err := gopdf.ImageHolderByBytes(data)
+		if err != nil {
+			return nil, err
+		}
+		if err = p.pdf.ImageByHolder(holder, 426, 32, &gopdf.Rect{W: 124, H: 124}); err != nil {
+			return nil, err
+		}
+	}
 	type row struct {
 		text string
 		size int
@@ -223,7 +277,10 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		rows = append(rows, row{text, 10, false}, row{"Правило тарифа: " + line.TariffID, 9, false})
 	}
 	rows = append(rows, row{"", 6, false}, row{"Полная тестовая сумма: " + money(q.Amount) + " RUB", 14, true}, row{"Тестовая оплата подтверждена: " + t.PaidAt.In(Location).Format("02.01.2006 15:04"), 10, false}, row{"", 6, false}, row{ticketWarning, 11, true}, row{"Ребёнок без отдельного места не получает дополнительный номер места.", 10, false})
-	for _, r := range rows {
+	for i, r := range rows {
+		if i == 4 && t.VerificationCode != "" && p.y < 160 {
+			p.y = 160
+		}
 		if err := p.write(r.text, r.size, r.bold); err != nil {
 			return nil, err
 		}

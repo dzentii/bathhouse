@@ -25,7 +25,7 @@ func (s *Service) employeeCard(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 200, e)
 }
 func auditState(e Employee) map[string]any {
-	return map[string]any{"role": e.Role, "active": e.Active, "version": e.Version}
+	return map[string]any{"role": e.Role, "active": e.Active, "version": e.Version, "bath_ids": e.BathIDs}
 }
 func employeeAuditDetails(ctx context.Context, tx pgx.Tx, actor, id, action string, before, after any) error {
 	var b, a []byte
@@ -45,10 +45,13 @@ func employeeAuditDetails(ctx context.Context, tx pgx.Tx, actor, id, action stri
 	_, err = tx.Exec(ctx, "INSERT INTO employee_audit(actor_id,employee_id,action,before_value,after_value) VALUES($1,$2,$3,$4,$5)", actor, id, action, b, a)
 	return err
 }
-func auditEmployeePatch(ctx context.Context, tx pgx.Tx, actor string, before, after Employee, passwordReset bool) error {
+func auditEmployeePatch(ctx context.Context, tx pgx.Tx, actor string, before, after Employee, passwordReset, accessChanged bool) error {
 	actions := []string{}
 	if before.Role != after.Role {
 		actions = append(actions, "employee.role_changed")
+	}
+	if accessChanged {
+		actions = append(actions, "employee.bath_access_changed")
 	}
 	if before.Active != after.Active {
 		if after.Active {

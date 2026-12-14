@@ -8,8 +8,9 @@ import (
 )
 
 func TestAuditStateContainsOnlyPermissions(t *testing.T) {
-	state := auditState(Employee{ID: "private-id", Username: "private-login", DisplayName: "private-name", Role: "admin", Active: true, Version: 2})
-	require.Len(t, state, 3)
+	state := auditState(Employee{ID: "private-id", Username: "private-login", DisplayName: "private-name", Role: "admin", Active: true, Version: 2, BathIDs: []int32{1, 2}})
+	require.Len(t, state, 4)
+	require.Equal(t, []int32{1, 2}, state["bath_ids"])
 	data, err := json.Marshal(state)
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "private-")

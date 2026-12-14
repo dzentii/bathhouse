@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 )
@@ -51,9 +53,30 @@ func JSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// Do not retry a write here: a lost connection may hide a successful COMMIT.
+// The client can retrieve its receipt with the same idempotency key.
+func transientFailure(err error) bool {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "55P03", "40001", "40P01", "57P01", "57P02", "57P03", "53300":
+			return true
+		}
+		return strings.HasPrefix(pg.Code, "08")
+	}
+	var connect *pgconn.ConnectError
+	var network *net.OpError
+	return errors.As(err, &connect) || errors.As(err, &network) || errors.Is(err, context.DeadlineExceeded)
+}
+
 func Fail(w http.ResponseWriter, err error) {
 	var a *APIError
-	if !errors.As(err, &a) {
+	if !errors.As(err, &a) && transientFailure(err) {
+		w.Header().Set("Retry-After", "2")
+		a = &APIError{Status: 503, Code: "temporarily_unavailable", Message: "Сервис временно недоступен. Повторите запрос с тем же ключом операции"}
+	}
+	if a == nil {
 		// Database and remote errors may contain DSNs or buyer details. Never log their raw text.
 		slog.Error("request failed", "error_type", "internal")
 		a = &APIError{Status: 500, Code: "internal_error", Message: "Внутренняя ошибка сервера"}

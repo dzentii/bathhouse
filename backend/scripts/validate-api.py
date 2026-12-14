@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 import yaml
 from openapi_spec_validator import validate_spec
 warnings.filterwarnings('ignore', category=DeprecationWarning)
-from jsonschema import Draft202012Validator, RefResolver
+from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 
 root = Path(__file__).resolve().parents[1]
@@ -25,7 +25,6 @@ if env.get('APP_ENV') != 'development':
 base = os.environ.get('BANYA_TEST_URL', 'http://localhost:' + env.get('HTTP_PORT', '8080'))
 spec = yaml.safe_load((root / 'api/openapi.yaml').read_text())
 validate_spec(spec)
-resolver = RefResolver.from_schema(spec)
 covered = set()
 results = []
 rate_limited_retries = 0
@@ -64,7 +63,7 @@ def call(method, path, template=None, body=None, token=None, key=None, want=200)
     if schema:
         value = json.loads(data)
         try:
-            Draft202012Validator(schema, resolver=resolver).validate(value)
+            Draft202012Validator({'components': spec['components'], **schema}).validate(value)
         except ValidationError as error:
             location = '/'.join(str(part) for part in error.absolute_path)
             raise SystemExit(f'{method} {template}: schema mismatch at {location}') from None
@@ -135,7 +134,7 @@ while time.monotonic() < deadline:
 else:
     raise SystemExit('Payment result timeout')
 order = call('GET', f'/api/v1/orders/{oid}', '/api/v1/orders/{orderID}', token=token)
-call('GET', urllib.parse.urlsplit(order['ticket_url']).path, '/api/v1/tickets/{token}')
+ticket = call('GET', urllib.parse.urlsplit(order['ticket_url']).path, '/api/v1/tickets/{token}')
 call('GET', urllib.parse.urlsplit(order['ticket_url']).path + '/pdf', '/api/v1/tickets/{token}/pdf')
 call('GET', f'/api/v1/orders/{oid}/payments', '/api/v1/orders/{orderID}/payments', token=token)
 other = create(public_free_selection())
@@ -143,6 +142,7 @@ call('POST', f'/api/v1/orders/{other["order"]["id"]}/release', '/api/v1/orders/{
 
 session = call('POST', '/api/v1/admin/sessions', body={'username': env['ADMIN_USERNAME'], 'password': env['ADMIN_PASSWORD']}, want=201)
 admin = session['access_token']
+call('POST', '/api/v1/admin/tickets/verify', body={'code': ticket['verification_code']}, token=admin)
 call('GET', '/api/v1/admin/me', token=admin)
 call('GET', '/api/v1/admin/sessions', token=admin)
 call('GET', '/api/v1/admin/employees', token=admin)
@@ -158,6 +158,16 @@ call('PATCH', '/api/v1/admin/employees/' + employee['id'], '/api/v1/admin/employ
 call('GET', '/api/v1/admin/security-events?employee_id=' + employee['id'] + '&limit=2', '/api/v1/admin/security-events', token=admin)
 call('GET', '/api/v1/admin/security-events?limit=1', '/api/v1/admin/security-events', token=admin)
 call('GET', '/api/v1/admin/orders?limit=10', '/api/v1/admin/orders', token=admin)
+report_day = dt.datetime.fromisoformat(selection['starts_at']).astimezone(ZoneInfo('Asia/Yekaterinburg')).date()
+report_query = urllib.parse.urlencode({'date': report_day, 'department_id': selection['department_id']})
+call('GET', '/api/v1/admin/reports/daily?' + report_query, '/api/v1/admin/reports/daily', token=admin)
+period_query = urllib.parse.urlencode({'from': report_day, 'to': report_day + dt.timedelta(days=1), 'department_id': selection['department_id']})
+call('GET', '/api/v1/admin/reports/period?' + period_query, '/api/v1/admin/reports/period', token=admin)
+call('GET', '/api/v1/admin/reports/orders?' + period_query, '/api/v1/admin/reports/orders', token=admin)
+archive = '/api/v1/admin/reports/snapshots'
+snapshot = call('POST', archive, body={'from': str(report_day), 'to': str(report_day), 'department_id': selection['department_id']}, token=admin, want=201)
+call('GET', archive + '?limit=1', token=admin)
+call('GET', archive + '/' + snapshot['id'], archive + '/{snapshotID}', token=admin)
 call('POST', '/api/v1/admin/orders/search', body={'order_id': oid, 'phone': '+79000000000', 'department_id': selection['department_id']}, token=admin)
 occupancy_query = urllib.parse.urlencode({'from': selection['starts_at'], 'until': selection['ends_at'], 'resource_id': selection['resource_ids'][0]})
 call('GET', '/api/v1/admin/departments/' + selection['department_id'] + '/occupancy?' + occupancy_query, '/api/v1/admin/departments/{departmentID}/occupancy', token=admin)
@@ -185,8 +195,53 @@ call('POST', f'/api/v1/admin/resource-blocks/{release_block["id"]}/release', '/a
 selection_block_inputs = {k: block_selection[k] for k in ('department_id', 'resource_ids', 'starts_at', 'ends_at')}
 call('POST', '/api/v1/admin/resource-blocks', body={**selection_block_inputs, 'reason': 'Снятие блока в выборе'}, token=admin, want=201)
 assert call('POST', '/api/v1/admin/resource-blocks/release', body=selection_block_inputs, token=admin)['released_blocks'] == 1
+request = call('POST', f'/api/v1/orders/{oid}/cancellation-request', '/api/v1/orders/{orderID}/cancellation-request',
+               body={'version': order['version']}, token=token)
+reviewed = call('POST', f'/api/v1/admin/orders/{oid}/cancellation-review', '/api/v1/admin/orders/{orderID}/cancellation-review',
+                body={'version': request['version']}, token=admin)
+assert reviewed['ticket_url'] == order['ticket_url']
+call('POST', f'/api/v1/admin/orders/{oid}/notes', '/api/v1/admin/orders/{orderID}/notes',
+     body={'text': 'Проверка истории'}, token=admin, want=201)
+cashier = '/api/v1/admin/cashier/holds'
+cash_selection = public_free_selection()
+cash_amount = call('POST', '/api/v1/quotes', body=cash_selection)['amount_kopecks']
+for operation in ('release', 'confirm'):
+    cash = call('POST', cashier, body={'selection': cash_selection, 'buyer': {'name': 'Проверка кассы', 'phone': '+79000000043'},
+                'expected_amount_kopecks': cash_amount}, token=admin, want=201)
+    call('GET', cashier, token=admin)
+    cash_path = cashier + '/' + cash['id']
+    template = cashier + '/{orderID}'
+    call('GET', cash_path, template, token=admin)
+    payload = {'version': cash['version']}
+    if operation == 'confirm':
+        payload.update(test_tender='card', expected_amount_kopecks=cash_amount)
+    call('POST', cash_path + '/' + operation, template + '/' + operation, body=payload, token=admin)
 staff_selection = public_free_selection()
 staff_price = call('POST', '/api/v1/quotes', body=staff_selection)
+window = {k: staff_selection[k] for k in ('department_id', 'resource_ids', 'starts_at', 'ends_at')}
+for revoke in (True, False):
+    link = call('POST', '/api/v1/admin/orders/payment-links', body={
+        'selection': staff_selection, 'buyer': {'name': 'Проверка ссылки', 'phone': '+79000000043'},
+        'expected_amount_kopecks': staff_price['amount_kopecks'],
+    }, token=admin, want=201)
+    preview = call('POST', '/api/v1/admin/resource-blocks/preview', body=window, token=admin)
+    assert not preview['can_block'] and preview['items'][0]['id'] == link['order_id']
+    admin_link = '/api/v1/admin/orders/' + link['order_id']
+    view = call('GET', admin_link, '/api/v1/admin/orders/{orderID}', token=admin)
+    assert view['payment_link_status'] == 'pending' and 'payment_path' not in view
+    if revoke:
+        call('POST', admin_link + '/revoke-link', '/api/v1/admin/orders/{orderID}/revoke-link',
+             body={'version': view['version']}, token=admin)
+    else:
+        public_link = '/api/v1/orders/' + link['order_id']
+        claimed = call('POST', public_link + '/claim', '/api/v1/orders/{orderID}/claim',
+                       body={'secret': link['payment_path'].split('#claim=')[1]})
+        assert claimed['order']['payment_link_status'] == 'claimed'
+        call('POST', public_link + '/release', '/api/v1/orders/{orderID}/release', body={}, token=claimed['order_token'])
+until = dt.datetime.now(dt.timezone.utc)
+call('GET', '/api/v1/admin/reports/sales?' + urllib.parse.urlencode({
+    'from': (until - dt.timedelta(hours=24)).isoformat(), 'until': until.isoformat(),
+}), token=admin)
 staff_order = call('POST', '/api/v1/admin/orders/staff-bookings', body={
     'selection': staff_selection, 'buyer': {'name': 'Ручная проверка API', 'phone': '+79000000043'},
     'channel': 'front_desk', 'expected_amount_kopecks': staff_price['amount_kopecks'],
@@ -194,6 +249,8 @@ staff_order = call('POST', '/api/v1/admin/orders/staff-bookings', body={
 staff_path = '/api/v1/admin/orders/' + staff_order['id']
 new_selection = public_free_selection()
 new_price = call('POST', '/api/v1/quotes', body=new_selection)
+call('POST', staff_path + '/reschedule-preview', '/api/v1/admin/orders/{orderID}/reschedule-preview',
+     body={'version': staff_order['version'], **{k: new_selection[k] for k in ('resource_ids', 'starts_at', 'ends_at')}}, token=admin)
 moved = call('POST', staff_path + '/reschedule', '/api/v1/admin/orders/{orderID}/reschedule', body={
     'version': staff_order['version'], 'reason': 'Синтетическая проверка переноса',
     'placement': {**{k: new_selection[k] for k in ('resource_ids', 'starts_at', 'ends_at')}, 'expected_amount_kopecks': new_price['amount_kopecks']},
@@ -250,6 +307,19 @@ resource_template = '/api/v1/admin/departments/{departmentID}/resources'
 layout = call('GET', resource_path, resource_template, token=admin)
 resource = call('POST', resource_path, resource_template, body={'scheme_version': layout['version'], 'label': '2', 'x': 80, 'y': 20}, token=admin, want=201)['resource']
 call('PATCH', resource_path + '/' + resource['id'], resource_template + '/{resourceID}', body={'version': resource['version'], 'active': False}, token=admin)
+editor = f'/api/v1/admin/departments/{did}/layout'
+editor_template = '/api/v1/admin/departments/{departmentID}/layout'
+state = call('GET', editor, editor_template, token=admin)
+for action in ('discard', 'publish'):
+    changes = {'version': state['published']['version'], 'revision': 0, 'elements': [
+        {'id': 'w1', 'kind': 'wall', 'x': 300, 'y': 30, 'width': 300, 'height': 10}]}
+    revision = call('PATCH', editor + '/draft', editor_template + '/draft', body=changes, token=admin)
+    call('GET', editor, editor_template, token=admin)
+    call('POST', editor + '/' + action, editor_template + '/' + action, body=revision, token=admin)
+call('GET', f'/api/v1/admin/departments/{did}/readiness', '/api/v1/admin/departments/{departmentID}/readiness', token=admin)
+versions = call('GET', editor + '/versions', editor_template + '/versions', token=admin)
+call('GET', editor + '/versions/' + str(versions['items'][0]['version']), editor_template + '/versions/{layoutVersion}', token=admin)
+call('GET', f'/api/v1/departments/{did}/resources', '/api/v1/departments/{departmentID}/resources')
 call('GET', f'/api/v1/admin/departments/{did}/history', '/api/v1/admin/departments/{departmentID}/history', token=admin)
 bath = call('GET', f'/api/v1/admin/baths/{bid}', '/api/v1/admin/baths/{bathID}', token=admin)
 call('PATCH', f'/api/v1/admin/baths/{bid}', '/api/v1/admin/baths/{bathID}', body={'version': bath['version'], 'active': False}, token=admin, want=202)

@@ -15,7 +15,7 @@ import (
 // Omitting a boundary must never silently expand an administrative operation.
 type BlockRelease struct {
 	Version     int64     `json:"version" validate:"required,min=1"`
-	ResourceIDs []string  `json:"resource_ids" validate:"required,min=1,max=100,dive,required,max=100"`
+	ResourceIDs []string  `json:"resource_ids" validate:"required,min=1,max=500,dive,required,max=100"`
 	StartsAt    time.Time `json:"starts_at" validate:"required"`
 	EndsAt      time.Time `json:"ends_at" validate:"required"`
 }
@@ -32,7 +32,7 @@ func remainingBlocks(b Block, in BlockRelease) ([]Block, error) {
 	if !in.StartsAt.Equal(in.StartsAt.Truncate(time.Microsecond)) || !in.EndsAt.Equal(in.EndsAt.Truncate(time.Microsecond)) {
 		return nil, platform.Bad("Точность времени не должна превышать микросекунды")
 	}
-	if in.StartsAt.IsZero() || !in.EndsAt.After(in.StartsAt) || in.StartsAt.Before(b.StartsAt) || in.EndsAt.After(b.EndsAt) || len(in.ResourceIDs) == 0 || len(in.ResourceIDs) > 100 {
+	if in.StartsAt.IsZero() || !in.EndsAt.After(in.StartsAt) || in.StartsAt.Before(b.StartsAt) || in.EndsAt.After(b.EndsAt) || len(in.ResourceIDs) == 0 || len(in.ResourceIDs) > 500 {
 		return nil, platform.Bad("Период снятия должен находиться внутри блокировки")
 	}
 	selected := make(map[string]bool, len(in.ResourceIDs))
@@ -164,7 +164,7 @@ func applyBlockRelease(ctx context.Context, tx pgx.Tx, actor platform.Admin, bef
 func (s *Service) releaseBlockSelection(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		DepartmentID string    `json:"department_id" validate:"required,max=80"`
-		ResourceIDs  []string  `json:"resource_ids" validate:"required,min=1,max=100,dive,required,max=100"`
+		ResourceIDs  []string  `json:"resource_ids" validate:"required,min=1,max=500,dive,required,max=100"`
 		StartsAt     time.Time `json:"starts_at" validate:"required"`
 		EndsAt       time.Time `json:"ends_at" validate:"required"`
 	}
@@ -187,6 +187,10 @@ func (s *Service) releaseBlockSelection(w http.ResponseWriter, r *http.Request) 
 	}
 
 	ctx := r.Context()
+	if err := checkDepartmentBath(ctx, s.DB, in.DepartmentID); err != nil {
+		platform.Fail(w, err)
+		return
+	}
 	tx, err := s.DB.Begin(ctx)
 	if err != nil {
 		platform.Fail(w, err)

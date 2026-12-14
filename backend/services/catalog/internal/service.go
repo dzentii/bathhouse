@@ -14,11 +14,12 @@ import (
 )
 
 type Bath struct {
-	ID          int    `json:"id"`
-	Name        string `json:"name"`
-	Address     string `json:"address"`
-	Description string `json:"description"`
-	Version     int64  `json:"version"`
+	Contacts    []Contact `json:"contacts,omitempty"`
+	ID          int       `json:"id"`
+	Name        string    `json:"name"`
+	Address     string    `json:"address"`
+	Description string    `json:"description"`
+	Version     int64     `json:"version"`
 }
 type Department struct {
 	Version     int64  `json:"version"`
@@ -55,7 +56,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.Get("/api/v1/baths/{bathID}/departments", s.publicDepartments)
 	r.Get("/api/v1/departments/{departmentID}", s.publicDepartment)
 	r.Group(func(r chi.Router) {
-		r.Use(platform.AdminOnly(s.Config), platform.RequireIdempotency(s.Config.InternalKey))
+		r.Use(platform.AdminOnly(s.Config), s.authorizeBath, platform.RequireIdempotency(s.Config.InternalKey))
 		r.Get("/api/v1/admin/baths", s.adminBaths)
 		r.Post("/api/v1/admin/baths", s.createBath)
 		r.Get("/api/v1/admin/baths/{bathID}", s.adminBath)
@@ -71,6 +72,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(platform.Internal(s.Config.InternalKey))
 		r.Get("/internal/departments/{departmentID}/history", s.internalHistory)
+		r.Post("/internal/baths/validate-assignments", s.validateBathAssignments)
 	})
 }
 func Start(ctx context.Context) error {

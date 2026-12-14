@@ -13,6 +13,7 @@ type HistoryEntry struct {
 	Source    string          `json:"source"`
 	Action    string          `json:"action"`
 	EntityID  string          `json:"entity_id"`
+	ActorName string          `json:"actor_name,omitempty"`
 	ActorID   string          `json:"actor_id,omitempty"`
 	Before    json.RawMessage `json:"before,omitempty"`
 	After     json.RawMessage `json:"after,omitempty"`

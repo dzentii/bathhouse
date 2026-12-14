@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.7.0
+  version: 1.14.0
   description: 'Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
-    суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner/admin),
-    история, предпросмотры, PDF. Все PATCH требуют version и хотя бы одно изменение; при конфликте версии — 409.
+    суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, accountant — бухгалтер),
+    история, предпросмотры, PDF. Владелец управляет доступом администратора по баням через bath_ids. Списки фильтруются до пагинации, прямые обращения к чужим объектам возвращают 404. Создание новой бани и общий журнал требуют доступа ко всем баням.
+    Все PATCH требуют version и хотя бы одно изменение; при конфликте версии — 409.
     Явное active=false архивирует без удаления истории. Ограничения на клиентский IP: чтение 1200/мин, запись 300/мин,
     тяжёлые запросы 60/мин. Один IP может иметь 5 удержаний и 100 удержанных ресурсов; значения настраиваются. Подробная
     доступность ограничена 100000 элементов ресурс/интервал.'
@@ -2737,7 +2738,7 @@ paths:
                 resource_ids:
                   type: array
                   minItems: 1
-                  maxItems: 100
+                  maxItems: 500
                   uniqueItems: true
                   items:
                     type: string
@@ -3042,6 +3043,11 @@ paths:
       - adminBearer: []
       - adminCookie: []
       parameters:
+      - {name: bath_id, in: query, schema: {type: integer, minimum: 1}}
+      - {name: admin_id, in: query, schema: {type: string, format: uuid}}
+      - {name: action, in: query, schema: {type: string, maxLength: 100}}
+      - {name: from, in: query, schema: {type: string, format: date}}
+      - {name: to, in: query, schema: {type: string, format: date}}
       - name: limit
         in: query
         required: false
@@ -6043,6 +6049,844 @@ paths:
             schema:
               $ref: '#/components/schemas/OrderSearch'
       operationId: post__api_v1_admin_orders_search
+  /api/v1/admin/reports/daily:
+    get:
+      operationId: get__api_v1_admin_reports_daily
+      summary: Операционная сводка за день посещения
+      tags: [Администрирование]
+      description: >-
+        Один календарный день Екатеринбурга. Брони, удержания и отмены относятся к дате начала визита;
+        занятость — к отрезку, попавшему в выбранный день. Учитываются разрешённые сотруднику бани.
+        Фильтр по недоступной бане или отделению возвращает пустую сводку. Активные отделения видны и без броней,
+        архивные — при наличии показателей. Оплаченные суммы относятся к подтверждённым веб-заказам и кассовым продажам
+        в тестовом контуре. Сводка отражает текущее состояние Booking и не фиксирует фактический проход.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: date
+        in: query
+        required: true
+        schema: {type: string, format: date}
+      - name: bath_id
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 2147483647}
+      - name: department_id
+        in: query
+        schema: {type: string, minLength: 1, maxLength: 80}
+      responses:
+        '200':
+          description: Сводка по разрешённым отделениям
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailyOperationalReport'
+        '400':
+          description: Некорректная дата или фильтр
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Требуется действующий доступ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          description: Превышен лимит тяжёлых запросов
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: Сервис или бюджет тяжёлых запросов временно недоступен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/orders/{orderID}/cancellation-request:
+    post:
+      operationId: post__api_v1_orders_orderID_cancellation_request
+      summary: Зарегистрировать просьбу об отмене до начала визита
+      tags: [Заказы]
+      security:
+      - orderToken: []
+      description: >-
+        Для подтверждённого веб-заказа. Только заявка на рассмотрение. Билет и бронь остаются действительными, деньги не возвращаются.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OperationVersion'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/cancellation-review:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_cancellation_review
+      summary: Отметить заявку рассмотренной без отмены и возврата
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OperationVersion'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/notes:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_notes
+      summary: Добавить внутренний комментарий или исправить свой
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        История версий доступна в истории заказа как order.note. Текст очищается вместе с контактами. Для исправления передайте note_id последней версии в replaces.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StaffNote'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NoteReceipt'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/reschedule-preview:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_reschedule_preview
+      summary: Проверить свободные места и стоимость переноса
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Текущее отделение и состав гостей сохраняются. Места не резервируются. Фактический перенос доступен только для ручной брони.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MoveInput'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MovePreview'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/tickets/verify:
+    post:
+      operationId: verifyTestTicket
+      summary: Проверить тестовый билет без регистрации входа
+      tags: [Администрирование]
+      description: Для кассира, администратора или директора в рамках назначенных бань. Не погашает билет. Проверяет подлинность и срок доступа, время визита указано в visit.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              additionalProperties: false
+              properties:
+                code: {type: string, maxLength: 128}
+      responses:
+        '200':
+          description: Подтверждённый тестовый билет
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Ticket'}
+        default:
+          description: Билет недоступен или ошибка запроса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/orders/{orderID}/claim:
+    post:
+      operationId: post__api_v1_orders_orderID_claim
+      summary: Получить доступ по одноразовой ссылке
+      tags: [Заказы]
+      security: []
+      description: >-
+        Передайте secret из фрагмента URL. При потере ответа повторите с тем же ключом и телом до истечения удержания. Чужой ключ после обмена, отзыв или истечение дают 404.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LinkClaim'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatedOrder'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/payment-links:
+    post:
+      operationId: post__api_v1_admin_orders_payment_links
+      summary: Создать новый заказ со ссылкой на тестовую оплату
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Удержание до 10 минут, максимум до начала визита. Не изменяет ручную бронь. Не журналируйте payment_path. После обмена используется обычная веб-оплата.
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PaymentLinkInput'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PaymentLink'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/revoke-link:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_revoke_link
+      summary: Отозвать неиспользованную ссылку и освободить места
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OperationVersion'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LinkRevoked'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/resource-blocks/preview:
+    post:
+      operationId: post__api_v1_admin_resource_blocks_preview
+      summary: Проверить пересечения перед блокировкой
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Интервал до 366 суток. Учитывает время уборки. Не резервирует места. Передавайте scheme_version при создании блокировки, обработайте 409.
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 10000}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BlockWindow'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BlockPreview'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/reports/sales:
+    get:
+      operationId: get__api_v1_admin_reports_sales
+      summary: Сверить тестовые продажи по времени подтверждения
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        От from включительно до until исключительно, не более 14 суток, точность до микросекунд. Только подтверждённые веб-заказы и тестовая касса. Дата визита не ограничивается.
+      parameters:
+      - {name: from, in: query, required: true, schema: {type: string, format: date-time}}
+      - {name: until, in: query, required: true, schema: {type: string, format: date-time}}
+      - {name: bath_id, in: query, required: false, schema: {type: integer, minimum: 1}}
+      - {name: department_id, in: query, required: false, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SalesReport'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/holds:
+    get:
+      operationId: get__api_v1_admin_cashier_holds
+      summary: Мои активные кассовые удержания
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 10000}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CashierList'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: post__api_v1_admin_cashier_holds
+      summary: Удержать места на кассе
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Срок 1–30 минут, по умолчанию 10. Удержание истекает не позднее начала визита. Учитываются доступные бани и ограничения продаж.
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CashierInput'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/holds/{orderID}:
+    get:
+      operationId: get__api_v1_admin_cashier_holds_orderID
+      summary: Проверить собственное кассовое оформление после повтора или сбоя
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/holds/{orderID}/confirm:
+    post:
+      operationId: post__api_v1_admin_cashier_holds_orderID_confirm
+      summary: Тестовая кассовая продажа и тестовый билет
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Без реального списания и фискализации. Сумма должна совпасть с ценой удержания. Для печати используйте ticket_url с суффиксом /pdf.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CashierConfirmation'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/holds/{orderID}/release:
+    post:
+      operationId: post__api_v1_admin_cashier_holds_orderID_release
+      summary: Освободить места до подтверждения
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OperationVersion'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/readiness:
+    get:
+      operationId: get__api_v1_admin_departments_departmentID_readiness
+      summary: Проверить настройки перед открытием продаж
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Проверяет доступные по расписанию интервалы сегодня и ещё 7 дней с учётом горизонта. Один взрослый, для сауны минимальная длительность. Занятость и пауза продаж не влияют на ready.
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Readiness'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/layout/versions:
+    get:
+      operationId: get__api_v1_admin_departments_departmentID_layout_versions
+      summary: Предыдущие версии опубликованного плана
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 10000}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ArchivedLayouts'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/layout/versions/{layoutVersion}:
+    get:
+      operationId: get__api_v1_admin_departments_departmentID_layout_versions_layoutVersion
+      summary: Прочитать прежнюю схему
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: layoutVersion, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Layout'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/reports/snapshots:
+    get:
+      operationId: get__api_v1_admin_reports_snapshots
+      summary: Архив операционных сводок
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Сначала новые. Передавайте next_before и next_before_id вместе как before и before_id. Нужен доступ ко всем баням снимка. Фильтр department_id ищет снимки, сохранённые отдельно по этому отделению.
+      parameters:
+      - {name: bath_id, in: query, required: false, schema: {type: integer, minimum: 1}}
+      - {name: department_id, in: query, required: false, schema: {type: string}}
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      - {name: before, in: query, required: false, schema: {type: string, format: date-time}}
+      - {name: before_id, in: query, required: false, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SnapshotPage'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: post__api_v1_admin_reports_snapshots
+      summary: Сохранить сводку за 1–14 дней
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Новый расчёт на момент сохранения. В архив входят агрегаты Booking в тестовом режиме. Пустая область доступа возвращает 404. Повтор с тем же ключом возвращает исходный идентификатор.
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SnapshotInput'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SnapshotInfo'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/reports/snapshots/{snapshotID}:
+    get:
+      operationId: get__api_v1_admin_reports_snapshots_snapshotID
+      summary: Прочитать сохранённую сводку без пересчёта
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: snapshotID, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SavedReport'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/layout:
+    get:
+      operationId: get__api_v1_admin_departments_departmentID_layout
+      summary: Опубликованная схема и общий черновик отделения
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Для предпросмотра используйте draft.plan. Если его version устарел, публикация невозможна. Для сброса передайте текущую published.version и draft.revision.
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LayoutEditor'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/layout/draft:
+    patch:
+      operationId: patch__api_v1_admin_departments_departmentID_layout_draft
+      summary: Изменить черновик схемы
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Укажите published.version и текущую revision или 0 при создании. Передайте изменённые места с полной геометрией и рядом. Для нового места укажите уникальную label без id. Список elements заменяется целиком, [] очищает. remove_new_ids удаляет только добавленные в черновике места. После записи перечитайте схему для новых ID. Лимит запроса 64 КиБ.
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LayoutPatch'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LayoutVersion'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/layout/publish:
+    post:
+      operationId: post__api_v1_admin_departments_departmentID_layout_publish
+      summary: Опубликовать черновик целиком
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        При конфликте версии, блокировке или брони изменённого места возвращает 409 и сохраняет черновик.
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LayoutAction'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LayoutVersion'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/layout/discard:
+    post:
+      operationId: post__api_v1_admin_departments_departmentID_layout_discard
+      summary: Удалить черновик без изменения опубликованной схемы
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LayoutAction'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LayoutVersion'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/reports/period:
+    get:
+      operationId: get__api_v1_admin_reports_period
+      summary: Операционная сводка за период до 14 дней
+      tags: [Администрирование]
+      description: >-
+        Границы from и to включены, даты относятся к Екатеринбургу. Итоги, разбивка по дням и по отделениям
+        рассчитаны на одном снимке Booking по правилам дневной сводки. Для каждого дня возвращается строка,
+        включая дни без показателей. Фильтр по недоступной бане или отделению даёт нулевые итоги и пустой список
+        отделений. Все оплаченные суммы относятся к тестовому контуру.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema: {type: string, format: date}
+      - name: to
+        in: query
+        required: true
+        schema: {type: string, format: date}
+      - name: bath_id
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 2147483647}
+      - name: department_id
+        in: query
+        schema: {type: string, minLength: 1, maxLength: 80}
+      responses:
+        '200':
+          description: Сводка за период по разрешённым отделениям
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PeriodOperationalReport'}
+        '400':
+          description: Некорректная дата, фильтр или период
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Требуется действующий доступ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          description: Превышен лимит тяжёлых запросов
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: Сервис или бюджет тяжёлых запросов временно недоступен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/reports/orders:
+    get:
+      operationId: get__api_v1_admin_reports_orders
+      summary: Заказы для сверки операционной сводки
+      tags: [Администрирование]
+      description: >-
+        Строки, которые формируют показатели заказов в дневной сводке и сводке за период. Обе границы даты визита включены,
+        максимум 14 дней по Екатеринбургу. Включаются подтверждённые заказы, действующие удержания и отменённые ручные брони.
+        Сумма test_paid_kopecks учитывается для подтверждённого веб-заказа или кассовой продажи. Строки отсортированы по началу визита
+        и идентификатору, область доступа проверяется до пагинации. Контактные данные отсутствуют. Отдельные запросы
+        показывают текущее состояние, поэтому данные могут измениться между просмотром сводки и открытием детализации.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - name: from
+        in: query
+        required: true
+        schema: {type: string, format: date}
+      - name: to
+        in: query
+        required: true
+        schema: {type: string, format: date}
+      - name: bath_id
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 2147483647}
+      - name: department_id
+        in: query
+        schema: {type: string, minLength: 1, maxLength: 80}
+      - name: status
+        in: query
+        schema: {type: string, enum: [confirmed, held, cancelled]}
+      - name: booking_source
+        in: query
+        schema: {type: string, enum: [web, phone, front_desk, cashier]}
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      - name: after_start
+        in: query
+        description: Поле next.after_start предыдущей страницы. Передаётся вместе с after_order_id.
+        schema: {type: string, format: date-time}
+      - name: after_order_id
+        in: query
+        description: Поле next.after_order_id предыдущей страницы. Передаётся вместе с after_start.
+        schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Страница заказов в области доступа сотрудника
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationalReportOrders'}
+        '400':
+          description: Некорректная дата, фильтр или период
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Требуется действующий доступ
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          description: Превышен лимит тяжёлых запросов
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: Сервис или бюджет тяжёлых запросов временно недоступен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/departments/{departmentID}/occupancy:
     get:
       summary: Административная занятость ресурсов
@@ -6996,6 +7840,188 @@ components:
       - bath_name
       - bath_address
       additionalProperties: false
+    PaymentLinkInput:
+      type: object
+      additionalProperties: false
+      required: [selection, buyer, expected_amount_kopecks]
+      properties:
+        selection: {$ref: '#/components/schemas/Selection'}
+        buyer: {$ref: '#/components/schemas/Buyer'}
+        expected_amount_kopecks: {type: integer, minimum: 1}
+    PaymentLink:
+      type: object
+      required: [order_id, expires_at, payment_path, amount_kopecks, test_mode]
+      properties:
+        order_id: {type: string, format: uuid}
+        expires_at: {type: string, format: date-time}
+        payment_path: {type: string, pattern: '^/payment/[a-f0-9-]{36}#claim=[a-f0-9]{64}$'}
+        amount_kopecks: {type: integer, minimum: 1}
+        test_mode: {type: boolean, enum: [true]}
+    LinkClaim:
+      type: object
+      additionalProperties: false
+      required: [secret]
+      properties:
+        secret: {type: string, pattern: '^[a-fA-F0-9]{64}$', writeOnly: true}
+    LinkRevoked:
+      type: object
+      required: [order_id, status]
+      properties:
+        order_id: {type: string, format: uuid}
+        status: {type: string, enum: [released]}
+    BlockWindow:
+      type: object
+      additionalProperties: false
+      required: [department_id, resource_ids, starts_at, ends_at]
+      properties:
+        department_id: {type: string, minLength: 1, maxLength: 80}
+        resource_ids: {type: array, minItems: 1, maxItems: 500, uniqueItems: true, items: {type: string, minLength: 1, maxLength: 100}}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+    BlockPreview:
+      type: object
+      required: [can_block, scheme_version, total, limit, offset, items]
+      properties:
+        can_block: {type: boolean}
+        scheme_version: {type: integer, minimum: 1}
+        total: {type: integer, minimum: 0}
+        limit: {type: integer}
+        offset: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, kind, starts_at, ends_at, resource_ids]
+            properties:
+              id: {type: string, format: uuid}
+              kind: {type: string, enum: [held, confirmed, blocked]}
+              starts_at: {type: string, format: date-time}
+              ends_at: {type: string, format: date-time}
+              resource_ids: {type: array, items: {type: string}}
+    SalesReport:
+      type: object
+      required: [from, until, currency, test_mode, count, amount_kopecks, items]
+      properties:
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        currency: {type: string, enum: [RUB]}
+        test_mode: {type: boolean, enum: [true]}
+        count: {type: integer, minimum: 0}
+        amount_kopecks: {type: integer, minimum: 0}
+        items:
+          type: array
+          items:
+            type: object
+            required: [bath_id, department_id, method, count, amount_kopecks]
+            properties:
+              bath_id: {type: integer}
+              department_id: {type: string}
+              method: {type: string, enum: [web, cash, card]}
+              count: {type: integer}
+              amount_kopecks: {type: integer}
+    OperationVersion:
+      type: object
+      required: [version]
+      additionalProperties: false
+      properties:
+        version: {type: integer, minimum: 1}
+    NoteReceipt:
+      type: object
+      required: [note_id]
+      additionalProperties: false
+      properties:
+        note_id: {type: integer, minimum: 1}
+    StaffNote:
+      type: object
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: {type: string, minLength: 1, maxLength: 1000}
+        replaces: {type: integer, minimum: 1}
+    MoveInput:
+      type: object
+      required: [version, resource_ids, starts_at, ends_at]
+      additionalProperties: false
+      properties:
+        version: {type: integer, minimum: 1}
+        resource_ids: {type: array, minItems: 1, maxItems: 100, items: {type: string}}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+    MovePreview:
+      type: object
+      required: [version, current_amount_kopecks, proposed_quote, price_difference_kopecks, manual_move_allowed]
+      additionalProperties: false
+      properties:
+        version: {type: integer}
+        current_amount_kopecks: {type: integer}
+        proposed_quote: {$ref: '#/components/schemas/Quote'}
+        price_difference_kopecks: {type: integer}
+        manual_move_allowed: {type: boolean}
+    CashierList:
+      type: object
+      required: [items, limit, offset]
+      additionalProperties: false
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Order'}}
+        limit: {type: integer}
+        offset: {type: integer}
+    CashierInput:
+      type: object
+      additionalProperties: false
+      required: [selection, buyer, expected_amount_kopecks]
+      properties:
+        selection: {$ref: '#/components/schemas/Selection'}
+        buyer: {$ref: '#/components/schemas/Buyer'}
+        expected_amount_kopecks: {type: integer, minimum: 1}
+        hold_minutes: {type: integer, minimum: 1, maximum: 30, default: 10}
+    CashierConfirmation:
+      type: object
+      additionalProperties: false
+      required: [version, test_tender, expected_amount_kopecks]
+      properties:
+        version: {type: integer, minimum: 1}
+        expected_amount_kopecks: {type: integer, minimum: 1}
+        test_tender: {type: string, enum: [cash, card]}
+    BathContact:
+      type: object
+      additionalProperties: false
+      required: [label]
+      anyOf:
+      - required: [phone]
+      - required: [email]
+      properties:
+        label: {type: string, minLength: 1, maxLength: 100}
+        phone: {type: string, maxLength: 33}
+        email: {type: string, format: email, maxLength: 254}
+    Readiness:
+      type: object
+      required: [ready, sales_enabled, issues, active_resources, checked_intervals, priced_intervals, first_unpriced_at]
+      additionalProperties: false
+      properties:
+        ready: {type: boolean}
+        sales_enabled: {type: boolean}
+        issues: {type: array, items: {type: string}}
+        active_resources: {type: integer}
+        checked_intervals: {type: integer}
+        priced_intervals: {type: integer}
+        first_unpriced_at: {type: [string, 'null'], format: date-time}
+    ArchivedLayouts:
+      type: object
+      required: [items, limit, offset]
+      additionalProperties: false
+      properties:
+        limit: {type: integer}
+        offset: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            required: [version, saved_at, seats]
+            additionalProperties: false
+            properties:
+              version: {type: integer}
+              saved_at: {type: string, format: date-time}
+              seats: {type: integer}
     StaffBookingCreate:
       type: object
       additionalProperties: false
@@ -7040,9 +8066,13 @@ components:
     Order:
       type: object
       properties:
+        payment_link_status: {type: string, enum: [pending, expired, claimed, revoked]}
+        test_tender: {type: string, enum: [cash, card]}
+        cancellation_requested_at: {type: string, format: date-time}
+        cancellation_reviewed_at: {type: string, format: date-time}
         booking_source:
           type: string
-          enum: [web, phone, front_desk]
+          enum: [web, phone, front_desk, cashier]
           description: Для старых квитанций без поля подразумевается web.
         staff_actor_id:
           type: string
@@ -7235,6 +8265,7 @@ components:
     Ticket:
       type: object
       properties:
+        verification_code: {type: string, description: Код проверки тестового билета для QR. Не разрешает проход.}
         order_id:
           type: string
           format: uuid
@@ -7263,6 +8294,7 @@ components:
     Bath:
       type: object
       properties:
+        contacts: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BathContact'}}
         id:
           type: integer
         name:
@@ -7348,6 +8380,115 @@ components:
       - limit
       - offset
       additionalProperties: false
+    SnapshotInput:
+      type: object
+      additionalProperties: false
+      required: [from, to]
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        bath_id: {type: integer, minimum: 1, maximum: 2147483647}
+        department_id: {type: string, maxLength: 80}
+    SnapshotInfo:
+      type: object
+      additionalProperties: false
+      required: [id, saved_at, saved_by, from, to, bath_ids, department_id]
+      properties:
+        id: {type: string, format: uuid}
+        saved_at: {type: string, format: date-time}
+        saved_by: {type: string, format: uuid}
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        bath_ids: {type: array, minItems: 1, items: {type: integer}}
+        department_id: {type: string, description: Пустая строка при отсутствии фильтра}
+    SnapshotPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/SnapshotInfo'}}
+        next_before: {type: string, format: date-time}
+        next_before_id: {type: string, format: uuid}
+    SavedReport:
+      type: object
+      additionalProperties: false
+      required: [snapshot, report]
+      properties:
+        snapshot: {$ref: '#/components/schemas/SnapshotInfo'}
+        report: {$ref: '#/components/schemas/PeriodOperationalReport'}
+    LayoutEditor:
+      type: object
+      additionalProperties: false
+      required: [published, draft]
+      properties:
+        published: {$ref: '#/components/schemas/Layout'}
+        draft:
+          type: [object, 'null']
+          required: [revision, plan]
+          additionalProperties: false
+          properties:
+            revision: {type: integer, minimum: 1}
+            plan: {$ref: '#/components/schemas/Layout'}
+    LayoutPatch:
+      type: object
+      additionalProperties: false
+      required: [version, revision]
+      properties:
+        template:
+          type: object
+          description: При revision 0 вместо ручных правок. Из своего отделения берётся архивная версия, из другого того же типа текущая опубликованная. Совпадающие номера сохраняют ID, дополнительные места целевой схемы сохраняются.
+          additionalProperties: false
+          required: [department_id, version]
+          properties:
+            department_id: {type: string, maxLength: 80}
+            version: {type: integer, minimum: 1}
+        version: {type: integer, minimum: 1}
+        revision: {type: integer, minimum: 0}
+        remove_new_ids: {type: array, items: {type: string, format: uuid}}
+        resources: {type: array, maxItems: 500, items: {$ref: '#/components/schemas/LayoutSeat'}}
+        elements: {type: array, maxItems: 200, items: {$ref: '#/components/schemas/LayoutElement'}}
+    LayoutVersion:
+      type: object
+      additionalProperties: false
+      required: [version, revision]
+      properties:
+        version: {type: integer, minimum: 1}
+        revision: {type: integer, minimum: 0}
+    LayoutAction:
+      type: object
+      additionalProperties: false
+      required: [version, revision]
+      properties:
+        version: {type: integer, minimum: 1}
+        revision: {type: integer, minimum: 1}
+    LayoutSeat:
+      type: object
+      description: Центр объекта на поле 1000 × 1000. Угол в градусах по часовой стрелке.
+      additionalProperties: false
+      required: [width, height]
+      properties:
+        id: {type: string}
+        label: {type: string, maxLength: 80}
+        x: {type: integer, minimum: 0, maximum: 1000, default: 0}
+        y: {type: integer, minimum: 0, maximum: 1000, default: 0}
+        width: {type: integer, minimum: 1, maximum: 1000}
+        height: {type: integer, minimum: 1, maximum: 1000}
+        rotation: {type: integer, minimum: 0, maximum: 359, default: 0}
+        row: {type: string, maxLength: 32}
+    LayoutElement:
+      type: object
+      description: Центр объекта на поле 1000 × 1000. Угол в градусах по часовой стрелке.
+      additionalProperties: false
+      required: [id, kind, width, height]
+      properties:
+        id: {type: string}
+        label: {type: string, maxLength: 80}
+        x: {type: integer, minimum: 0, maximum: 1000, default: 0}
+        y: {type: integer, minimum: 0, maximum: 1000, default: 0}
+        width: {type: integer, minimum: 1, maximum: 1000}
+        height: {type: integer, minimum: 1, maximum: 1000}
+        rotation: {type: integer, minimum: 0, maximum: 359, default: 0}
+        kind: {type: string, enum: [wall, window, door, entrance, exit, plunge_pool, pool, shower, bench, column, stairs, label, other]}
     Layout:
       type: object
       properties:
@@ -7357,14 +8498,18 @@ components:
           type: integer
         height:
           type: integer
+        elements: {type: array, items: {$ref: '#/components/schemas/LayoutElement'}}
         resources:
           type: array
           items:
-            $ref: '#/components/schemas/Resource'
+            allOf:
+            - {$ref: '#/components/schemas/LayoutSeat'}
+            - {required: [id, label, x, y, row, rotation]}
       required:
       - version
       - width
       - height
+      - elements
       - resources
       additionalProperties: false
     Availability:
@@ -7470,12 +8615,13 @@ components:
     BlockInput:
       type: object
       properties:
+        scheme_version: {type: integer, minimum: 1}
         department_id:
           type: string
         resource_ids:
           type: array
           minItems: 1
-          maxItems: 100
+          maxItems: 500
           items:
             type: string
         starts_at:
@@ -7503,7 +8649,7 @@ components:
         resource_ids:
           type: array
           minItems: 1
-          maxItems: 100
+          maxItems: 500
           items:
             type: string
         starts_at:
@@ -7562,6 +8708,7 @@ components:
             properties:
               id:
                 type: integer
+              actor_name: {type: string}
               admin_id:
                 type: string
                 format: uuid
@@ -7630,6 +8777,116 @@ components:
         недоступности Payment запрос возвращает заказ, attempts_unavailable=true и пропускает last_attempt. Booking
         сохраняет accepted и подтверждённую сумму для подтверждённого заказа. Для остальных заказов статус unavailable
         означает неизвестный результат, а none означает, что Payment доступен и попытка отсутствует.
+    DailyOperationalMetrics:
+      type: object
+      required: [confirmed_web, confirmed_phone, confirmed_front_desk, active_holds, cancelled_staff, test_paid_kopecks, confirmed_resource_seconds, held_resource_seconds, blocked_resource_seconds]
+      properties:
+        confirmed_web: {type: integer, minimum: 0}
+        confirmed_phone: {type: integer, minimum: 0}
+        confirmed_front_desk: {type: integer, minimum: 0, description: Ручные брони на стойке и подтверждённые кассовые продажи}
+        active_holds: {type: integer, minimum: 0, description: Удержания с ещё действующим сроком на момент запроса}
+        cancelled_staff: {type: integer, minimum: 0, description: Отменённые ручные брони на выбранный день визита}
+        test_paid_kopecks: {type: integer, minimum: 0, description: Сумма подтверждённых веб-заказов и кассовых продаж в копейках. Все платежи тестовые}
+        confirmed_resource_seconds: {type: integer, minimum: 0, description: Сумма секунд по подтверждённым местам и саунам без буфера}
+        held_resource_seconds: {type: integer, minimum: 0, description: Сумма секунд по действующим удержаниям без буфера}
+        blocked_resource_seconds: {type: integer, minimum: 0, description: Сумма секунд активных блокировок с учётом количества ресурсов}
+    DailyOperationalDepartment:
+      allOf:
+      - $ref: '#/components/schemas/DailyOperationalMetrics'
+      - type: object
+        required: [bath_id, bath_name, department_id, department_name, archived]
+        properties:
+          bath_id: {type: integer, minimum: 1}
+          bath_name: {type: string}
+          department_id: {type: string}
+          department_name: {type: string}
+          archived: {type: boolean}
+      unevaluatedProperties: false
+    DailyOperationalReport:
+      type: object
+      required: [date, from, until, time_zone, currency, test_mode, totals, departments]
+      additionalProperties: false
+      properties:
+        date: {type: string, format: date}
+        from: {type: string, format: date-time}
+        until: {type: string, format: date-time}
+        time_zone: {type: string, const: Asia/Yekaterinburg}
+        currency: {type: string, const: RUB}
+        test_mode: {type: boolean, const: true}
+        totals: {$ref: '#/components/schemas/DailyOperationalMetrics'}
+        departments:
+          type: array
+          items: {$ref: '#/components/schemas/DailyOperationalDepartment'}
+    PeriodOperationalReport:
+      type: object
+      required: [from, to, time_zone, currency, test_mode, totals, days, departments]
+      additionalProperties: false
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        time_zone: {type: string, const: Asia/Yekaterinburg}
+        currency: {type: string, const: RUB}
+        test_mode: {type: boolean, const: true}
+        totals: {$ref: '#/components/schemas/DailyOperationalMetrics'}
+        days:
+          type: array
+          minItems: 1
+          maxItems: 14
+          items:
+            type: object
+            required: [date, totals]
+            additionalProperties: false
+            properties:
+              date: {type: string, format: date}
+              totals: {$ref: '#/components/schemas/DailyOperationalMetrics'}
+        departments:
+          type: array
+          items: {$ref: '#/components/schemas/DailyOperationalDepartment'}
+    OperationalReportOrders:
+      type: object
+      required: [from, to, time_zone, currency, test_mode, limit, next, items]
+      additionalProperties: false
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        time_zone: {type: string, const: Asia/Yekaterinburg}
+        currency: {type: string, const: RUB}
+        test_mode: {type: boolean, const: true}
+        limit: {type: integer, minimum: 1, maximum: 100}
+        next:
+          type: [object, 'null']
+          description: Параметры запроса следующей страницы или null, если список закончился.
+          required: [after_start, after_order_id]
+          additionalProperties: false
+          properties:
+            after_start: {type: string, format: date-time}
+            after_order_id: {type: string, format: uuid}
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [order_id, bath_id, department_id, starts_at, ends_at, booking_source, status, quoted_kopecks, test_paid_kopecks]
+            properties:
+              order_id: {type: string, format: uuid}
+              bath_id: {type: integer, minimum: 1}
+              department_id: {type: string}
+              starts_at: {type: string, format: date-time}
+              ends_at: {type: string, format: date-time}
+              test_tender: {type: string, enum: [cash, card]}
+              booking_source: {type: string, enum: [web, phone, front_desk, cashier]}
+              status: {type: string, enum: [confirmed, held, cancelled]}
+              quoted_kopecks: {type: integer, minimum: 1, description: Сумма по расчёту заказа в копейках}
+              test_paid_kopecks: {type: integer, minimum: 0, description: Подтверждённая тестовая сумма веб-заказа или кассовой продажи в копейках}
+    EmployeeBathIDs:
+      type: [array, 'null']
+      description: 'null означает доступ ко всем баням, пустой массив — доступ закрыт для всех бань. Для владельца применяется только null.'
+      maxItems: 100
+      uniqueItems: true
+      items:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
     Employee:
       type: object
       properties:
@@ -7645,6 +8902,9 @@ components:
           enum:
           - owner
           - admin
+          - cashier
+          - manager
+          - accountant
         active:
           type: boolean
         version:
@@ -7653,6 +8913,8 @@ components:
         created_at:
           type: string
           format: date-time
+        bath_ids:
+          $ref: '#/components/schemas/EmployeeBathIDs'
       required:
       - id
       - username
@@ -7735,6 +8997,12 @@ components:
           enum:
           - owner
           - admin
+          - cashier
+          - manager
+          - accountant
+        bath_ids:
+          $ref: '#/components/schemas/EmployeeBathIDs'
+          description: Отсутствие поля сохраняет прежний режим создания с доступом ко всем баням. Для нового ограниченного администратора передайте список явно.
       required:
       - username
       - display_name
@@ -7754,12 +9022,18 @@ components:
           enum:
           - owner
           - admin
+          - cashier
+          - manager
+          - accountant
         active:
           type: boolean
         password:
           type: string
           format: password
           description: Сброс чужого пароля; собственный — через /admin/me/password
+        bath_ids:
+          $ref: '#/components/schemas/EmployeeBathIDs'
+          description: Переданный список заменяет назначения целиком. Если поле пропущено, назначения сохраняются. Изменение доступа отзывает действующие сессии сотрудника. Перевод в роль владельца предоставляет доступ ко всем баням.
       required:
       - version
       additionalProperties: false
@@ -7809,6 +9083,7 @@ components:
     ManagedBath:
       type: object
       properties:
+        contacts: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BathContact'}}
         id:
           type: integer
         name:
@@ -7840,6 +9115,7 @@ components:
     BathCreate:
       type: object
       properties:
+        contacts: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BathContact'}}
         name:
           type: string
           minLength: 1
@@ -7861,6 +9137,7 @@ components:
     BathPatch:
       type: object
       properties:
+        contacts: {type: array, maxItems: 20, items: {$ref: '#/components/schemas/BathContact'}}
         version:
           type: integer
           minimum: 1
@@ -8479,6 +9756,7 @@ components:
     HistoryEntry:
       type: object
       properties:
+        actor_name: {type: string}
         id:
           type: string
         source:
@@ -8612,6 +9890,14 @@ components:
     OrderSearch:
       type: object
       properties:
+        ticket_id: {type: string, format: uuid, description: Номер заказа на билете}
+        staff_actor_id: {type: string, format: uuid}
+        test_tender: {type: string, enum: [cash, card]}
+        booking_source: {type: string, enum: [web, phone, front_desk, cashier]}
+        issue:
+          type: string
+          enum: [cancellation_requested, expired_hold, allocation_mismatch, payment_mismatch]
+          description: Заявки без отметки о рассмотрении, удержания с просрочкой более минуты, расхождения количества занятых мест или подтверждений тестовой веб-оплаты в Booking.
         phone:
           type: string
           maxLength: 32
@@ -8757,7 +10043,7 @@ components:
         resource_ids:
           type: array
           minItems: 1
-          maxItems: 100
+          maxItems: 500
           uniqueItems: true
           items:
             type: string

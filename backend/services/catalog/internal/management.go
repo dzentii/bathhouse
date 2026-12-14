@@ -40,13 +40,25 @@ func (s *Service) clearCache(ctx context.Context) {
 	}
 }
 func (s *Service) createBath(w http.ResponseWriter, r *http.Request) {
+	if platform.CurrentAdmin(r.Context()).RestrictedBaths() {
+		platform.Fail(w, platform.Err(403, "forbidden", "Для создания бани нужен доступ ко всем площадкам"))
+		return
+	}
 	var in struct {
-		Name        string `json:"name" validate:"required"`
-		Address     string `json:"address" validate:"required"`
-		Description string `json:"description"`
-		Active      bool   `json:"active"`
+		Contacts    []Contact `json:"contacts"`
+		Name        string    `json:"name" validate:"required"`
+		Address     string    `json:"address" validate:"required"`
+		Description string    `json:"description"`
+		Active      bool      `json:"active"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	if in.Contacts == nil {
+		in.Contacts = []Contact{}
+	}
+	if err := validateContacts(in.Contacts); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -72,7 +84,7 @@ func (s *Service) createBath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var id int
-	if err = tx.QueryRow(r.Context(), "INSERT INTO baths(name,address,description,active) VALUES($1,$2,$3,$4) RETURNING id", in.Name, in.Address, in.Description, in.Active).Scan(&id); err != nil {
+	if err = tx.QueryRow(r.Context(), "INSERT INTO baths(name,address,description,active,contacts) VALUES($1,$2,$3,$4,$5) RETURNING id", in.Name, in.Address, in.Description, in.Active, in.Contacts).Scan(&id); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -90,11 +102,12 @@ func (s *Service) createBath(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) patchBath(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Version     int64   `json:"version" validate:"required,min=1"`
-		Name        *string `json:"name"`
-		Address     *string `json:"address"`
-		Description *string `json:"description"`
-		Active      *bool   `json:"active"`
+		Version     int64      `json:"version" validate:"required,min=1"`
+		Contacts    *[]Contact `json:"contacts"`
+		Name        *string    `json:"name"`
+		Address     *string    `json:"address"`
+		Description *string    `json:"description"`
+		Active      *bool      `json:"active"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
@@ -105,7 +118,7 @@ func (s *Service) patchBath(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if in.Name == nil && in.Address == nil && in.Description == nil && in.Active == nil {
+	if in.Contacts == nil && in.Name == nil && in.Address == nil && in.Description == nil && in.Active == nil {
 		platform.Fail(w, platform.Bad("Не заданы изменения"))
 		return
 	}
@@ -134,6 +147,13 @@ func (s *Service) patchBath(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Conflict("version_conflict", "Баня уже изменена"))
 		return
 	}
+	if in.Contacts != nil {
+		if err := validateContacts(*in.Contacts); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		b.Contacts = *in.Contacts
+	}
 	if in.Name != nil {
 		b.Name = strings.TrimSpace(*in.Name)
 	}
@@ -150,8 +170,18 @@ func (s *Service) patchBath(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Bad("Некорректные сведения о бане"))
 		return
 	}
-	if _, err = tx.Exec(r.Context(), "UPDATE baths SET name=$2,address=$3,description=$4,active=$5,version=version+1 WHERE id=$1", id, b.Name, b.Address, b.Description, b.Active); err != nil {
+	if _, err = tx.Exec(r.Context(), "UPDATE baths SET name=$2,address=$3,description=$4,active=$5,contacts=$6,version=version+1 WHERE id=$1", id, b.Name, b.Address, b.Description, b.Active, b.Contacts); err != nil {
 		platform.Fail(w, err)
+		return
+	}
+	if in.Contacts != nil && before.Name == b.Name && before.Active == b.Active && before.Address == b.Address && before.Description == b.Description {
+		b.Version++
+		if err = change(r.Context(), tx, a.ID, "bath", strconv.Itoa(id), "bath.contacts", before, b); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		op.AfterCommit = func() { s.clearCache(r.Context()) }
+		op.Commit(w, r, 200, b)
 		return
 	}
 	updated, err := tx.Exec(r.Context(), "UPDATE departments SET version=version+1,sync_status='pending',sync_error='' WHERE bath_id=$1", id)

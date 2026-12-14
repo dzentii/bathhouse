@@ -14,14 +14,49 @@ import (
 )
 
 func (s *Service) createStaffBooking(w http.ResponseWriter, r *http.Request) {
+	s.startStaffOrder(w, r, manualBooking)
+}
+func (s *Service) createCashHold(w http.ResponseWriter, r *http.Request) {
+	s.startStaffOrder(w, r, cashierHold)
+}
+func (s *Service) createPaymentLink(w http.ResponseWriter, r *http.Request) {
+	s.startStaffOrder(w, r, paymentLink)
+}
+
+type staffOperation int
+
+const (
+	manualBooking staffOperation = iota
+	cashierHold
+	paymentLink
+)
+
+func (s *Service) startStaffOrder(w http.ResponseWriter, r *http.Request, kind staffOperation) {
 	var in struct {
+		HoldMinutes    *int      `json:"hold_minutes,omitempty" validate:"omitempty,min=1,max=30"`
 		Selection      Selection `json:"selection" validate:"required"`
 		Buyer          Buyer     `json:"buyer" validate:"required"`
-		Channel        string    `json:"channel" validate:"required,oneof=phone front_desk"`
+		Channel        string    `json:"channel" validate:"omitempty,oneof=phone front_desk"`
 		ExpectedAmount int64     `json:"expected_amount_kopecks" validate:"required,min=1"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
+		return
+	}
+	if kind == cashierHold {
+		if in.Channel != "" {
+			platform.Fail(w, platform.Bad("Канал кассы задаётся сервером"))
+			return
+		}
+		in.Channel = "cashier"
+	} else if kind == paymentLink {
+		if in.Channel != "" || in.HoldMinutes != nil {
+			platform.Fail(w, platform.Bad("Канал и срок ссылки определяются сервером"))
+			return
+		}
+		in.Channel = "payment_link"
+	} else if in.Channel == "" || in.HoldMinutes != nil {
+		platform.Fail(w, platform.Bad("Укажите канал ручной брони без срока удержания"))
 		return
 	}
 	buyer, err := normalizeBuyer(in.Buyer)
@@ -30,6 +65,10 @@ func (s *Service) createStaffBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if err := checkDepartmentBath(ctx, s.DB, in.Selection.DepartmentID); err != nil {
+		platform.Fail(w, err)
+		return
+	}
 	actor := platform.CurrentAdmin(ctx)
 	key, err := idempotency(r)
 	if err != nil {
@@ -62,6 +101,10 @@ func (s *Service) createStaffBooking(w http.ResponseWriter, r *http.Request) {
 			platform.Fail(w, platform.Conflict("idempotency_conflict", "Ключ уже использован для другой брони"))
 			return
 		}
+		if kind == paymentLink {
+			platform.Fail(w, platform.Conflict("link_unavailable", "Ссылка уже создавалась. Проверьте заказ перед повторным оформлением"))
+			return
+		}
 		s.finishStaffBooking(w, r, op, existingID, http.StatusOK)
 		return
 	}
@@ -92,12 +135,34 @@ func (s *Service) createStaffBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := uuid.NewString()
-	_, err = tx.Exec(ctx, `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,
+	action := "order.staff_confirmed"
+	if kind == paymentLink {
+		s.insertPaymentLink(w, r, op, id, key, fingerprint, in.Selection, buyer, q, d)
+		return
+	}
+	if kind == cashierHold {
+		action = "order.cashier_held"
+		minutes := 10
+		if in.HoldMinutes != nil {
+			minutes = *in.HoldMinutes
+		}
+		tag, e := tx.Exec(ctx, `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,
+ amount_kopecks,starts_at,ends_at,held_at,expires_at,booking_source,staff_actor_id)
+ SELECT $1,$2,'held',$3,$4,$5,$6,$7,$8,$9,$10,$11,t,least($10::timestamptz,t+$12::integer*interval '1 minute'),'cashier',$13
+ FROM (SELECT clock_timestamp() t) now WHERE t<$10::timestamptz`,
+			id, d.ID, platform.Hash(uuid.NewString()), key, fingerprint, bytesJSON(in.Selection), bytesJSON(buyer), bytesJSON(q), q.Amount, in.Selection.StartsAt, in.Selection.EndsAt, minutes, actor.ID)
+		err = e
+		if e == nil && tag.RowsAffected() == 0 {
+			err = platform.Conflict("order_inactive", "Сеанс уже начался")
+		}
+	} else {
+		_, err = tx.Exec(ctx, `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,
 		amount_kopecks,starts_at,ends_at,confirmed_at,access_expires_at,contact_purge_at,booking_source,staff_actor_id)
 		VALUES($1,$2,'confirmed',$3,$4,$5,$6,$7,$8,$9,$10,$11,clock_timestamp(),$11::timestamptz+interval '30 days',
 		       $11::timestamptz+interval '30 days',$12,$13)`,
-		id, d.ID, platform.Hash(uuid.NewString()), key, fingerprint, bytesJSON(in.Selection), bytesJSON(buyer),
-		bytesJSON(q), q.Amount, in.Selection.StartsAt, in.Selection.EndsAt, in.Channel, actor.ID)
+			id, d.ID, platform.Hash(uuid.NewString()), key, fingerprint, bytesJSON(in.Selection), bytesJSON(buyer),
+			bytesJSON(q), q.Amount, in.Selection.StartsAt, in.Selection.EndsAt, in.Channel, actor.ID)
+	}
 	if err != nil {
 		platform.Fail(w, err)
 		return
@@ -106,7 +171,7 @@ func (s *Service) createStaffBooking(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if err = recordStaffBooking(ctx, tx, id, actor, "order.staff_confirmed", in.Channel, map[string]string{"channel": in.Channel}); err != nil {
+	if err = recordStaffBooking(ctx, tx, id, actor, action, in.Channel, map[string]string{"channel": in.Channel}); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -150,7 +215,7 @@ func (s *Service) changeStaffBooking(w http.ResponseWriter, r *http.Request, mov
 		return
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if o.StaffActorID == nil {
+	if o.StaffActorID == nil || o.BookingSource == "cashier" {
 		platform.Fail(w, platform.Conflict("staff_booking_required", "Действие доступно для брони, созданной сотрудником"))
 		return
 	}
@@ -242,13 +307,17 @@ func (s *Service) finishStaffBooking(w http.ResponseWriter, r *http.Request, op 
 		platform.Fail(w, err)
 		return
 	}
+	s.decorate(&o)
 	op.BindOrder(o.ID, o.AccessExpiresAt)
 	op.Commit(w, r, status, o)
 }
 
 func recordStaffBooking(ctx context.Context, tx pgx.Tx, id string, actor platform.Admin, action, channel string, details any) error {
-	_, err := tx.Exec(ctx, "INSERT INTO order_history(order_id,actor_id,action,details) VALUES($1,$2,$3,$4)", id, actor.ID, action, bytesJSON(details))
+	_, err := tx.Exec(ctx, "INSERT INTO order_history(order_id,actor_id,action,details,actor_name) VALUES($1,$2,$3,$4,$5)", id, actor.ID, action, bytesJSON(details), actor.DisplayName)
 	if err != nil {
+		return err
+	}
+	if err = audit(ctx, tx, actor, action, id, nil, map[string]string{"channel": channel}); err != nil {
 		return err
 	}
 	return platform.Emit(ctx, tx, action, id, map[string]string{"order_id": id, "channel": channel})

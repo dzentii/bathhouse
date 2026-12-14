@@ -5,15 +5,25 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 )
 
 type Admin struct {
-	ID        string `json:"id"`
-	Username  string `json:"username"`
-	Role      string `json:"role"`
-	SessionID string `json:"session_id"`
+	DisplayName string  `json:"display_name,omitempty"`
+	ID          string  `json:"id"`
+	Username    string  `json:"username"`
+	Role        string  `json:"role"`
+	SessionID   string  `json:"session_id"`
+	BathIDs     []int32 `json:"bath_ids"`
 }
+
+func (a Admin) RestrictedBaths() bool { return a.Role != "owner" && a.BathIDs != nil }
+
+func (a Admin) CanAccessBath(id int32) bool {
+	return !a.RestrictedBaths() || slices.Contains(a.BathIDs, id)
+}
+
 type adminKey struct{}
 
 func WithAdmin(ctx context.Context, a Admin) context.Context {
@@ -80,6 +90,9 @@ func AdminOnly(c Config) func(http.Handler) http.Handler {
 			var a Admin
 			if e = json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&a); e != nil {
 				Fail(w, e)
+				return
+			}
+			if !checkOperation(w, r, a) {
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), adminKey{}, a)))

@@ -24,12 +24,12 @@ type ManagedDepartment struct {
 	Setup      *platform.CatalogSetup `json:"booking_setup,omitempty"`
 }
 
-const bathColumns = "b.id,b.name,b.address,b.description,b.version,b.active,CASE WHEN EXISTS(SELECT 1 FROM departments d WHERE d.bath_id=b.id AND d.sync_status='pending') THEN 'pending' WHEN EXISTS(SELECT 1 FROM departments d WHERE d.bath_id=b.id AND d.sync_status='error') THEN 'error' ELSE 'ready' END"
+const bathColumns = "b.id,b.name,b.address,b.contacts,b.description,b.version,b.active,CASE WHEN EXISTS(SELECT 1 FROM departments d WHERE d.bath_id=b.id AND d.sync_status='pending') THEN 'pending' WHEN EXISTS(SELECT 1 FROM departments d WHERE d.bath_id=b.id AND d.sync_status='error') THEN 'error' ELSE 'ready' END"
 const deptColumns = "id,bath_id,name,mode,description,version,active,sync_status,sync_error,booking_setup"
 
 func scanBath(row pgx.Row) (ManagedBath, error) {
 	var b ManagedBath
-	err := row.Scan(&b.ID, &b.Name, &b.Address, &b.Description, &b.Version, &b.Active, &b.SyncStatus)
+	err := row.Scan(&b.ID, &b.Name, &b.Address, &b.Contacts, &b.Description, &b.Version, &b.Active, &b.SyncStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Баня не найдена")
 	}
@@ -45,7 +45,7 @@ func scanDepartment(row pgx.Row) (ManagedDepartment, error) {
 }
 func bathID(r *http.Request) (int, error) {
 	id, err := strconv.Atoi(chi.URLParam(r, "bathID"))
-	if err != nil || id < 1 {
+	if err != nil || id < 1 || id > 2147483647 {
 		return 0, platform.Bad("Некорректный идентификатор бани")
 	}
 	return id, nil
@@ -154,7 +154,8 @@ func (s *Service) adminBaths(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	rows, err := s.DB.Query(r.Context(), "SELECT "+bathColumns+" FROM baths b ORDER BY b.id LIMIT $1 OFFSET $2", limit, offset)
+	actor := platform.CurrentAdmin(r.Context())
+	rows, err := s.DB.Query(r.Context(), "SELECT "+bathColumns+" FROM baths b WHERE NOT $3::boolean OR b.id=ANY($4::integer[]) ORDER BY b.id LIMIT $1 OFFSET $2", limit, offset, actor.RestrictedBaths(), actor.BathIDs)
 	if err != nil {
 		platform.Fail(w, err)
 		return

@@ -123,28 +123,32 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
-	BookingSource    string          `json:"booking_source"`
-	StaffActorID     *string         `json:"staff_actor_id,omitempty"`
-	Version          int64           `json:"version"`
-	Payment          *PaymentSummary `json:"payment,omitempty"`
-	AccessExpiresAt  time.Time       `json:"access_expires_at"`
-	ContactsPurgedAt *time.Time      `json:"contacts_purged_at,omitempty"`
-	ID               string          `json:"id"`
-	DepartmentID     string          `json:"department_id"`
-	Status           string          `json:"status"`
-	Selection        Selection       `json:"selection"`
-	Buyer            Buyer           `json:"buyer"`
-	Quote            Quote           `json:"quote"`
-	Amount           int64           `json:"amount_kopecks"`
-	CreatedAt        time.Time       `json:"created_at"`
-	HeldAt           *time.Time      `json:"held_at,omitempty"`
-	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
-	ConfirmedAt      *time.Time      `json:"confirmed_at,omitempty"`
-	TicketExpiresAt  *time.Time      `json:"ticket_expires_at,omitempty"`
-	AccessHash       string          `json:"-"`
-	RequestHash      string          `json:"-"`
-	TicketURL        string          `json:"ticket_url,omitempty"`
-	ServerTime       time.Time       `json:"server_time"`
+	PaymentLinkStatus     string          `json:"payment_link_status,omitempty"`
+	CancellationRequested *time.Time      `json:"cancellation_requested_at,omitempty"`
+	CancellationReviewed  *time.Time      `json:"cancellation_reviewed_at,omitempty"`
+	TestTender            string          `json:"test_tender,omitempty"`
+	BookingSource         string          `json:"booking_source"`
+	StaffActorID          *string         `json:"staff_actor_id,omitempty"`
+	Version               int64           `json:"version"`
+	Payment               *PaymentSummary `json:"payment,omitempty"`
+	AccessExpiresAt       time.Time       `json:"access_expires_at"`
+	ContactsPurgedAt      *time.Time      `json:"contacts_purged_at,omitempty"`
+	ID                    string          `json:"id"`
+	DepartmentID          string          `json:"department_id"`
+	Status                string          `json:"status"`
+	Selection             Selection       `json:"selection"`
+	Buyer                 Buyer           `json:"buyer"`
+	Quote                 Quote           `json:"quote"`
+	Amount                int64           `json:"amount_kopecks"`
+	CreatedAt             time.Time       `json:"created_at"`
+	HeldAt                *time.Time      `json:"held_at,omitempty"`
+	ExpiresAt             *time.Time      `json:"expires_at,omitempty"`
+	ConfirmedAt           *time.Time      `json:"confirmed_at,omitempty"`
+	TicketExpiresAt       *time.Time      `json:"ticket_expires_at,omitempty"`
+	AccessHash            string          `json:"-"`
+	RequestHash           string          `json:"-"`
+	TicketURL             string          `json:"ticket_url,omitempty"`
+	ServerTime            time.Time       `json:"server_time"`
 }
 
 func capability(id, key, purpose string) string {

@@ -33,6 +33,13 @@ class ReleaseTest(unittest.TestCase):
             (deploy / "smoke.sh").write_text((self.source / "smoke.sh").read_text())
         mock_bin = self.root / "bin"
         mock_bin.mkdir()
+        # Model the target volume independently of the test runner's /tmp.
+        df = mock_bin / "df"
+        df.write_text("""#!/bin/sh
+echo 'Filesystem 1024-blocks Used Available Capacity Mounted'
+echo "test 10485760 0 $DEPLOY_TEST_FREE_KIB 0% /"
+""")
+        df.chmod(0o700)
         docker = mock_bin / "docker"
         docker.write_text("""#!/usr/bin/env python3
 import json, os, sys
@@ -51,11 +58,17 @@ if 'exec' in args and any('/api/v1/baths' in arg for arg in args):
 """)
         docker.chmod(0o700)
         curl = mock_bin / "curl"
-        curl.write_text("#!/bin/sh\nexit 0\n")
+        curl.write_text("""#!/bin/sh
+case "$*" in
+    *"/__missing_frontend_route__"*)
+        if [ "$DEPLOY_TEST_FAIL" = "routing" ]; then echo 200; else echo 404; fi ;;
+    *"--write-out"*) echo 200 ;;
+esac
+""")
         curl.chmod(0o700)
         self.log = self.root / "calls.jsonl"
         self.env = {**os.environ, "PATH": str(mock_bin) + os.pathsep + os.environ["PATH"],
-                    "DEPLOY_TEST_LOG": str(self.log)}
+                    "DEPLOY_TEST_LOG": str(self.log), "DEPLOY_TEST_FREE_KIB": str(5 * 1024 * 1024)}
 
     def previous(self):
         old = self.root / "releases" / self.old
@@ -88,6 +101,22 @@ if 'exec' in args and any('/api/v1/baths' in arg for arg in args):
         self.assertLess(checkpoint, migration)
         self.assertEqual((self.root / "previous").resolve().name, self.old)
         self.assertEqual((self.root / "current").resolve().name, self.new)
+
+    def test_low_disk_space_preserves_running_release(self):
+        self.previous()
+        self.env["DEPLOY_TEST_FREE_KIB"] = str(5 * 1024 * 1024 - 1)
+        result, calls = self.run_release()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Need at least 5 GiB", result.stderr)
+        self.assertFalse(any("stop" in call or "run" in call for call in calls))
+        self.assertEqual((self.root / "current").resolve().name, self.old)
+
+    def test_unknown_frontend_route_must_return_404(self):
+        self.previous()
+        result, _ = self.run_release("routing")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Expected HTTP 404", result.stderr)
+        self.assertEqual((self.root / "current").resolve().name, self.old)
 
     def test_pull_failure_does_not_stop_running_services(self):
         self.previous()
