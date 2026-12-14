@@ -257,6 +257,9 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		labels = append(labels, r.Label)
 	}
 	resourceTitle := "Места: "
+	if q.Mode == "info" {
+		resourceTitle = "Без выбора места"
+	}
 	if q.Mode == "sauna" {
 		resourceTitle = "Сауна целиком: "
 	}

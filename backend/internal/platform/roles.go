@@ -33,7 +33,13 @@ func canUseOperation(role, method, pattern string) bool {
 		return true
 	case "GET reports/sales", "GET reports/daily", "GET reports/period", "GET reports/orders", "GET reports/snapshots", "GET reports/snapshots/{snapshotID}", "POST reports/snapshots":
 		return role == "accountant"
-	case "POST tickets/verify", "POST cashier/holds", "GET cashier/holds", "GET cashier/holds/{orderID}", "POST cashier/holds/{orderID}/release", "POST cashier/holds/{orderID}/confirm":
+	case "GET cashier/shifts/{shiftID}/sales", "GET cashier/shifts", "GET cashier/shifts/{shiftID}":
+		return role == "accountant" || role == "cashier"
+	case "GET walkins/{infoID}", "GET visits":
+		return role == "manager" || role == "cashier"
+	case "PUT walkins/{infoID}":
+		return role == "manager"
+	case "POST cashier/shifts", "POST cashier/shifts/{shiftID}/close", "POST tickets/visit", "POST walkins/{infoID}/sales", "POST tickets/verify", "POST cashier/holds", "GET cashier/holds", "GET cashier/holds/{orderID}", "POST cashier/holds/{orderID}/release", "POST cashier/holds/{orderID}/confirm":
 		return role == "cashier"
 	case "GET departments/{departmentID}/occupancy", "GET schedules/{departmentID}":
 		return role == "cashier" || role == "manager"

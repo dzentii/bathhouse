@@ -89,10 +89,23 @@ func TestCashierRolesAndSale(t *testing.T) {
 	confirm["expected_amount_kopecks"] = price.Amount + 1
 	s.call("POST", path+"/confirm", cashier, "", confirm, 409, nil)
 	confirm["expected_amount_kopecks"] = price.Amount
+	s.call("POST", path+"/confirm", cashier, "", confirm, 409, nil)
+	var shift shiftView
+	s.call("POST", shifts, cashier, "", map[string]any{"bath_id": d.BathID, "opening_kopecks": 500}, 201, &shift)
+	s.call("GET", shifts+"/"+shift.ID, accountant, "", nil, 200, nil)
+	s.call("POST", shifts+"/"+shift.ID+"/close", accountant, "", map[string]any{}, 403, nil)
+	confirm["shift_id"] = shift.ID
 	key = uuid.NewString()
 	s.call("POST", path+"/confirm", cashier, key, confirm, 200, &again)
 	require.Equal(t, "confirmed", again.Status)
 	require.Equal(t, "cash", again.Tender)
+	s.call("GET", shifts+"/"+shift.ID, cashier, "", nil, 200, &shift)
+	require.Equal(t, price.Amount+500, shift.Expected)
+	closeShift := map[string]any{"version": shift.Version, "actual_kopecks": shift.Expected}
+	s.call("POST", shifts+"/"+shift.ID+"/close", s.admin, "", closeShift, 400, nil)
+	closeShift["comment"] = "Проверка закрытия владельцем"
+	s.call("POST", shifts+"/"+shift.ID+"/close", s.admin, "", closeShift, 200, nil)
+
 	require.NotEmpty(t, again.TicketURL)
 	ticket, err := url.Parse(again.TicketURL)
 	require.NoError(t, err)

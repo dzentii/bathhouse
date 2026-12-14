@@ -245,3 +245,18 @@ func (s *Service) cachedPage(r *http.Request, key string, limit, offset int, loa
 	}
 	return json.Marshal(value)
 }
+
+// Bypass the public cache for an immediate sale, including a bath just archived.
+func (s *Service) walkinDepartment(w http.ResponseWriter, r *http.Request) {
+	var d platform.CatalogDepartment
+	err := s.DB.QueryRow(r.Context(), `SELECT d.id,d.bath_id,b.name,b.address,d.name,d.mode,d.version,d.active AND b.active
+ FROM departments d JOIN baths b ON b.id=d.bath_id WHERE d.id=$1 AND d.mode='info' AND d.sync_status='ready'`, chi.URLParam(r, "departmentID")).Scan(&d.ID, &d.BathID, &d.BathName, &d.BathAddress, &d.Name, &d.Mode, &d.Version, &d.Active)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = platform.Err(404, "not_found", "Отделение не найдено")
+	}
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	platform.JSON(w, 200, d)
+}

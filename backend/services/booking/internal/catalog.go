@@ -100,14 +100,14 @@ func (s *Service) applyCatalog(ctx context.Context, e platform.Event) error {
 		return err
 	}
 	ack := platform.CatalogApplied{DepartmentID: v.ID, Version: v.Version}
-	d, lookupErr := department(ctx, tx, v.ID, true)
+	d, lookupErr := loadDepartment(ctx, tx, v.ID, true, true)
 	var apiErr *platform.APIError
 	missing := errors.As(lookupErr, &apiErr) && apiErr.Status == 404
 	if lookupErr != nil && !missing {
 		return lookupErr
 	}
 	switch {
-	case v.Mode == "info":
+	case v.Mode == "info" && (missing || d.Mode != "info"):
 		if !missing {
 			ack.Error = "Нельзя изменить способ посещения действующего онлайн-отделения"
 		}

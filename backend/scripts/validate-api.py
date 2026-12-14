@@ -151,6 +151,34 @@ employee = call('POST', '/api/v1/admin/employees', body={'username': username, '
 call('GET', '/api/v1/admin/employees/' + employee['id'], '/api/v1/admin/employees/{employeeID}', token=admin)
 employee_session = call('POST', '/api/v1/admin/sessions', body={'username': username, 'password': password}, want=201)
 employee_token = employee_session['access_token']
+shifts = '/api/v1/admin/cashier/shifts'
+shift = call('POST', shifts, body={'bath_id': 1, 'opening_kopecks': 0}, token=employee_token, want=201)
+call('GET', shifts + '?status=open', token=employee_token)
+cashier = '/api/v1/admin/cashier/holds'
+cash_selection = public_free_selection()
+cash_amount = call('POST', '/api/v1/quotes', body=cash_selection)['amount_kopecks']
+for operation in ('release', 'confirm'):
+    cash = call('POST', cashier, body={'selection': cash_selection, 'buyer': {'name': 'Проверка кассы', 'phone': '+79000000043'},
+                'expected_amount_kopecks': cash_amount}, token=employee_token, want=201)
+    call('GET', cashier, token=employee_token)
+    cash_path = cashier + '/' + cash['id']
+    template = cashier + '/{orderID}'
+    call('GET', cash_path, template, token=employee_token)
+    payload = {'version': cash['version']}
+    if operation == 'confirm':
+        payload.update(shift_id=shift['id'], test_tender='card', expected_amount_kopecks=cash_amount)
+    call('POST', cash_path + '/' + operation, template + '/' + operation, body=payload, token=employee_token)
+shift_path = shifts + '/' + shift['id']
+shift_template = shifts + '/{shiftID}'
+shift = call('GET', shift_path, shift_template, token=employee_token)
+sales = call('GET', shift_path + '/sales', shift_template + '/sales', token=employee_token)
+assert shift['card_kopecks'] == cash_amount and len(sales['items']) == 1
+call('POST', shift_path + '/close', shift_template + '/close', body={'version': shift['version'], 'actual_kopecks': 0}, token=employee_token)
+call('GET', '/api/v1/admin/operations?bath_id=1', token=admin)
+assert call('GET', cash_path.replace('/cashier/holds/', '/orders/') + '/settlement',
+            '/api/v1/admin/orders/{orderID}/settlement', token=admin)['recorded_kopecks'] == cash_amount
+call('POST', '/api/v1/admin/orders/' + cash['id'] + '/recover', '/api/v1/admin/orders/{orderID}/recover',
+     body={'version': cash['version'], 'reason': 'Подтверждённое место нельзя освободить'}, token=admin, want=409)
 call('PUT', '/api/v1/admin/me/password', body={'current_password': password, 'new_password': str(uuid.uuid4())}, token=employee_token)
 profile = call('GET', '/api/v1/admin/me', token=employee_token)
 call('DELETE', '/api/v1/admin/sessions/' + profile['session_id'], '/api/v1/admin/sessions/{sessionID}', token=employee_token, want=204)
@@ -202,20 +230,6 @@ reviewed = call('POST', f'/api/v1/admin/orders/{oid}/cancellation-review', '/api
 assert reviewed['ticket_url'] == order['ticket_url']
 call('POST', f'/api/v1/admin/orders/{oid}/notes', '/api/v1/admin/orders/{orderID}/notes',
      body={'text': 'Проверка истории'}, token=admin, want=201)
-cashier = '/api/v1/admin/cashier/holds'
-cash_selection = public_free_selection()
-cash_amount = call('POST', '/api/v1/quotes', body=cash_selection)['amount_kopecks']
-for operation in ('release', 'confirm'):
-    cash = call('POST', cashier, body={'selection': cash_selection, 'buyer': {'name': 'Проверка кассы', 'phone': '+79000000043'},
-                'expected_amount_kopecks': cash_amount}, token=admin, want=201)
-    call('GET', cashier, token=admin)
-    cash_path = cashier + '/' + cash['id']
-    template = cashier + '/{orderID}'
-    call('GET', cash_path, template, token=admin)
-    payload = {'version': cash['version']}
-    if operation == 'confirm':
-        payload.update(test_tender='card', expected_amount_kopecks=cash_amount)
-    call('POST', cash_path + '/' + operation, template + '/' + operation, body=payload, token=admin)
 staff_selection = public_free_selection()
 staff_price = call('POST', '/api/v1/quotes', body=staff_selection)
 window = {k: staff_selection[k] for k in ('department_id', 'resource_ids', 'starts_at', 'ends_at')}
@@ -278,7 +292,7 @@ setup['resources'] = [{'label': '1', 'x': 20, 'y': 20}]
 department = call('POST', f'/api/v1/admin/baths/{bid}/departments', '/api/v1/admin/baths/{bathID}/departments', body={'name': 'Проверка отделения', 'mode': 'session', 'active': True, 'booking_setup': setup}, token=admin, want=202)
 did = department['id']
 
-def wait_department():
+def wait_department(did=did):
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         item = call('GET', '/api/v1/admin/departments/' + did, '/api/v1/admin/departments/{departmentID}', token=admin)
@@ -322,6 +336,27 @@ call('GET', editor + '/versions/' + str(versions['items'][0]['version']), editor
 call('GET', f'/api/v1/departments/{did}/resources', '/api/v1/departments/{departmentID}/resources')
 call('GET', f'/api/v1/admin/departments/{did}/history', '/api/v1/admin/departments/{departmentID}/history', token=admin)
 bath = call('GET', f'/api/v1/admin/baths/{bid}', '/api/v1/admin/baths/{bathID}', token=admin)
+walk_dep = call('POST', f'/api/v1/admin/baths/{bid}/departments', '/api/v1/admin/baths/{bathID}/departments',
+                body={'name': 'Без мест', 'mode': 'info', 'active': True}, token=admin, want=202)
+wait_department(walk_dep['id'])
+walk = '/api/v1/admin/walkins/' + walk_dep['id']
+walk_template = '/api/v1/admin/walkins/{infoID}'
+assert not call('GET', walk, walk_template, token=admin)['policy']['enabled']
+policy = call('PUT', walk, walk_template, body={'version': 0, 'capacity': 1, 'duration_minutes': 60,
+              'unit_kopecks': 15000, 'enabled': True}, token=admin)
+shift = call('POST', shifts, body={'bath_id': bid, 'opening_kopecks': 0}, token=admin, want=201)
+sale = call('POST', walk + '/sales', walk_template + '/sales', body={'shift_id': shift['id'], 'version': policy['version'],
+            'test_tender': 'cash', 'guests': [{'age': 30, 'count': 1}], 'expected_amount_kopecks': 15000}, token=admin, want=201)
+walk_ticket = urllib.parse.urlsplit(sale['ticket_url']).path
+code = call('GET', walk_ticket, '/api/v1/tickets/{token}')['verification_code']
+call('GET', walk_ticket + '/pdf', '/api/v1/tickets/{token}/pdf')
+call('POST', '/api/v1/admin/tickets/visit', body={'code': code, 'bath_id': bid, 'action': 'enter'}, token=admin)
+assert call('GET', f'/api/v1/admin/visits?bath_id={bid}&status=inside', token=admin)['items'][0]['order_id'] == sale['id']
+call('POST', '/api/v1/admin/orders/' + sale['id'] + '/manual-exit', '/api/v1/admin/orders/{orderID}/manual-exit',
+     body={'action': 'exit', 'bath_id': bid, 'reason': 'Проверка выхода'}, token=admin)
+current = call('GET', shifts + '/' + shift['id'], shift_template, token=admin)
+call('POST', shifts + '/' + shift['id'] + '/close', shift_template + '/close',
+     body={'version': current['version'], 'actual_kopecks': 15000}, token=admin)
 call('PATCH', f'/api/v1/admin/baths/{bid}', '/api/v1/admin/baths/{bathID}', body={'version': bath['version'], 'active': False}, token=admin, want=202)
 wait_department()
 call('DELETE', '/api/v1/admin/sessions/current', token=admin, want=204)

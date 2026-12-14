@@ -63,6 +63,7 @@ func (s *Service) confirmCash(w http.ResponseWriter, r *http.Request) { s.finish
 func (s *Service) releaseCash(w http.ResponseWriter, r *http.Request) { s.finishCash(w, r, false) }
 func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm bool) {
 	var in struct {
+		Shift   string `json:"shift_id,omitempty"`
 		Version int64  `json:"version" validate:"min=1"`
 		Tender  string `json:"test_tender" validate:"omitempty,oneof=cash card"`
 		Amount  int64  `json:"expected_amount_kopecks" validate:"min=0"`
@@ -71,13 +72,13 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm boo
 		platform.Fail(w, err)
 		return
 	}
-	if confirm != (in.Tender != "") || confirm != (in.Amount > 0) {
+	if !confirm && in.Shift != "" || confirm != (in.Tender != "") || confirm != (in.Amount > 0) {
 		platform.Fail(w, platform.Bad("Тестовый способ расчёта и сумма нужны только для подтверждения"))
 		return
 	}
 	ctx := r.Context()
 	a := platform.CurrentAdmin(ctx)
-	tx, _, o, err := s.lockedOrder(ctx, chi.URLParam(r, "orderID"), "", true)
+	tx, d, o, err := s.lockedOrder(ctx, chi.URLParam(r, "orderID"), "", true)
 	if err != nil {
 		platform.Fail(w, err)
 		return
@@ -112,11 +113,16 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm boo
 		}
 		action = "order.cashier_confirmed"
 		details["test_tender"] = in.Tender
+		details["shift_id"] = in.Shift
 		details["amount_kopecks"] = o.Amount
+		if err = registerSale(ctx, tx, in.Shift, d.BathID); err != nil {
+			platform.Fail(w, err)
+			return
+		}
 		ticket := capability(o.ID, s.Config.TicketKey, "ticket")
-		tag, e := tx.Exec(ctx, `UPDATE orders SET status='confirmed',version=version+1,confirmed_at=clock_timestamp(),test_tender=$2,ticket_hash=$3,
+		tag, e := tx.Exec(ctx, `UPDATE orders SET status='confirmed',version=version+1,confirmed_at=clock_timestamp(),test_tender=$2,ticket_hash=$3,shift_id=$4,
  ticket_expires_at=ends_at+interval '30 days',access_expires_at=ends_at+interval '30 days',contact_purge_at=ends_at+interval '30 days'
- WHERE id=$1 AND status='held' AND expires_at>clock_timestamp()`, o.ID, in.Tender, platform.Hash(ticket))
+ WHERE id=$1 AND status='held' AND expires_at>clock_timestamp()`, o.ID, in.Tender, platform.Hash(ticket), in.Shift)
 		if e != nil {
 			platform.Fail(w, e)
 			return

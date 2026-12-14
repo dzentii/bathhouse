@@ -52,15 +52,20 @@ def call(method, path, body=None, token=None, binary=False):
 
 
 def checkout(department):
-    date = (dt.datetime.now(ZoneInfo('Asia/Yekaterinburg')) + dt.timedelta(days=1)).date().isoformat()
-    availability = call('GET', f'/api/v1/departments/{department}/availability?date={date}')
+    today = dt.datetime.now(ZoneInfo('Asia/Yekaterinburg')).date()
     selection = None
-    for slot in availability['items']:
-        free = [r for r in slot['resources'] if r['state'] == 'free']
-        if free:
-            selection = {'department_id': department, 'resource_ids': [free[0]['id']],
-                         'starts_at': slot['starts_at'], 'ends_at': slot['ends_at'],
-                         'guests': [{'category': 'adult', 'count': 1}]}
+    # A fully booked day is a valid response on a reused QA database.
+    for day in range(1, 8):
+        date = (today + dt.timedelta(days=day)).isoformat()
+        availability = call('GET', f'/api/v1/departments/{department}/availability?date={date}')
+        for slot in availability['items']:
+            free = next((r for r in slot['resources'] if r['state'] == 'free'), None)
+            if free:
+                selection = {'department_id': department, 'resource_ids': [free['id']],
+                             'starts_at': slot['starts_at'], 'ends_at': slot['ends_at'],
+                             'guests': [{'category': 'adult', 'count': 1}]}
+                break
+        if selection:
             break
     if selection is None:
         raise RuntimeError('No free future session in isolated test data')

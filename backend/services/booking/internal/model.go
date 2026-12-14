@@ -123,6 +123,7 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	ShiftID               *string         `json:"shift_id,omitempty"`
 	PaymentLinkStatus     string          `json:"payment_link_status,omitempty"`
 	CancellationRequested *time.Time      `json:"cancellation_requested_at,omitempty"`
 	CancellationReviewed  *time.Time      `json:"cancellation_reviewed_at,omitempty"`

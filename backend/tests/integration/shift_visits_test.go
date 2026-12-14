@@ -1,0 +1,137 @@
+package integration
+
+import (
+	"context"
+	"fmt"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"net/url"
+	"testing"
+)
+
+const shifts = "/api/v1/admin/cashier/shifts"
+
+type shiftView struct {
+	ID         string
+	Version    int
+	Expected   int64  `json:"expected_kopecks"`
+	Card       int64  `json:"card_kopecks"`
+	Difference *int64 `json:"difference_kopecks"`
+}
+
+func TestWalkinShift(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	d := reviewDepartment(s, "session")
+	var info managedDepartment
+	s.call("POST", fmt.Sprintf("/api/v1/admin/baths/%d/departments", d.BathID), s.admin, "", map[string]any{"name": "Без мест", "mode": "info", "active": true}, 202, &info)
+	s.waitDepartment(info.ID)
+	path := "/api/v1/admin/walkins/" + info.ID
+	s.call("GET", path, s.admin, "", nil, 200, nil)
+	policy := map[string]any{"version": 0, "unit_kopecks": 10000, "duration_minutes": 60, "enabled": true, "capacity": 2}
+	s.call("PUT", path, s.admin, "", policy, 200, nil)
+	s.call("PUT", path, s.admin, "", policy, 409, nil)
+	s.call("GET", "/api/v1/departments/"+info.ID+"/resources", "", "", nil, 404, nil)
+	input := map[string]any{"bath_id": d.BathID, "opening_kopecks": 500}
+	var shift shiftView
+	key := uuid.NewString()
+	s.call("POST", shifts, s.admin, key, input, 201, &shift)
+	s.call("POST", shifts, s.admin, key, input, 201, nil)
+	s.call("POST", shifts, s.admin, "", input, 409, nil)
+	s.call("GET", shifts+"?status=open", s.admin, "", nil, 200, nil)
+	sale := map[string]any{"shift_id": shift.ID, "version": 1, "test_tender": "card", "guests": []map[string]int{{"age": 30, "count": 2}}, "expected_amount_kopecks": 20000}
+	var o, again staffOrderView
+	k := uuid.NewString()
+	type outcome struct {
+		code int
+		key  string
+		err  error
+	}
+	start := make(chan struct{})
+	done := make(chan outcome, 8)
+	for range 8 {
+		go func() {
+			<-start
+			attempt := uuid.NewString()
+			code, _, err := s.raw("POST", path+"/sales", s.admin, attempt, sale)
+			done <- outcome{code, attempt, err}
+		}()
+	}
+	close(start)
+	winners := 0
+	for range 8 {
+		result := <-done
+		require.NoError(t, result.err)
+		if result.code == 201 {
+			winners++
+			k = result.key
+		} else {
+			require.Equal(t, 409, result.code)
+		}
+	}
+	require.Equal(t, 1, winners)
+	s.call("POST", path+"/sales", s.admin, k, sale, 201, &o)
+	s.call("POST", path+"/sales", s.admin, k, sale, 201, &again)
+	require.Equal(t, o.ID, again.ID)
+	require.Empty(t, o.Selection.ResourceIDs)
+	s.call("POST", path+"/sales", s.admin, "", sale, 409, nil)
+	s.call("GET", "/api/v1/admin/orders/"+o.ID, s.admin, "", nil, 200, nil)
+	ticket, e := url.Parse(o.TicketURL)
+	require.NoError(t, e)
+	var pass struct {
+		Code string `json:"verification_code"`
+	}
+	s.call("GET", ticket.Path, "", "", nil, 200, &pass)
+	const visit = "/api/v1/admin/tickets/visit"
+	scan := map[string]any{"code": pass.Code, "bath_id": 1, "action": "enter"}
+	s.call("POST", visit, s.admin, "", scan, 404, nil)
+	scan["bath_id"] = d.BathID
+	key = uuid.NewString()
+	s.call("POST", visit, s.admin, key, scan, 200, nil)
+	s.call("POST", visit, s.admin, key, scan, 200, nil)
+	s.call("POST", visit, s.admin, "", scan, 409, nil)
+	s.call("GET", "/api/v1/admin/visits?status=inside", s.admin, "", nil, 200, nil)
+	var summary struct{ Items []struct{ Inside int } }
+	s.call("GET", fmt.Sprintf("/api/v1/admin/operations?bath_id=%d", d.BathID), s.admin, "", nil, 200, &summary)
+	require.Len(t, summary.Items, 1)
+	require.Equal(t, 1, summary.Items[0].Inside)
+	scan["action"] = "exit"
+	s.call("POST", visit, s.admin, "", scan, 200, nil)
+	s.call("POST", visit, s.admin, "", scan, 409, nil)
+	scan["action"] = "enter"
+	s.call("POST", visit, s.admin, "", scan, 409, nil)
+	closeBody := map[string]any{"version": shift.Version, "actual_kopecks": 400}
+	end := shifts + "/" + shift.ID + "/close"
+	s.call("POST", end, s.admin, "", closeBody, 409, nil)
+	s.call("GET", shifts+"/"+shift.ID, s.admin, "", nil, 200, &shift)
+	require.EqualValues(t, 500, shift.Expected)
+	require.EqualValues(t, 20000, shift.Card)
+	closeBody["version"] = shift.Version
+	s.call("POST", end, s.admin, "", closeBody, 400, nil)
+	closeBody["comment"] = "Пересчёт"
+	key = uuid.NewString()
+	s.call("POST", end, s.admin, key, closeBody, 200, &shift)
+	require.NotNil(t, shift.Difference)
+	require.EqualValues(t, -100, *shift.Difference)
+	s.call("POST", end, s.admin, key, closeBody, 200, nil)
+	s.call("POST", path+"/sales", s.admin, "", sale, 409, nil)
+}
+func TestHoldRecovery(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	d := reviewDepartment(s, "session")
+	c := s.create(s.find(d.ID, 1))
+	s.hold(c)
+	path := "/api/v1/admin/orders/" + c.Order.ID
+	var o staffOrderView
+	s.call("GET", path, s.admin, "", nil, 200, &o)
+	b := map[string]any{"version": o.Version, "reason": "Проверка"}
+	s.call("POST", path+"/recover", s.admin, "", b, 409, nil)
+	_, err := s.db.Exec(context.Background(), "UPDATE orders SET held_at=now()-interval '3 minutes',expires_at=now()-interval '2 minutes' WHERE id=$1", o.ID)
+	require.NoError(t, err)
+	k := uuid.NewString()
+	s.call("POST", path+"/recover", s.admin, k, b, 200, nil)
+	s.call("POST", path+"/recover", s.admin, k, b, 200, nil)
+	s.call("GET", path, s.admin, "", nil, 200, &o)
+	require.Equal(t, "expired", o.Status)
+}

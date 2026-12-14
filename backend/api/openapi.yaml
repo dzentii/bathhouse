@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.14.0
+  version: 1.15.0
   description: 'Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
     суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, accountant — бухгалтер),
     история, предпросмотры, PDF. Владелец управляет доступом администратора по баням через bath_ids. Списки фильтруются до пагинации, прямые обращения к чужим объектам возвращают 404. Создание новой бани и общий журнал требуют доступа ко всем баням.
@@ -6384,6 +6384,358 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/shifts:
+    get:
+      operationId: get__api_v1_admin_cashier_shifts
+      summary: Смены в доступных банях, кассиру только собственные
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: bath_id, in: query, required: false, schema: {type: integer, minimum: 1}}
+      - {name: status, in: query, required: false, schema: {type: string, enum: [open, closed]}}
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 10000}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShiftPage'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: post__api_v1_admin_cashier_shifts
+      summary: Открыть личную тестовую смену в бане
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ShiftOpen'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Shift'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/shifts/{shiftID}:
+    get:
+      operationId: get__api_v1_admin_cashier_shifts_shiftID
+      summary: Прочитать актуальные итоги смены
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: shiftID, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Shift'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/shifts/{shiftID}/sales:
+    get:
+      operationId: get__api_v1_admin_cashier_shifts_shiftID_sales
+      summary: Продажи смены без контактов
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: shiftID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 10000}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ShiftSales'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/shifts/{shiftID}/close:
+    post:
+      operationId: post__api_v1_admin_cashier_shifts_shiftID_close
+      summary: Закрыть смену после сверки наличных
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Укажите комментарий при расхождении. Владелец может закрыть чужую смену с обязательным комментарием. Версия меняется после каждой продажи.
+      parameters:
+      - {name: shiftID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ShiftClose'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Shift'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/walkins/{infoID}:
+    get:
+      operationId: get__api_v1_admin_walkins_infoID
+      summary: Проверить занятость отделения без мест
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: infoID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WalkStatus'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    put:
+      operationId: put__api_v1_admin_walkins_infoID
+      summary: Задать единый тестовый тариф для отделения info
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        При первом сохранении версия 0. Продажа без предварительного резервирования. Для всех гостей действует одна цена.
+      parameters:
+      - {name: infoID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WalkSetup'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WalkPolicy'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/walkins/{infoID}/sales:
+    post:
+      operationId: post__api_v1_admin_walkins_infoID_sales
+      summary: Продать тестовый билет без места на текущий момент
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: infoID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WalkSale'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/tickets/visit:
+    post:
+      operationId: post__api_v1_admin_tickets_visit
+      summary: Записать тестовый вход или выход всей группы
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Один вход в пределах оплаченного интервала. Выход возможен после окончания. Доплата автоматически не начисляется.
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ScanVisit'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TestVisit'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/manual-exit:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_manual_exit
+      summary: Отметить выход без кода с указанием причины
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManualExit'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TestVisit'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/visits:
+    get:
+      operationId: get__api_v1_admin_visits
+      summary: Тестовые посещения в назначенных банях
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: bath_id, in: query, required: false, schema: {type: integer, minimum: 1}}
+      - {name: department_id, in: query, required: false, schema: {type: string}}
+      - {name: status, in: query, required: false, schema: {type: string, enum: [inside, exited]}}
+      - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, required: false, schema: {type: integer, minimum: 0, maximum: 10000}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/VisitPage'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/operations:
+    get:
+      operationId: get__api_v1_admin_operations
+      summary: Сводка расхождений и посещений по баням в заказах
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: bath_id, in: query, required: false, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OperationsSummary'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/recover:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_recover
+      summary: Завершить просроченное удержание без принятой оплаты
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RecoveryInput'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecoveredOrder'}
+        '409':
+          description: Заказ нельзя завершить вручную
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/settlement:
+    get:
+      operationId: get__api_v1_admin_orders_orderID_settlement
+      summary: Проверить зарегистрированную сумму без денежных операций
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Settlement'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/cashier/holds:
     get:
       operationId: get__api_v1_admin_cashier_holds
@@ -7919,6 +8271,517 @@ components:
               method: {type: string, enum: [web, cash, card]}
               count: {type: integer}
               amount_kopecks: {type: integer}
+    WalkSelection:
+      type: object
+      properties:
+        department_id:
+          type: string
+        resource_ids:
+          type: array
+          maxItems: 0
+          uniqueItems: true
+          items:
+            type: string
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        guests:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Guest'
+      required:
+      - department_id
+      - resource_ids
+      - starts_at
+      - ends_at
+      - guests
+      additionalProperties: false
+    ShiftOpen:
+      type: object
+      additionalProperties: false
+      required:
+      - bath_id
+      - opening_kopecks
+      properties:
+        bath_id:
+          type: integer
+          minimum: 1
+        opening_kopecks:
+          type: integer
+          minimum: 0
+          maximum: 1000000000000
+    ShiftClose:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - actual_kopecks
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        actual_kopecks:
+          type: integer
+          minimum: 0
+          maximum: 1000000000000
+        comment:
+          type: string
+          maxLength: 500
+    Shift:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - bath_id
+      - actor_id
+      - actor_name
+      - opened_at
+      - opening_kopecks
+      - closed_at
+      - closed_by
+      - actual_kopecks
+      - comment
+      - version
+      - count
+      - cash_kopecks
+      - card_kopecks
+      - expected_kopecks
+      - difference_kopecks
+      - test_mode
+      properties:
+        id:
+          type: string
+          format: uuid
+        bath_id:
+          type: integer
+          minimum: 1
+        actor_id:
+          type: string
+          format: uuid
+        actor_name:
+          type: string
+        opened_at:
+          type: string
+          format: date-time
+        opening_kopecks:
+          type: integer
+          minimum: 0
+          maximum: 1000000000000
+        closed_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        closed_by:
+          type:
+          - string
+          - 'null'
+          format: uuid
+        actual_kopecks:
+          type:
+          - integer
+          - 'null'
+        comment:
+          type: string
+        version:
+          type: integer
+          minimum: 1
+        count:
+          type: integer
+        cash_kopecks:
+          type: integer
+        card_kopecks:
+          type: integer
+        expected_kopecks:
+          type: integer
+        difference_kopecks:
+          type:
+          - integer
+          - 'null'
+        test_mode:
+          type: boolean
+          const: true
+    ShiftSale:
+      type: object
+      additionalProperties: false
+      required:
+      - order_id
+      - department_id
+      - confirmed_at
+      - test_tender
+      - amount_kopecks
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+        confirmed_at:
+          type: string
+          format: date-time
+        test_tender:
+          type: string
+          enum:
+          - cash
+          - card
+        amount_kopecks:
+          type: integer
+    ShiftPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Shift'
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+    VisitPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - limit
+      - offset
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TestVisit'
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+    ShiftSales:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - limit
+      - offset
+      - test_mode
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShiftSale'
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+        test_mode:
+          type: boolean
+          const: true
+    WalkPolicy:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - enabled
+      - unit_kopecks
+      - duration_minutes
+      - capacity
+      properties:
+        version:
+          type: integer
+          minimum: 0
+        enabled:
+          type: boolean
+        unit_kopecks:
+          type: integer
+        duration_minutes:
+          type: integer
+        capacity:
+          type: integer
+    WalkSetup:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - enabled
+      - unit_kopecks
+      - duration_minutes
+      - capacity
+      properties:
+        version:
+          type: integer
+          minimum: 0
+        enabled:
+          type: boolean
+        unit_kopecks:
+          type: integer
+          minimum: 1
+          maximum: 100000000
+        duration_minutes:
+          type: integer
+          minimum: 1
+          maximum: 1440
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 10000
+    WalkStatus:
+      type: object
+      additionalProperties: false
+      required:
+      - policy
+      - active
+      - occupied
+      - available
+      - test_mode
+      properties:
+        policy:
+          $ref: '#/components/schemas/WalkPolicy'
+        active:
+          type: boolean
+        occupied:
+          type: integer
+        available:
+          type: integer
+        test_mode:
+          type: boolean
+          const: true
+    WalkSale:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - shift_id
+      - test_tender
+      - expected_amount_kopecks
+      - guests
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        shift_id:
+          type: string
+          format: uuid
+        test_tender:
+          type: string
+          enum:
+          - cash
+          - card
+        expected_amount_kopecks:
+          type: integer
+          minimum: 1
+        guests:
+          type: array
+          items:
+            $ref: '#/components/schemas/Guest'
+          minItems: 1
+          maxItems: 100
+    TestVisit:
+      type: object
+      additionalProperties: false
+      required:
+      - order_id
+      - department_id
+      - bath_id
+      - guests
+      - entered_at
+      - exited_at
+      - scheduled_end
+      - overtime_seconds
+      - test_mode
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+        bath_id:
+          type: integer
+          minimum: 1
+        guests:
+          type: integer
+          minimum: 1
+        entered_at:
+          type: string
+          format: date-time
+        exited_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        scheduled_end:
+          type: string
+          format: date-time
+        overtime_seconds:
+          type: integer
+        test_mode:
+          type: boolean
+          const: true
+    ScanVisit:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - action
+      - bath_id
+      properties:
+        code:
+          type: string
+          maxLength: 128
+        action:
+          type: string
+          enum:
+          - enter
+          - exit
+        bath_id:
+          type: integer
+          minimum: 1
+    ManualExit:
+      type: object
+      additionalProperties: false
+      required:
+      - reason
+      - action
+      - bath_id
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 300
+        action:
+          type: string
+          enum:
+          - exit
+        bath_id:
+          type: integer
+          minimum: 1
+    RecoveryInput:
+      type: object
+      additionalProperties: false
+      required:
+      - version
+      - reason
+      properties:
+        version:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 300
+    RecoveredOrder:
+      type: object
+      additionalProperties: false
+      required:
+      - order_id
+      - status
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - expired
+    OperationCounts:
+      type: object
+      additionalProperties: false
+      required:
+      - bath_id
+      - expired_hold
+      - allocation_mismatch
+      - payment_mismatch
+      - cancellation_requested
+      - inside
+      - overdue
+      - awaiting_entry
+      - open_shifts
+      properties:
+        bath_id:
+          type: integer
+          minimum: 1
+        expired_hold:
+          type: integer
+        allocation_mismatch:
+          type: integer
+        payment_mismatch:
+          type: integer
+        cancellation_requested:
+          type: integer
+        inside:
+          type: integer
+        overdue:
+          type: integer
+        awaiting_entry:
+          type: integer
+        open_shifts:
+          type: integer
+    OperationsSummary:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - test_mode
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OperationCounts'
+        test_mode:
+          type: boolean
+          const: true
+    Settlement:
+      type: object
+      additionalProperties: false
+      required:
+      - order_id
+      - version
+      - quoted_kopecks
+      - currency
+      - test_mode
+      - refund_enabled
+      - deposit_enabled
+      - state
+      properties:
+        order_id:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          minimum: 1
+        quoted_kopecks:
+          type: integer
+        currency:
+          type: string
+          enum:
+          - RUB
+        test_mode:
+          type: boolean
+          const: true
+        refund_enabled:
+          type: boolean
+          const: false
+        deposit_enabled:
+          type: boolean
+          const: false
+        state:
+          type: string
+          enum:
+          - paid
+          - review
+          - manual_unrecorded
+          - no_sale
+        recorded_kopecks:
+          type: integer
     OperationVersion:
       type: object
       required: [version]
@@ -7977,8 +8840,9 @@ components:
     CashierConfirmation:
       type: object
       additionalProperties: false
-      required: [version, test_tender, expected_amount_kopecks]
+      required: [version, test_tender, expected_amount_kopecks, shift_id]
       properties:
+        shift_id: {type: string, format: uuid}
         version: {type: integer, minimum: 1}
         expected_amount_kopecks: {type: integer, minimum: 1}
         test_tender: {type: string, enum: [cash, card]}
@@ -8066,6 +8930,7 @@ components:
     Order:
       type: object
       properties:
+        shift_id: {type: string, format: uuid}
         payment_link_status: {type: string, enum: [pending, expired, claimed, revoked]}
         test_tender: {type: string, enum: [cash, card]}
         cancellation_requested_at: {type: string, format: date-time}
@@ -8092,7 +8957,9 @@ components:
           - released
           - expired
         selection:
-          $ref: '#/components/schemas/Selection'
+          oneOf:
+          - {$ref: '#/components/schemas/Selection'}
+          - {$ref: '#/components/schemas/WalkSelection'}
         buyer:
           oneOf:
           - $ref: '#/components/schemas/Buyer'

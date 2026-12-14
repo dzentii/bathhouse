@@ -30,8 +30,14 @@ type queryer interface {
 }
 
 func department(ctx context.Context, db queryer, id string, lock bool) (Department, error) {
+	return loadDepartment(ctx, db, id, lock, false)
+}
+func loadDepartment(ctx context.Context, db queryer, id string, lock, allowInfo bool) (Department, error) {
 	var d Department
 	sql := "SELECT id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,schedule_version,tariff_version,min_duration_minutes,duration_step_minutes,start_step_minutes,buffer_minutes,archived,catalog_version,policy_version,scheme_version,online_sales_enabled,sales_paused_until,sales_pause_reason,clock_timestamp() FROM departments WHERE id=$1"
+	if !allowInfo {
+		sql += " AND mode<>'info'"
+	}
 	if lock {
 		sql += " FOR UPDATE"
 	}
@@ -42,11 +48,11 @@ func department(ctx context.Context, db queryer, id string, lock bool) (Departme
 	return d, err
 }
 
-const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND orders.expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),'')"
+const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND orders.expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),''),shift_id::text"
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var o Order
-	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus)
+	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus, &o.ShiftID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -172,7 +178,7 @@ func (s *Service) lockedOrder(ctx context.Context, id, token string, admin bool)
 		_ = tx.Rollback(ctx)
 		return nil, Department{}, o, err
 	}
-	d, e := department(ctx, tx, o.DepartmentID, true)
+	d, e := loadDepartment(ctx, tx, o.DepartmentID, true, true)
 	if e != nil {
 		return fail(e)
 	}

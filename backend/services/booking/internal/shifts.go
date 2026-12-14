@@ -1,0 +1,247 @@
+package booking
+
+import (
+	"context"
+	"crypto/sha256"
+	"net/http"
+	"strings"
+	"time"
+
+	"banya.local/backend/internal/platform"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type cashShift struct {
+	ID         string     `json:"id"`
+	Bath       int32      `json:"bath_id"`
+	Actor      string     `json:"actor_id"`
+	Name       string     `json:"actor_name"`
+	Opened     time.Time  `json:"opened_at"`
+	Opening    int64      `json:"opening_kopecks"`
+	Closed     *time.Time `json:"closed_at"`
+	By         *string    `json:"closed_by"`
+	Actual     *int64     `json:"actual_kopecks"`
+	Comment    string     `json:"comment"`
+	Version    int64      `json:"version"`
+	Count      int64      `json:"count"`
+	Cash       int64      `json:"cash_kopecks"`
+	Card       int64      `json:"card_kopecks"`
+	Expected   int64      `json:"expected_kopecks"`
+	Difference *int64     `json:"difference_kopecks"`
+	Test       bool       `json:"test_mode"`
+}
+
+const shiftSQL = `SELECT s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
+ t.n,t.cash,t.card,s.opening_kopecks+t.cash,s.actual_kopecks-s.opening_kopecks-t.cash,true
+ FROM cash_shifts s CROSS JOIN LATERAL (
+ SELECT count(*) n,coalesce(sum(amount_kopecks) FILTER(WHERE test_tender='cash'),0)::bigint cash,
+ coalesce(sum(amount_kopecks) FILTER(WHERE test_tender='card'),0)::bigint card
+ FROM orders WHERE shift_id=s.id AND status='confirmed') t
+ WHERE (NOT $1::boolean OR s.bath_id=ANY($2::integer[])) AND ($3::text='' OR s.actor_id=NULLIF($3,'')::uuid) `
+
+func shiftScope(a platform.Admin) []any {
+	actor := ""
+	if a.Role == "cashier" {
+		actor = a.ID
+	}
+	return []any{a.RestrictedBaths(), a.BathIDs, actor}
+}
+func readShift(ctx context.Context, db queryer, id string) (cashShift, error) {
+	if uuid.Validate(id) != nil {
+		return cashShift{}, platform.Bad("Некорректный номер смены")
+	}
+	rows, err := db.Query(ctx, shiftSQL+" AND s.id=$4", append(shiftScope(platform.CurrentAdmin(ctx)), id)...)
+	if err != nil {
+		return cashShift{}, err
+	}
+	v, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[cashShift])
+	if err == pgx.ErrNoRows {
+		err = platform.Err(404, "not_found", "Смена не найдена")
+	}
+	return v, err
+}
+func (s *Service) shifts(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if id := chi.URLParam(r, "shiftID"); id != "" {
+		v, e := readShift(ctx, s.DB, id)
+		if e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		platform.JSON(w, 200, v)
+		return
+	}
+	limit, offset, e := platform.Page(r)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	q := r.URL.Query()
+	state := q.Get("status")
+	bath, e := parseReportFilters(q)
+	if e != nil || (state != "" && state != "open" && state != "closed") {
+		platform.Fail(w, platform.Bad("Проверьте баню и статус смены"))
+		return
+	}
+	rows, e := s.DB.Query(ctx, shiftSQL+` AND ($4::int IS NULL OR bath_id=$4) AND ($5::text='' OR (closed_at IS NULL)=($5='open'))
+ ORDER BY opened_at DESC,id LIMIT $6 OFFSET $7`, append(shiftScope(platform.CurrentAdmin(ctx)), bath.bathID, state, limit, offset)...)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	items, e := pgx.CollectRows(rows, pgx.RowToStructByPos[cashShift])
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset})
+}
+
+func (s *Service) mutateShift(w http.ResponseWriter, r *http.Request) {
+	var open struct {
+		Bath    int32  `json:"bath_id" validate:"min=1"`
+		Opening *int64 `json:"opening_kopecks" validate:"required,min=0,max=1000000000000"`
+	}
+	var closeInput struct {
+		Version int64  `json:"version" validate:"min=1"`
+		Actual  *int64 `json:"actual_kopecks" validate:"required,min=0,max=1000000000000"`
+		Comment string `json:"comment" validate:"max=500"`
+	}
+	ctx := r.Context()
+	a := platform.CurrentAdmin(ctx)
+	id := chi.URLParam(r, "shiftID")
+	opening := id == ""
+	if opening {
+		if e := platform.Decode(w, r, &open); e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		if !a.CanAccessBath(open.Bath) {
+			platform.Fail(w, platform.Err(404, "not_found", "Баня не найдена"))
+			return
+		}
+	} else {
+		if e := platform.Decode(w, r, &closeInput); e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		closeInput.Comment = strings.TrimSpace(closeInput.Comment)
+		if !platform.SafeText(closeInput.Comment, 0, 500, true) {
+			platform.Fail(w, platform.Bad("Некорректный комментарий"))
+			return
+		}
+		if _, e := readShift(ctx, s.DB, id); e != nil {
+			platform.Fail(w, e)
+			return
+		}
+	}
+	tx, e := s.DB.Begin(ctx)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	op, e := platform.LoadOperation(r, tx, "shift:"+a.ID, s.Config.InternalKey)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	if op.Replay(w, r) {
+		return
+	}
+	action, status := "shift.closed", 200
+	if opening {
+		action, status = "shift.opened", 201
+		// Prevent a late retry from reopening a closed shift after receipt expiry.
+		key, err := idempotency(r)
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		id = uuid.NewHash(sha256.New(), uuid.NameSpaceOID, []byte("cash-shift:"+a.ID+":"+key), 8).String()
+		tag, err := tx.Exec(ctx, `INSERT INTO cash_shifts(id,bath_id,actor_id,actor_name,opening_kopecks)
+ SELECT $1,$2,$3,$4,$5 WHERE EXISTS(SELECT FROM departments WHERE bath_id=$2 AND NOT archived) ON CONFLICT DO NOTHING`, id, open.Bath, a.ID, a.DisplayName, *open.Opening)
+		e = err
+		if e == nil && tag.RowsAffected() != 1 {
+			e = platform.Conflict("shift_unavailable", "Проверьте открытую смену и доступность отделений")
+		}
+	} else {
+		// Every sale updates this same row. Read totals in a fresh statement after waiting.
+		_, e = tx.Exec(ctx, "SELECT id FROM cash_shifts WHERE id=$1 FOR UPDATE", id)
+		if e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		current, err := readShift(ctx, tx, id)
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		if current.Closed != nil || current.Version != closeInput.Version {
+			platform.Fail(w, platform.Conflict("version_conflict", "Обновите итоги смены"))
+			return
+		}
+		if current.Actor != a.ID && a.Role != "owner" {
+			platform.Fail(w, platform.Err(403, "forbidden", "Чужую смену закрывает только владелец"))
+			return
+		}
+		if (*closeInput.Actual != current.Expected || current.Actor != a.ID) && closeInput.Comment == "" {
+			platform.Fail(w, platform.Bad("Укажите причину расхождения или закрытия чужой смены"))
+			return
+		}
+		_, e = tx.Exec(ctx, "UPDATE cash_shifts SET closed_at=clock_timestamp(),closed_by=$2,actual_kopecks=$3,comment=$4,version=version+1 WHERE id=$1", id, a.ID, *closeInput.Actual, closeInput.Comment)
+	}
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	v, e := readShift(ctx, tx, id)
+	if e == nil {
+		e = audit(ctx, tx, a, action, id, nil, v)
+	}
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	op.Commit(w, r, status, v)
+}
+
+// A stale terminal cannot post to a subsequent shift.
+func registerSale(ctx context.Context, tx pgx.Tx, id string, bath int) error {
+	if uuid.Validate(id) != nil {
+		return platform.Conflict("shift_required", "Выберите открытую смену")
+	}
+	tag, e := tx.Exec(ctx, "UPDATE cash_shifts SET version=version+1 WHERE id=$1 AND actor_id=$2 AND bath_id=$3 AND closed_at IS NULL", id, platform.CurrentAdmin(ctx).ID, bath)
+	if e == nil && tag.RowsAffected() != 1 {
+		return platform.Conflict("shift_required", "Проверьте смену, баню и кассира")
+	}
+	return e
+}
+
+func (s *Service) shiftSales(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	shift, e := readShift(ctx, s.DB, chi.URLParam(r, "shiftID"))
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	limit, offset, e := platform.Page(r)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,amount_kopecks FROM orders
+ WHERE shift_id=$1 AND status='confirmed' ORDER BY confirmed_at,id LIMIT $2 OFFSET $3`, shift.ID, limit, offset)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	items, e := pgx.CollectRows(rows, pgx.RowToMap)
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset, "test_mode": true})
+}

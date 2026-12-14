@@ -562,6 +562,7 @@ func (s *Service) auditList(w http.ResponseWriter, r *http.Request) {
  SELECT 1 FROM departments d WHERE d.bath_id=$7 AND
  (d.id=a.entity_id OR EXISTS(SELECT 1 FROM resource_blocks b WHERE b.department_id=d.id AND b.id::text=a.entity_id)
  OR EXISTS(SELECT 1 FROM orders o WHERE o.department_id=d.id AND o.id::text=a.entity_id)))
+ OR EXISTS(SELECT 1 FROM cash_shifts cs WHERE cs.id::text=a.entity_id AND cs.bath_id=$7)
  OR EXISTS(SELECT 1 FROM report_snapshots s WHERE s.id::text=a.entity_id AND $7=ANY(s.bath_ids)))
  ORDER BY a.id DESC LIMIT $1 OFFSET $2`, limit, offset, actor, action, from, until, filters.bathID)
 	if e != nil {
