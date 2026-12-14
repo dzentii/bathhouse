@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.15.0
+  version: 1.16.0
   description: 'Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
-    суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, accountant — бухгалтер),
+    суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, controller — контролёр, accountant — бухгалтер),
     история, предпросмотры, PDF. Владелец управляет доступом администратора по баням через bath_ids. Списки фильтруются до пагинации, прямые обращения к чужим объектам возвращают 404. Создание новой бани и общий журнал требуют доступа ко всем баням.
     Все PATCH требуют version и хотя бы одно изменение; при конфликте версии — 409.
     Явное active=false архивирует без удаления истории. Ограничения на клиентский IP: чтение 1200/мин, запись 300/мин,
@@ -914,7 +914,7 @@ paths:
               $ref: '#/components/schemas/OrderPatch'
   /api/v1/orders/{orderID}/hold:
     post:
-      summary: Удержать весь выбор на 10 минут и зафиксировать цену
+      summary: Удержать весь выбор до начала визита в пределах web_hold_minutes и зафиксировать цену
       operationId: post__api_v1_orders_orderID_hold
       tags:
       - Заказы
@@ -6282,7 +6282,7 @@ paths:
       - adminBearer: []
       - adminCookie: []
       description: >-
-        Удержание до 10 минут, максимум до начала визита. Не изменяет ручную бронь. Не журналируйте payment_path. После обмена используется обычная веб-оплата.
+        Удержание на web_hold_minutes (по умолчанию 10 минут), максимум до начала визита. Не изменяет ручную бронь. Не журналируйте payment_path. После обмена используется обычная веб-оплата.
       parameters:
       - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
       requestBody:
@@ -6506,6 +6506,24 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/walkins/{infoID}:
+    get:
+      operationId: get__api_v1_walkins_infoID
+      summary: Показать текущую доступность активного отделения без предпродажи
+      security: []
+      parameters:
+      - {name: infoID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WalkStatus'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/walkins/{infoID}:
     get:
       operationId: get__api_v1_admin_walkins_infoID
@@ -6529,13 +6547,13 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
     put:
       operationId: put__api_v1_admin_walkins_infoID
-      summary: Задать единый тестовый тариф для отделения info
+      summary: Задать тестовые тарифы для отделения info
       tags: [Администрирование]
       security:
       - adminBearer: []
       - adminCookie: []
       description: >-
-        При первом сохранении версия 0. Продажа без предварительного резервирования. Для всех гостей действует одна цена.
+        При первом сохранении версия 0. Продажа без предварительного резервирования. Без child_kopecks для всех гостей действует одна цена. PUT полностью заменяет параметры.
       parameters:
       - {name: infoID, in: path, required: true, schema: {type: string}}
       - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
@@ -6585,13 +6603,13 @@ paths:
   /api/v1/admin/tickets/visit:
     post:
       operationId: post__api_v1_admin_tickets_visit
-      summary: Записать тестовый вход или выход всей группы
+      summary: Записать тестовый вход или выход по билету на место или группу
       tags: [Администрирование]
       security:
       - adminBearer: []
       - adminCookie: []
       description: >-
-        Один вход в пределах оплаченного интервала. Выход возможен после окончания. Доплата автоматически не начисляется.
+        Для controller, cashier, admin, owner. Вход с entry_lead_minutes до начала, строго до окончания. Первый проход определяет формат для заказа. Общий и индивидуальные QR несовместимы. Выход возможен после окончания. Доплата автоматически не начисляется.
       parameters:
       - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
       requestBody:
@@ -6605,6 +6623,46 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/TestVisit'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/overtime:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_overtime
+      summary: Зарегистрировать тестовую доплату после выхода в своей открытой смене
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [shift_id, test_tender, expected_amount_kopecks]
+              properties:
+                shift_id: {type: string, format: uuid}
+                seat_index: {type: integer, minimum: 0, maximum: 100, default: 0}
+                test_tender: {type: string, enum: [cash, card]}
+                expected_amount_kopecks: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TestVisit'}
+        '409':
+          description: Отсутствует активная смена или доплата недоступна
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         default:
           description: Ошибка ввода, доступа, версии, занятости или сервиса
           content:
@@ -6766,7 +6824,7 @@ paths:
       - adminBearer: []
       - adminCookie: []
       description: >-
-        Срок 1–30 минут, по умолчанию 10. Удержание истекает не позднее начала визита. Учитываются доступные бани и ограничения продаж.
+        Срок 1–30 минут, по умолчанию cash_hold_minutes (5). Удержание истекает не позднее начала визита. Учитываются доступные бани и ограничения продаж.
       parameters:
       - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
       requestBody:
@@ -6795,6 +6853,119 @@ paths:
       - adminCookie: []
       parameters:
       - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/refund:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_refund
+      summary: Оформить тестовый возврат
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Для admin и owner. Укажите сумму из расчёта. Для кассового заказа нужна смена, для веб-заказа shift_id не передаётся.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefundInput'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Order'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/refund-preview:
+    post:
+      operationId: post__api_v1_admin_orders_orderID_refund_preview
+      summary: Рассчитать тестовый возврат
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Для admin и owner до начала. Без seat_indices выбираются все оставшиеся места.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RefundPreviewInput'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RefundPreview'}
+        default:
+          description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/orders/{orderID}/checkout:
+    get:
+      operationId: get__api_v1_admin_orders_orderID_checkout
+      summary: Получить расчёт ручной брони по номеру без контактов
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200':
+          description: Ручная бронь доступна для оплаты
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version, quote]
+                additionalProperties: false
+                properties:
+                  version: {type: integer, minimum: 1}
+                  quote: {$ref: '#/components/schemas/Quote'}
+        default:
+          description: Бронь недоступна
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    post:
+      operationId: post__api_v1_admin_orders_orderID_checkout
+      summary: Провести ручную бронь через кассу
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      description: >-
+        Для cashier, admin, owner. До начала, в открытой смене этой бани. Только тестовый расчёт.
+      parameters:
+      - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CashierConfirmation'}
       responses:
         '200':
           description: Успешная операция
@@ -7074,7 +7245,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/LayoutAction'}
+            schema: {$ref: '#/components/schemas/LayoutPublication'}
       responses:
         '200':
           description: Успешная операция
@@ -7993,6 +8164,23 @@ components:
     BookingConfig:
       type: object
       properties:
+        layout_publish_at: {type: string, format: date-time}
+        sauna_deposit_percent: {type: integer, enum: [0, 50], description: Настройка на будущее. Сейчас только полная тестовая оплата.}
+        counter_resource_ids:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          description: Активные места для сотрудников до снятия резерва. Передайте пустой список для сброса.
+          items: {type: string, minLength: 1, maxLength: 100}
+        release_before_minutes: {type: integer, minimum: 0, maximum: 1440, description: Снятие резерва до начала. Изначально 60. Ноль оставляет места сотрудникам.}
+        sauna_extra_from_age: {type: integer, minimum: 0, maximum: 18, description: Передавать в PATCH только для саун. По умолчанию от 13 лет включительно.}
+        overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
+        web_hold_minutes: {type: integer, minimum: 1, maximum: 30, description: Сайт и ссылка на оплату. Изначально 10 плюс техническая минута до начала сеанса.}
+        cash_hold_minutes: {type: integer, minimum: 1, maximum: 30, description: Касса без явного hold_minutes. Изначально 5.}
+        entry_lead_minutes: {type: integer, minimum: 0, maximum: 60, description: Минут до начала для входа. Изначально 15.}
+        advance_days: {type: integer, minimum: 1, maximum: 31, description: Календарных дней вперёд включительно или дней до открытия следующего месяца саун. Изначально 7.}
+        max_order_seats: {type: integer, minimum: 1, maximum: 100, description: Лимит мест в новом заказе. Изначально 100 при соблюдении вместимости.}
         id:
           type: string
         bath_id:
@@ -8123,6 +8311,8 @@ components:
     Quote:
       type: object
       properties:
+        overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
         department_id:
           type: string
         bath_id:
@@ -8254,6 +8444,8 @@ components:
       type: object
       required: [from, until, currency, test_mode, count, amount_kopecks, items]
       properties:
+        refunded_kopecks: {type: integer, minimum: 0}
+        net_kopecks: {type: integer}
         from: {type: string, format: date-time}
         until: {type: string, format: date-time}
         currency: {type: string, enum: [RUB]}
@@ -8266,6 +8458,7 @@ components:
             type: object
             required: [bath_id, department_id, method, count, amount_kopecks]
             properties:
+              refunded_kopecks: {type: integer, minimum: 0}
               bath_id: {type: integer}
               department_id: {type: string}
               method: {type: string, enum: [web, cash, card]}
@@ -8416,6 +8609,8 @@ components:
       - test_tender
       - amount_kopecks
       properties:
+        kind: {type: string, enum: [ticket, overtime, refund]}
+        seat_index: {type: integer, minimum: 0, maximum: 100}
         order_id:
           type: string
           format: uuid
@@ -8496,6 +8691,9 @@ components:
       - duration_minutes
       - capacity
       properties:
+        child_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: Тариф 3–7 лет. При заданном поле до трёх бесплатно и нужен взрослый. Отсутствие означает единый тариф.}
+        overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
         version:
           type: integer
           minimum: 0
@@ -8517,6 +8715,9 @@ components:
       - duration_minutes
       - capacity
       properties:
+        child_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: Тариф 3–7 лет. При заданном поле до трёх бесплатно и нужен взрослый. Отсутствие означает единый тариф.}
+        overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
         version:
           type: integer
           minimum: 0
@@ -8599,6 +8800,10 @@ components:
       - overtime_seconds
       - test_mode
       properties:
+        overtime_kopecks: {type: integer, minimum: 0, description: До выхода предварительная сумма. После выхода фиксируется.}
+        overtime_paid: {type: boolean}
+        seat_index: {type: integer, minimum: 0, maximum: 100}
+        resource_id: {type: string, description: Пустая строка для прохода всей группы. Гости без места учитываются с первым местом.}
         order_id:
           type: string
           format: uuid
@@ -8653,6 +8858,7 @@ components:
       - action
       - bath_id
       properties:
+        seat_index: {type: integer, minimum: 0, maximum: 100, description: Индекс из посещения. Ноль для общего билета.}
         reason:
           type: string
           minLength: 1
@@ -8752,6 +8958,8 @@ components:
       - deposit_enabled
       - state
       properties:
+        refunded_kopecks: {type: integer, minimum: 0}
+        net_kopecks: {type: integer}
         order_id:
           type: string
           format: uuid
@@ -8769,7 +8977,6 @@ components:
           const: true
         refund_enabled:
           type: boolean
-          const: false
         deposit_enabled:
           type: boolean
           const: false
@@ -8836,7 +9043,34 @@ components:
         selection: {$ref: '#/components/schemas/Selection'}
         buyer: {$ref: '#/components/schemas/Buyer'}
         expected_amount_kopecks: {type: integer, minimum: 1}
-        hold_minutes: {type: integer, minimum: 1, maximum: 30, default: 10}
+        hold_minutes: {type: integer, minimum: 1, maximum: 30, description: По умолчанию cash_hold_minutes}
+    RefundPreviewInput:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: integer, minimum: 1}
+        seat_indices: {type: array, maxItems: 100, uniqueItems: true, items: {type: integer, minimum: 1, maximum: 100}}
+    RefundInput:
+      type: object
+      additionalProperties: false
+      required: [version, expected_amount_kopecks]
+      properties:
+        version: {type: integer, minimum: 1}
+        seat_indices: {type: array, maxItems: 100, uniqueItems: true, items: {type: integer, minimum: 1, maximum: 100}}
+        expected_amount_kopecks: {type: integer, minimum: 1}
+        shift_id: {type: string, format: uuid}
+    RefundPreview:
+      type: object
+      required: [version, seat_indices, base_kopecks, withheld_kopecks, refund_kopecks, method, test_mode]
+      properties:
+        version: {type: integer, minimum: 1}
+        seat_indices: {type: array, maxItems: 100, uniqueItems: true, items: {type: integer, minimum: 1, maximum: 100}}
+        base_kopecks: {type: integer}
+        withheld_kopecks: {type: integer}
+        refund_kopecks: {type: integer}
+        method: {type: string, enum: [web, cash, card]}
+        test_mode: {type: boolean, const: true}
     CashierConfirmation:
       type: object
       additionalProperties: false
@@ -8930,6 +9164,9 @@ components:
     Order:
       type: object
       properties:
+        returned_seats: {type: array, items: {type: integer, minimum: 1}, uniqueItems: true}
+        processing_until: {type: string, format: date-time, description: Технический срок ожидания результата. Начинать оплату можно только до expires_at.}
+        refunded_kopecks: {type: integer, minimum: 0}
         shift_id: {type: string, format: uuid}
         payment_link_status: {type: string, enum: [pending, expired, claimed, revoked]}
         test_tender: {type: string, enum: [cash, card]}
@@ -9132,6 +9369,21 @@ components:
     Ticket:
       type: object
       properties:
+        returned_seats: {type: array, items: {type: integer, minimum: 1}, uniqueItems: true}
+        seat_passes:
+          type: array
+          description: Только для владельца билета на несколько мест одного сеанса. Выводить вместо общего QR.
+          items:
+            type: object
+            required: [seat_index, resource_id, label, verification_code]
+            properties:
+              seat_index: {type: integer, minimum: 1, maximum: 100}
+              resource_id: {type: string}
+              label: {type: string}
+              verification_code: {type: string}
+        seat_index: {type: integer, description: Индекс проверенного места с единицы. Для общего кода отсутствует.}
+        entry_opens_at: {type: string, format: date-time}
+        admission_state: {type: string, enum: [available, too_early, ended, inside, exited, other_pass_used], description: Только при проверке кода. Проверка не фиксирует посещение.}
         verification_code: {type: string, description: Код проверки тестового билета для QR. Не разрешает проход.}
         order_id:
           type: string
@@ -9288,6 +9540,7 @@ components:
       additionalProperties: false
       required: [published, draft]
       properties:
+        publish_at: {type: [string, 'null'], format: date-time}
         published: {$ref: '#/components/schemas/Layout'}
         draft:
           type: [object, 'null']
@@ -9319,8 +9572,17 @@ components:
       additionalProperties: false
       required: [version, revision]
       properties:
+        publish_at: {type: string, format: date-time}
         version: {type: integer, minimum: 1}
         revision: {type: integer, minimum: 0}
+    LayoutPublication:
+      type: object
+      additionalProperties: false
+      required: [version, revision]
+      properties:
+        version: {type: integer, minimum: 1}
+        revision: {type: integer, minimum: 1}
+        publish_on: {type: string, description: next_monday или first_free или дата YYYY-MM-DD. Без поля публикуется немедленно.}
     LayoutAction:
       type: object
       additionalProperties: false
@@ -9355,7 +9617,7 @@ components:
         width: {type: integer, minimum: 1, maximum: 1000}
         height: {type: integer, minimum: 1, maximum: 1000}
         rotation: {type: integer, minimum: 0, maximum: 359, default: 0}
-        kind: {type: string, enum: [wall, window, door, entrance, exit, plunge_pool, pool, shower, bench, column, stairs, label, other]}
+        kind: {type: string, enum: [wall, window, washing_entrance, door, entrance, exit, plunge_pool, pool, shower, bench, column, stairs, label, other]}
     Layout:
       type: object
       properties:
@@ -9772,6 +10034,7 @@ components:
           - cashier
           - manager
           - accountant
+          - controller
         active:
           type: boolean
         version:
@@ -9867,6 +10130,7 @@ components:
           - cashier
           - manager
           - accountant
+          - controller
         bath_ids:
           $ref: '#/components/schemas/EmployeeBathIDs'
           description: Отсутствие поля сохраняет прежний режим создания с доступом ко всем баням. Для нового ограниченного администратора передайте список явно.
@@ -9892,6 +10156,7 @@ components:
           - cashier
           - manager
           - accountant
+          - controller
         active:
           type: boolean
         password:
@@ -10286,6 +10551,22 @@ components:
     BookingPolicy:
       type: object
       properties:
+        sauna_deposit_percent: {type: integer, enum: [0, 50], description: Настройка на будущее. Сейчас только полная тестовая оплата.}
+        counter_resource_ids:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          description: Активные места для сотрудников до снятия резерва. Передайте пустой список для сброса.
+          items: {type: string, minLength: 1, maxLength: 100}
+        release_before_minutes: {type: integer, minimum: 0, maximum: 1440, description: Снятие резерва до начала. Изначально 60. Ноль оставляет места сотрудникам.}
+        sauna_extra_from_age: {type: integer, minimum: 0, maximum: 18, description: Передавать в PATCH только для саун. По умолчанию от 13 лет включительно.}
+        overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
+        web_hold_minutes: {type: integer, minimum: 1, maximum: 30, description: Сайт и ссылка на оплату. Изначально 10 плюс техническая минута до начала сеанса.}
+        cash_hold_minutes: {type: integer, minimum: 1, maximum: 30, description: Касса без явного hold_minutes. Изначально 5.}
+        entry_lead_minutes: {type: integer, minimum: 0, maximum: 60, description: Минут до начала для входа. Изначально 15.}
+        advance_days: {type: integer, minimum: 1, maximum: 31, description: Календарных дней вперёд включительно или дней до открытия следующего месяца саун. Изначально 7.}
+        max_order_seats: {type: integer, minimum: 1, maximum: 100, description: Лимит мест в новом заказе. Изначально 100 при соблюдении вместимости.}
         version:
           type: integer
           minimum: 1
@@ -10342,6 +10623,22 @@ components:
     PolicyPatch:
       type: object
       properties:
+        sauna_deposit_percent: {type: integer, enum: [0, 50], description: Настройка на будущее. Сейчас только полная тестовая оплата.}
+        counter_resource_ids:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          description: Активные места для сотрудников до снятия резерва. Передайте пустой список для сброса.
+          items: {type: string, minLength: 1, maxLength: 100}
+        release_before_minutes: {type: integer, minimum: 0, maximum: 1440, description: Снятие резерва до начала. Изначально 60. Ноль оставляет места сотрудникам.}
+        sauna_extra_from_age: {type: integer, minimum: 0, maximum: 18, description: Передавать в PATCH только для саун. По умолчанию от 13 лет включительно.}
+        overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
+        web_hold_minutes: {type: integer, minimum: 1, maximum: 30, description: Сайт и ссылка на оплату. Изначально 10 плюс техническая минута до начала сеанса.}
+        cash_hold_minutes: {type: integer, minimum: 1, maximum: 30, description: Касса без явного hold_minutes. Изначально 5.}
+        entry_lead_minutes: {type: integer, minimum: 0, maximum: 60, description: Минут до начала для входа. Изначально 15.}
+        advance_days: {type: integer, minimum: 1, maximum: 31, description: Календарных дней вперёд включительно или дней до открытия следующего месяца саун. Изначально 7.}
+        max_order_seats: {type: integer, minimum: 1, maximum: 100, description: Лимит мест в новом заказе. Изначально 100 при соблюдении вместимости.}
         version:
           type: integer
           minimum: 1

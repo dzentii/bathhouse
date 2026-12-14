@@ -9,7 +9,7 @@ import (
 
 func ValidStaffRole(role string) bool {
 	switch role {
-	case "owner", "admin", "manager", "cashier", "accountant":
+	case "owner", "admin", "manager", "cashier", "accountant", "controller":
 		return true
 	}
 	return false
@@ -28,6 +28,13 @@ func canUseOperation(role, method, pattern string) bool {
 	if !ok {
 		return false
 	}
+	if role == "controller" {
+		switch method + " " + path {
+		case "GET baths", "GET baths/{bathID}", "GET baths/{bathID}/departments", "GET departments/{departmentID}", "POST tickets/verify", "POST tickets/visit", "GET visits":
+			return true
+		}
+		return false
+	}
 	switch method + " " + path {
 	case "GET baths", "GET baths/{bathID}", "GET baths/{bathID}/departments", "GET departments/{departmentID}":
 		return true
@@ -39,7 +46,7 @@ func canUseOperation(role, method, pattern string) bool {
 		return role == "manager" || role == "cashier"
 	case "PUT walkins/{infoID}":
 		return role == "manager"
-	case "POST cashier/shifts", "POST cashier/shifts/{shiftID}/close", "POST tickets/visit", "POST walkins/{infoID}/sales", "POST tickets/verify", "POST cashier/holds", "GET cashier/holds", "GET cashier/holds/{orderID}", "POST cashier/holds/{orderID}/release", "POST cashier/holds/{orderID}/confirm":
+	case "GET orders/{orderID}/checkout", "POST orders/{orderID}/checkout", "POST orders/{orderID}/overtime", "POST cashier/shifts", "POST cashier/shifts/{shiftID}/close", "POST tickets/visit", "POST walkins/{infoID}/sales", "POST tickets/verify", "POST cashier/holds", "GET cashier/holds", "GET cashier/holds/{orderID}", "POST cashier/holds/{orderID}/release", "POST cashier/holds/{orderID}/confirm":
 		return role == "cashier"
 	case "GET departments/{departmentID}/occupancy", "GET schedules/{departmentID}":
 		return role == "cashier" || role == "manager"

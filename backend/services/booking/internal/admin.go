@@ -28,7 +28,7 @@ func audit(ctx context.Context, tx pgx.Tx, admin platform.Admin, action, id stri
 	return e
 }
 func (s *Service) invalidate(ctx context.Context, id string) {
-	_ = s.Redis.Del(ctx, "booking:config:v4:"+id).Err()
+	_ = s.Redis.Del(ctx, "booking:config:v5:"+id).Err()
 }
 func (s *Service) saveSchedule(w http.ResponseWriter, r *http.Request) {
 	var in struct {

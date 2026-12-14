@@ -72,7 +72,7 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 	if err != nil {
 		return Quote{}, err
 	}
-	q := Quote{DepartmentID: d.ID, BathID: d.BathID, BathName: d.BathName, BathAddress: d.BathAddress, DepartmentName: d.Name, Mode: d.Mode, StartsAt: s.StartsAt.UTC(), EndsAt: s.EndsAt.UTC(), Resources: resources, Guests: s.Guests, Gender: gender, Lines: []PriceLine{}, Currency: "RUB", ScheduleVersion: d.ScheduleVersion, TariffVersion: d.TariffVersion, Preliminary: true}
+	q := Quote{OvertimeRate: d.OvertimeRate, DepartmentID: d.ID, BathID: d.BathID, BathName: d.BathName, BathAddress: d.BathAddress, DepartmentName: d.Name, Mode: d.Mode, StartsAt: s.StartsAt.UTC(), EndsAt: s.EndsAt.UTC(), Resources: resources, Guests: s.Guests, Gender: gender, Lines: []PriceLine{}, Currency: "RUB", ScheduleVersion: d.ScheduleVersion, TariffVersion: d.TariffVersion, Preliminary: true}
 	numerator := int64(0)
 	add := func(desc string, r Tariff, minutes, count int, rate int64) {
 		if count == 0 {
@@ -84,8 +84,12 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 	}
 	if d.Mode == "sauna" {
 		billable := 0
+		threshold := 13
+		if d.ExtraFromAge != nil {
+			threshold = *d.ExtraFromAge
+		}
 		for _, g := range s.Guests {
-			if g.Age >= 13 {
+			if g.Age >= threshold {
 				billable += g.Count
 			}
 		}
@@ -104,7 +108,7 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 				return q, fmt.Errorf("non advancing tariff boundary")
 			}
 			add("Аренда сауны целиком", r, minutes, 1, r.Hourly)
-			add("Дополнительные гости от 13 лет", r, minutes, extra, r.ExtraHourly)
+			add(fmt.Sprintf("Дополнительные гости от %d лет", threshold), r, minutes, extra, r.ExtraHourly)
 			t = boundary
 		}
 	} else {

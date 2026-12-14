@@ -158,7 +158,7 @@ func (s *Service) paymentSummaries(r *http.Request, orders []Order) error {
 		if !ok {
 			return platform.Err(404, "not_found", "Заказ не найден")
 		}
-		if current.Status == "held" && current.ExpiresAt != nil && !current.ServerTime.Before(*current.ExpiresAt) {
+		if current.Status == "held" && current.ExpiresAt != nil && !current.ServerTime.Before(current.holdDeadline()) {
 			current.Status = "expired"
 		}
 		s.decorate(&current)

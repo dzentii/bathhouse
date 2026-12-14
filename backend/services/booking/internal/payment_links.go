@@ -19,10 +19,10 @@ func (s *Service) insertPaymentLink(w http.ResponseWriter, r *http.Request, op *
 	secret := platform.RandomToken()
 	var expires time.Time
 	err := tx.QueryRow(ctx, `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,
- amount_kopecks,starts_at,ends_at,held_at,expires_at)
- SELECT $1,$2,'held','',$3,$4,$5,$6,$7,$8,$9,$10,t,least($9::timestamptz,t+interval '10 minutes')
- FROM (SELECT clock_timestamp() t) timing WHERE t<$9::timestamptz RETURNING expires_at`,
-		id, d.ID, key, fingerprint, bytesJSON(sel), bytesJSON(buyer), bytesJSON(q), q.Amount, sel.StartsAt, sel.EndsAt).Scan(&expires)
+ amount_kopecks,starts_at,ends_at,held_at,pay_until,expires_at)
+ SELECT $1,$2,'held','',$3,$4,$5,$6,$7,$8,$9,$10,t,least($9::timestamptz,t+$11::int*interval '1 minute'),least($9::timestamptz,t+($11::int+1)*interval '1 minute')
+ FROM (SELECT clock_timestamp() t) timing WHERE t<$9::timestamptz RETURNING pay_until`,
+		id, d.ID, key, fingerprint, bytesJSON(sel), bytesJSON(buyer), bytesJSON(q), q.Amount, sel.StartsAt, sel.EndsAt, d.WebHoldMinutes).Scan(&expires)
 	if err == pgx.ErrNoRows {
 		err = platform.Conflict("order_inactive", "Сеанс уже начался")
 	}
@@ -87,7 +87,7 @@ func (s *Service) claimPaymentLink(w http.ResponseWriter, r *http.Request) {
 	token := platform.RandomToken()
 	var expires time.Time
 	err = tx.QueryRow(ctx, `UPDATE orders o SET access_hash=$3,version=version+1 FROM payment_links l
- WHERE o.id=$1 AND l.order_id=o.id AND l.secret_hash=$2 AND o.status='held' AND o.expires_at>clock_timestamp() AND o.access_hash=''
+ WHERE o.id=$1 AND l.order_id=o.id AND l.secret_hash=$2 AND o.status='held' AND least(o.pay_until,o.expires_at)>clock_timestamp() AND o.access_hash=''
  RETURNING o.expires_at`, id, platform.Hash(in.Secret), platform.Hash(token)).Scan(&expires)
 	if err == pgx.ErrNoRows {
 		err = missing

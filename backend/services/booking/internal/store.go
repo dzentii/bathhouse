@@ -34,25 +34,25 @@ func department(ctx context.Context, db queryer, id string, lock bool) (Departme
 }
 func loadDepartment(ctx context.Context, db queryer, id string, lock, allowInfo bool) (Department, error) {
 	var d Department
-	sql := "SELECT id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,schedule_version,tariff_version,min_duration_minutes,duration_step_minutes,start_step_minutes,buffer_minutes,archived,catalog_version,policy_version,scheme_version,online_sales_enabled,sales_paused_until,sales_pause_reason,clock_timestamp() FROM departments WHERE id=$1"
+	sql := "SELECT id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,schedule_version,tariff_version,min_duration_minutes,duration_step_minutes,start_step_minutes,buffer_minutes,archived,catalog_version,policy_version,scheme_version,online_sales_enabled,sales_paused_until,sales_pause_reason,web_hold_minutes,cash_hold_minutes,entry_lead_minutes,advance_days,max_order_seats,overtime_minutes,overtime_kopecks,counter_resource_ids,release_before_minutes,sauna_extra_from_age,sauna_deposit_percent,(SELECT publish_at FROM scheduled_layouts WHERE department_id=departments.id),(SELECT changed_ids FROM scheduled_layouts WHERE department_id=departments.id),clock_timestamp() FROM departments WHERE id=$1"
 	if !allowInfo {
 		sql += " AND mode<>'info'"
 	}
 	if lock {
 		sql += " FOR UPDATE"
 	}
-	err := db.QueryRow(ctx, sql, id).Scan(&d.ID, &d.BathID, &d.BathName, &d.BathAddress, &d.Name, &d.Mode, &d.BaseGuests, &d.MaxGuests, &d.Schedule, &d.Tariffs, &d.ScheduleVersion, &d.TariffVersion, &d.MinDurationMinutes, &d.DurationStepMinutes, &d.StartStepMinutes, &d.BufferMinutes, &d.Archived, &d.CatalogVersion, &d.PolicyVersion, &d.SchemeVersion, &d.OnlineSalesEnabled, &d.SalesPausedUntil, &d.SalesPauseReason, &d.ServerTime)
+	err := db.QueryRow(ctx, sql, id).Scan(&d.ID, &d.BathID, &d.BathName, &d.BathAddress, &d.Name, &d.Mode, &d.BaseGuests, &d.MaxGuests, &d.Schedule, &d.Tariffs, &d.ScheduleVersion, &d.TariffVersion, &d.MinDurationMinutes, &d.DurationStepMinutes, &d.StartStepMinutes, &d.BufferMinutes, &d.Archived, &d.CatalogVersion, &d.PolicyVersion, &d.SchemeVersion, &d.OnlineSalesEnabled, &d.SalesPausedUntil, &d.SalesPauseReason, &d.WebHoldMinutes, &d.CashHoldMinutes, &d.EntryLeadMinutes, &d.AdvanceDays, &d.MaxOrderSeats, &d.Minutes, &d.Rate, &d.CounterIDs, &d.ReleaseBefore, &d.ExtraFromAge, &d.DepositPercent, &d.PublishAt, &d.PendingSeats, &d.ServerTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, platform.Err(404, "not_found", "Отделение не оформляется онлайн")
 	}
 	return d, err
 }
 
-const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,expires_at,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND orders.expires_at>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),''),shift_id::text"
+const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,least(pay_until,expires_at),CASE WHEN pay_until IS NOT NULL THEN expires_at END,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND least(orders.pay_until,orders.expires_at)>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),''),shift_id::text,returned_seats,refunded_kopecks"
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var o Order
-	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus, &o.ShiftID)
+	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ProcessingUntil, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus, &o.ShiftID, &o.Returned, &o.Refunded)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -72,7 +72,7 @@ func getOrder(ctx context.Context, db queryer, id string, lock bool) (Order, err
 	return scanOrder(db.QueryRow(ctx, q, id))
 }
 func (s *Service) decorate(o *Order) {
-	if o.Status == "confirmed" && o.TicketExpiresAt != nil && o.ServerTime.Before(*o.TicketExpiresAt) {
+	if o.Status == "confirmed" && (len(o.Returned) == 0 || len(o.Returned) < len(o.Quote.Resources)) && o.TicketExpiresAt != nil && o.ServerTime.Before(*o.TicketExpiresAt) {
 		o.TicketURL = s.Config.PublicURL + "/api/v1/tickets/" + capability(o.ID, s.Config.TicketKey, "ticket")
 	}
 }
@@ -238,6 +238,11 @@ func selectedResources(ctx context.Context, db queryer, d Department, sel Select
 func buildQuote(ctx context.Context, db queryer, d Department, sel Selection, now time.Time) (Quote, error) {
 	if e := ValidateSelection(d, sel, now, true); e != nil {
 		return Quote{}, e
+	}
+	for _, id := range sel.ResourceIDs {
+		if d.pendingSeat(id, spanEnd(d, sel)) {
+			return Quote{}, platform.Conflict("layout_pending", "Для места готовится новая схема. Выберите другое место")
+		}
 	}
 	a, e := selectedResources(ctx, db, d, sel)
 	if e != nil {

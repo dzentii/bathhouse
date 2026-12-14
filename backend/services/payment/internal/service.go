@@ -130,7 +130,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	if o.Status != "held" {
+	if o.Status != "held" || o.ExpiresAt == nil || !time.Now().Before(*o.ExpiresAt) {
 		platform.Fail(w, platform.Conflict("order_inactive", "Для оплаты нужно действующее удержание"))
 		return
 	}
@@ -145,7 +145,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
 	id := uuid.NewString()
-	result, e := tx.Exec(r.Context(), "INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status) VALUES($1,$2,$3,$4,$5,$6,$7,'pending') ON CONFLICT(order_id,idempotency_hash) DO NOTHING", id, o.ID, key, hash, in.Amount, in.Currency, in.Outcome)
+	result, e := tx.Exec(r.Context(), "INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status) SELECT $1,$2,$3,$4,$5,$6,$7,'pending' WHERE clock_timestamp()<$8::timestamptz ON CONFLICT(order_id,idempotency_hash) DO NOTHING", id, o.ID, key, hash, in.Amount, in.Currency, in.Outcome, o.ExpiresAt)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -160,6 +160,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	} else {
 		a, e = scan(tx.QueryRow(r.Context(), "SELECT "+columns+" FROM attempts WHERE order_id=$1 AND idempotency_hash=$2", o.ID, key))
 		status = 200
+		if errors.Is(e, pgx.ErrNoRows) {
+			e = platform.Conflict("order_inactive", "Время оплаты истекло")
+		}
 		if e == nil && a.RequestHash != hash {
 			e = platform.Conflict("idempotency_conflict", "Ключ уже использован с другим запросом")
 		}

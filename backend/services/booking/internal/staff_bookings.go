@@ -142,7 +142,7 @@ func (s *Service) startStaffOrder(w http.ResponseWriter, r *http.Request, kind s
 	}
 	if kind == cashierHold {
 		action = "order.cashier_held"
-		minutes := 10
+		minutes := d.CashHoldMinutes
 		if in.HoldMinutes != nil {
 			minutes = *in.HoldMinutes
 		}

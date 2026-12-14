@@ -54,7 +54,7 @@ func searchFilter(in orderSearch) (string, []any, error) {
 		where += " AND o.status='held' AND o.expires_at<statement_timestamp()-interval '1 minute'"
 	case "allocation_mismatch":
 		where += ` AND (SELECT count(*) FROM allocations a WHERE a.order_id=o.id AND a.active) <>
- CASE WHEN o.status IN ('held','confirmed') THEN jsonb_array_length(o.selection->'resource_ids') ELSE 0 END`
+ CASE WHEN o.status IN ('held','confirmed') THEN jsonb_array_length(o.selection->'resource_ids')-cardinality(o.returned_seats) ELSE 0 END`
 	case "payment_mismatch":
 		where += ` AND o.booking_source='web' AND (SELECT count(*) FROM payment_decisions p WHERE p.order_id=o.id AND p.status='accepted')<>CASE WHEN o.status='confirmed' THEN 1 ELSE 0 END`
 	}

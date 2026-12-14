@@ -65,7 +65,8 @@ func (s *Service) cachedPDF(ctx context.Context, t Ticket) ([]byte, error) {
 	}
 	s.pdfOnce.Do(func() { s.pdfs = newPDFCache(s.Config.PDFCacheMiB, s.Config.PDFMaxConcurrent) })
 	cache := s.pdfs
-	if data := cache.get(t.OrderID, time.Now()); data != nil {
+	cacheKey := t.OrderID + string(bytesJSON(t.Returned))
+	if data := cache.get(cacheKey, time.Now()); data != nil {
 		return data, nil
 	}
 	select {
@@ -77,7 +78,7 @@ func (s *Service) cachedPDF(ctx context.Context, t Ticket) ([]byte, error) {
 		return nil, platform.Err(503, "pdf_busy", "Генерация билетов занята; повторите запрос")
 	}
 	// A preceding request may have filled the cache while this one was authenticating.
-	if data := cache.get(t.OrderID, time.Now()); data != nil {
+	if data := cache.get(cacheKey, time.Now()); data != nil {
 		return data, nil
 	}
 	data, err := ticketPDFContext(ctx, t)
@@ -87,6 +88,6 @@ func (s *Service) cachedPDF(ctx context.Context, t Ticket) ([]byte, error) {
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	cache.put(t.OrderID, data)
+	cache.put(cacheKey, data)
 	return data, nil
 }

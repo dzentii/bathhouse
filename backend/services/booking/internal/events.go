@@ -23,7 +23,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 		if err := json.Unmarshal(e.Data, &v); err != nil {
 			return err
 		}
-		_ = s.Redis.Del(ctx, "booking:config:v4:"+v.DepartmentID).Err()
+		_ = s.Redis.Del(ctx, "booking:config:v5:"+v.DepartmentID).Err()
 		return nil
 	}
 	if e.Type != "payment.result" {
@@ -90,7 +90,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 		decision.Reason = "staff_order"
 	case o.Status != "held":
 		decision.Reason = "order_" + o.Status
-	case o.ExpiresAt == nil || !now.Before(*o.ExpiresAt):
+	case o.ExpiresAt == nil || !now.Before(o.holdDeadline()) || (o.ProcessingUntil != nil && (e.OccurredAt.IsZero() || !e.OccurredAt.Before(*o.ExpiresAt))):
 		decision.Reason = "hold_expired"
 		if err = expireDepartment(ctx, tx, o.DepartmentID); err != nil {
 			return err

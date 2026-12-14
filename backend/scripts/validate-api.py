@@ -230,6 +230,11 @@ reviewed = call('POST', f'/api/v1/admin/orders/{oid}/cancellation-review', '/api
 assert reviewed['ticket_url'] == order['ticket_url']
 call('POST', f'/api/v1/admin/orders/{oid}/notes', '/api/v1/admin/orders/{orderID}/notes',
      body={'text': 'Проверка истории'}, token=admin, want=201)
+refund_path = f'/api/v1/admin/orders/{oid}/refund'
+refund_template = '/api/v1/admin/orders/{orderID}/refund'
+preview = call('POST', refund_path + '-preview', refund_template + '-preview', body={'version': reviewed['version']}, token=admin)
+returned = call('POST', refund_path, refund_template, body={'version': preview['version'], 'expected_amount_kopecks': preview['refund_kopecks']}, token=admin)
+assert returned['returned_seats'] == [1] and 'ticket_url' not in returned
 staff_selection = public_free_selection()
 staff_price = call('POST', '/api/v1/quotes', body=staff_selection)
 window = {k: staff_selection[k] for k in ('department_id', 'resource_ids', 'starts_at', 'ends_at')}
@@ -273,6 +278,27 @@ cancelled = call('POST', staff_path + '/cancel', '/api/v1/admin/orders/{orderID}
     'version': moved['version'], 'reason': 'Синтетическая проверка отмены',
 }, token=admin)
 assert cancelled['status'] == 'released' and cancelled['booking_source'] == 'front_desk' and 'ticket_url' not in cancelled
+staff_order = call('POST', '/api/v1/admin/orders/staff-bookings', body={
+    'selection': staff_selection, 'buyer': {'name': 'Ручная проверка API', 'phone': '+79000000043'},
+    'channel': 'front_desk', 'expected_amount_kopecks': staff_price['amount_kopecks'],
+}, token=admin, want=201)
+staff_path = '/api/v1/admin/orders/' + staff_order['id']
+desk = call('POST', shifts, body={'bath_id': 1, 'opening_kopecks': 0}, token=admin, want=201)
+checkout = call('GET', staff_path + '/checkout', '/api/v1/admin/orders/{orderID}/checkout', token=admin)
+assert checkout['version'] == staff_order['version'] and checkout['quote']['amount_kopecks'] == staff_price['amount_kopecks']
+paid = call('POST', staff_path + '/checkout', '/api/v1/admin/orders/{orderID}/checkout', token=admin,
+            body={'version': staff_order['version'], 'shift_id': desk['id'], 'test_tender': 'card', 'expected_amount_kopecks': staff_price['amount_kopecks']})
+assert paid['id'] == staff_order['id'] and paid['ticket_url']
+preview = call('POST', staff_path + '/refund-preview', refund_template + '-preview', body={'version': paid['version']}, token=admin)
+assert preview['method'] == 'card'
+returned = call('POST', staff_path + '/refund', refund_template, token=admin,
+                body={'version': paid['version'], 'shift_id': desk['id'], 'expected_amount_kopecks': preview['refund_kopecks']})
+assert returned['refunded_kopecks'] == staff_price['amount_kopecks']
+lines = call('GET', shifts + '/' + desk['id'] + '/sales', shift_template + '/sales', token=admin)['items']
+assert [item['kind'] for item in lines] == ['ticket', 'refund'] and sum(item['amount_kopecks'] for item in lines) == 0
+current = call('GET', shifts + '/' + desk['id'], shift_template, token=admin)
+call('POST', shifts + '/' + desk['id'] + '/close', shift_template + '/close',
+     body={'version': current['version'], 'actual_kopecks': 0}, token=admin)
 info_path = '/api/v1/admin/departments/b2-shower-large/info'
 info_template = '/api/v1/admin/departments/{departmentID}/info'
 info = call('GET', info_path, info_template, token=admin)
@@ -347,10 +373,13 @@ policy = call('PUT', walk, walk_template, body={'version': 0, 'capacity': 1, 'du
 shift = call('POST', shifts, body={'bath_id': bid, 'opening_kopecks': 0}, token=admin, want=201)
 sale = call('POST', walk + '/sales', walk_template + '/sales', body={'shift_id': shift['id'], 'version': policy['version'],
             'test_tender': 'cash', 'guests': [{'age': 30, 'count': 1}], 'expected_amount_kopecks': 15000}, token=admin, want=201)
+assert call('GET', '/api/v1/walkins/' + walk_dep['id'], '/api/v1/walkins/{infoID}')['available'] == 0
 walk_ticket = urllib.parse.urlsplit(sale['ticket_url']).path
 code = call('GET', walk_ticket, '/api/v1/tickets/{token}')['verification_code']
 call('GET', walk_ticket + '/pdf', '/api/v1/tickets/{token}/pdf')
 call('POST', '/api/v1/admin/tickets/visit', body={'code': code, 'bath_id': bid, 'action': 'enter'}, token=admin)
+call('POST', '/api/v1/admin/orders/' + sale['id'] + '/overtime', '/api/v1/admin/orders/{orderID}/overtime',
+     body={'shift_id': shift['id'], 'expected_amount_kopecks': 100, 'test_tender': 'cash'}, token=admin, want=409)
 assert call('GET', f'/api/v1/admin/visits?bath_id={bid}&status=inside', token=admin)['items'][0]['order_id'] == sale['id']
 call('POST', '/api/v1/admin/orders/' + sale['id'] + '/manual-exit', '/api/v1/admin/orders/{orderID}/manual-exit',
      body={'action': 'exit', 'bath_id': bid, 'reason': 'Проверка выхода'}, token=admin)

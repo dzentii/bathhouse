@@ -44,7 +44,14 @@ func (s *Service) availabilityItems(ctx context.Context, d Department, date time
 			limited = true
 			return
 		}
-		items = append(items, AvailabilityItem{sel.StartsAt, sel.EndsAt, gender, snap.states(sel.StartsAt, spanEnd(d, sel))})
+		states := snap.states(sel.StartsAt, spanEnd(d, sel))
+		reserved := d.counterReserve(sel.StartsAt, now)
+		for i, r := range states {
+			if r.State == "free" && (reserved[r.ID] || d.pendingSeat(r.ID, spanEnd(d, sel))) {
+				states[i].State = "blocked"
+			}
+		}
+		items = append(items, AvailabilityItem{sel.StartsAt, sel.EndsAt, gender, states})
 	})
 	if limited {
 		return nil, platform.Err(503, "availability_limit", "Увеличьте длительность интервала для подробной доступности")
@@ -56,13 +63,17 @@ func saleDay(d Department, date, now time.Time) bool {
 	if date.Before(dayStart(now)) {
 		return false
 	}
+	days := d.AdvanceDays
+	if days == 0 {
+		days = 7
+	}
 	if d.Mode == "session" {
-		return !date.After(dayStart(now.Add(7 * 24 * time.Hour)))
+		return !date.After(dayStart(now).AddDate(0, 0, days))
 	}
 	today := dayStart(now)
 	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, Location)
 	limit := month.AddDate(0, 1, 0)
-	if !today.Before(limit.AddDate(0, 0, -7)) {
+	if !today.Before(limit.AddDate(0, 0, -days)) {
 		limit = limit.AddDate(0, 1, 0)
 	}
 	return date.Before(limit)
@@ -117,8 +128,9 @@ func (s *Service) calendar(w http.ResponseWriter, r *http.Request) {
 					candidates++
 					genders[gender] = true
 					hasFree := false
+					reserved := d.counterReserve(sel.StartsAt, now)
 					for _, resource := range snap.resources {
-						if snap.state(resource.ID, sel.StartsAt, spanEnd(d, sel)) == "free" {
+						if !reserved[resource.ID] && !d.pendingSeat(resource.ID, spanEnd(d, sel)) && snap.state(resource.ID, sel.StartsAt, spanEnd(d, sel)) == "free" {
 							free[resource.ID] = true
 							hasFree = true
 						}

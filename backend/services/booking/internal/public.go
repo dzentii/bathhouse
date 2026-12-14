@@ -21,6 +21,7 @@ func (s *Service) Routes(r chi.Router) {
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Patch("/api/v1/orders/{orderID}", s.patchOrder)
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders/{orderID}/hold", s.hold)
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders/{orderID}/release", s.release)
+	r.Get("/api/v1/walkins/{infoID}", s.publicWalkin)
 	r.Get("/api/v1/tickets/{token}", s.ticket)
 	r.Get("/api/v1/tickets/{token}/pdf", s.downloadTicket)
 	r.Get("/api/v1/departments/{departmentID}/booking-config", s.config)
@@ -45,7 +46,12 @@ func (s *Service) Routes(r chi.Router) {
 		r.Post("/api/v1/admin/walkins/{infoID}/sales", s.walkins)
 		r.Post("/api/v1/admin/tickets/visit", s.visit)
 		r.Post("/api/v1/admin/orders/{orderID}/manual-exit", s.visit)
+		r.Post("/api/v1/admin/orders/{orderID}/overtime", s.payOvertime)
 		r.Get("/api/v1/admin/visits", s.visits)
+		r.Get("/api/v1/admin/orders/{orderID}/checkout", s.manualCheckoutInfo)
+		r.Post("/api/v1/admin/orders/{orderID}/checkout", s.checkoutManual)
+		r.Post("/api/v1/admin/orders/{orderID}/refund-preview", s.previewRefund)
+		r.Post("/api/v1/admin/orders/{orderID}/refund", s.refund)
 		r.Get("/api/v1/admin/orders/{orderID}/settlement", s.settlement)
 		r.Get("/api/v1/admin/operations", s.operations)
 		r.Post("/api/v1/admin/orders/{orderID}/recover", s.recoverOrder)
@@ -120,7 +126,7 @@ func (s *Service) Routes(r chi.Router) {
 
 func (s *Service) config(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "departmentID")
-	key := "booking:config:v4:" + id
+	key := "booking:config:v5:" + id
 	if b, e := s.Redis.Get(r.Context(), key).Bytes(); e == nil {
 		var cached Department
 		if json.Unmarshal(b, &cached) == nil {
@@ -184,7 +190,8 @@ func Start(ctx context.Context) error {
 	work, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { stop(); wg.Wait() }()
-	wg.Add(4)
+	wg.Add(5)
+	go func() { defer wg.Done(); s.runLayouts(work) }()
 	go func() { defer wg.Done(); platform.RunPublisher(work, db, c) }()
 	go func() { defer wg.Done(); platform.RunConsumer(work, c, "booking.v1", s.HandleEvent) }()
 	go func() { defer wg.Done(); s.RunExpiry(work) }()

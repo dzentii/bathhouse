@@ -139,20 +139,11 @@ func ValidateSelection(d Department, s Selection, now time.Time, checkHorizon bo
 		if !s.StartsAt.After(now) {
 			return platform.Conflict("sales_closed", "Начало посещения уже наступило")
 		}
-		if d.Mode == "session" && s.StartsAt.After(now.Add(7*24*time.Hour)) {
-			return platform.Bad("Сеансы доступны не более чем за 7 суток")
+		if !saleDay(d, dayStart(s.StartsAt), now) {
+			return platform.Bad("Дата ещё не открыта для записи")
 		}
-		if d.Mode == "sauna" {
-			today := dayStart(now)
-			month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, Location)
-			next := month.AddDate(0, 1, 0)
-			limit := next
-			if !today.Before(next.AddDate(0, 0, -7)) {
-				limit = next.AddDate(0, 1, 0)
-			}
-			if !s.StartsAt.Before(limit) {
-				return platform.Bad("Этот месяц ещё не открыт для записи")
-			}
+		if d.MaxOrderSeats > 0 && len(s.ResourceIDs) > d.MaxOrderSeats {
+			return platform.Bad("Превышен лимит мест в одном заказе")
 		}
 	}
 	if len(s.ResourceIDs) < 1 || len(s.ResourceIDs) > 100 || len(s.Guests) < 1 || len(s.Guests) > 100 {

@@ -54,6 +54,8 @@ x-identity-env: &identity-env
 
 x-runtime: &runtime
   logging: *bounded-logging
+  # Reap orphaned processes after interrupted health checks.
+  init: true
   restart: unless-stopped
   read_only: true
   tmpfs: [/tmp]

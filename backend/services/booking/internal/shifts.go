@@ -38,7 +38,9 @@ const shiftSQL = `SELECT s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.op
  FROM cash_shifts s CROSS JOIN LATERAL (
  SELECT count(*) n,coalesce(sum(amount_kopecks) FILTER(WHERE test_tender='cash'),0)::bigint cash,
  coalesce(sum(amount_kopecks) FILTER(WHERE test_tender='card'),0)::bigint card
- FROM orders WHERE shift_id=s.id AND status='confirmed') t
+ FROM (SELECT amount_kopecks,test_tender FROM orders WHERE shift_id=s.id AND status='confirmed'
+ UNION ALL SELECT amount_kopecks,test_tender FROM overtime_sales WHERE shift_id=s.id
+ UNION ALL SELECT -amount_kopecks,method FROM test_refunds WHERE shift_id=s.id) sales) t
  WHERE (NOT $1::boolean OR s.bath_id=ANY($2::integer[])) AND ($3::text='' OR s.actor_id=NULLIF($3,'')::uuid) `
 
 func shiftScope(a platform.Admin) []any {
@@ -232,8 +234,12 @@ func (s *Service) shiftSales(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,amount_kopecks FROM orders
- WHERE shift_id=$1 AND status='confirmed' ORDER BY confirmed_at,id LIMIT $2 OFFSET $3`, shift.ID, limit, offset)
+	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,amount_kopecks,'ticket' AS kind,0 AS seat_index FROM orders
+ WHERE shift_id=$1 AND status='confirmed'
+ UNION ALL SELECT o.id::text,o.department_id,x.confirmed_at,x.test_tender,x.amount_kopecks,'overtime',x.seat_index
+ FROM overtime_sales x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
+ UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,-x.amount_kopecks,'refund',x.seat_indices[1]
+ FROM test_refunds x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1 ORDER BY confirmed_at,order_id,kind,seat_index LIMIT $2 OFFSET $3`, shift.ID, limit, offset)
 	if e != nil {
 		platform.Fail(w, e)
 		return

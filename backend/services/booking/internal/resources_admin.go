@@ -97,6 +97,10 @@ func (s *Service) createResource(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	if d.PublishAt != nil {
+		platform.Fail(w, platform.Conflict("layout_scheduled", "Запланирована публикация схемы"))
+		return
+	}
 	if d.SchemeVersion != in.SchemeVersion {
 		platform.Fail(w, platform.Conflict("version_conflict", "Схема уже изменена"))
 		return
@@ -171,6 +175,10 @@ func (s *Service) patchResource(w http.ResponseWriter, r *http.Request) {
 	d, err := department(r.Context(), tx, chi.URLParam(r, "departmentID"), true)
 	if err != nil {
 		platform.Fail(w, err)
+		return
+	}
+	if d.PublishAt != nil {
+		platform.Fail(w, platform.Conflict("layout_scheduled", "Запланирована публикация схемы"))
 		return
 	}
 	if err = expireDepartment(r.Context(), tx, d.ID); err != nil {

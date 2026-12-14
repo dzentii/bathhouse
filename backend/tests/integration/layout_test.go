@@ -1,11 +1,13 @@
 package integration
 
 import (
+	"context"
 	"fmt"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestLayoutPublication(t *testing.T) {
@@ -109,7 +111,17 @@ func TestLayoutPublication(t *testing.T) {
 	require.NotNil(t, state.Draft)
 	require.Len(t, state.Draft.Plan.Resources, 4)
 	require.Empty(t, state.Draft.Plan.Elements)
-	s.call("POST", path+"/publish", s.admin, "", rev, 200, nil)
+	var scheduled struct {
+		At time.Time `json:"publish_at"`
+	}
+	s.call("POST", path+"/publish", s.admin, "", map[string]any{"version": rev.Version, "revision": rev.Revision, "publish_on": "first_free"}, 200, &scheduled)
+	require.True(t, scheduled.At.After(s.now))
+	_, err := s.db.Exec(context.Background(), "UPDATE scheduled_layouts SET publish_at=now()-interval '1 minute' WHERE department_id=$1", d.ID)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var done bool
+		return s.db.QueryRow(context.Background(), "SELECT NOT EXISTS(SELECT FROM scheduled_layouts WHERE department_id=$1)", d.ID).Scan(&done) == nil && done
+	}, 15*time.Second, 250*time.Millisecond)
 	s.call("GET", public, "", "", nil, 200, &live)
 	require.Empty(t, live.Elements)
 	require.Len(t, live.Resources, 4)

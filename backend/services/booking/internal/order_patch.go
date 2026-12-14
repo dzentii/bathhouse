@@ -100,7 +100,7 @@ func (s *Service) patchOrder(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	quote, err := buildQuote(r.Context(), tx, details[o.DepartmentID], o.Selection, now)
+	quote, err := webOrderQuote(r.Context(), tx, details[o.DepartmentID], o.Selection, now)
 	if err != nil {
 		platform.Fail(w, err)
 		return

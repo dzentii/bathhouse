@@ -207,7 +207,7 @@ func (s *Service) createEmployee(w http.ResponseWriter, r *http.Request) {
 		Username    string          `json:"username" validate:"required,min=3,max=80"`
 		DisplayName string          `json:"display_name" validate:"required,min=1,max=100"`
 		Password    string          `json:"password" validate:"required"`
-		Role        string          `json:"role" validate:"required,oneof=owner admin manager cashier accountant"`
+		Role        string          `json:"role" validate:"required,oneof=owner admin manager cashier accountant controller"`
 		BathIDs     json.RawMessage `json:"bath_ids"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {

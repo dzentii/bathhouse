@@ -67,7 +67,26 @@ type Tariff struct {
 type Tariffs struct {
 	Rules []Tariff `json:"rules"`
 }
+type OvertimeRate struct {
+	Minutes int `json:"overtime_minutes,omitempty" validate:"omitempty,min=1,max=1440"`
+	Rate    int `json:"overtime_kopecks,omitempty" validate:"min=0,max=100000000"`
+}
+type AdmissionPolicy struct {
+	DepositPercent int      `json:"sauna_deposit_percent"`
+	CounterIDs     []string `json:"counter_resource_ids"`
+	ReleaseBefore  int      `json:"release_before_minutes"`
+	ExtraFromAge   *int     `json:"sauna_extra_from_age,omitempty"`
+	OvertimeRate
+	WebHoldMinutes   int `json:"web_hold_minutes"`
+	CashHoldMinutes  int `json:"cash_hold_minutes"`
+	EntryLeadMinutes int `json:"entry_lead_minutes"`
+	AdvanceDays      int `json:"advance_days"`
+	MaxOrderSeats    int `json:"max_order_seats"`
+}
 type Department struct {
+	PublishAt    *time.Time `json:"layout_publish_at,omitempty"`
+	PendingSeats []string   `json:"-"`
+	AdmissionPolicy
 	OnlineSalesEnabled  bool       `json:"online_sales_enabled"`
 	SalesPausedUntil    *time.Time `json:"sales_paused_until"`
 	SalesPauseReason    string     `json:"sales_pause_reason"`
@@ -103,6 +122,7 @@ type PriceLine struct {
 	Denominator int64  `json:"denominator"`
 }
 type Quote struct {
+	OvertimeRate
 	DepartmentID    string      `json:"department_id"`
 	BathID          int         `json:"bath_id"`
 	BathName        string      `json:"bath_name"`
@@ -123,6 +143,8 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	Returned              []int           `json:"returned_seats,omitempty"`
+	Refunded              int64           `json:"refunded_kopecks,omitempty"`
 	ShiftID               *string         `json:"shift_id,omitempty"`
 	PaymentLinkStatus     string          `json:"payment_link_status,omitempty"`
 	CancellationRequested *time.Time      `json:"cancellation_requested_at,omitempty"`
@@ -144,6 +166,7 @@ type Order struct {
 	CreatedAt             time.Time       `json:"created_at"`
 	HeldAt                *time.Time      `json:"held_at,omitempty"`
 	ExpiresAt             *time.Time      `json:"expires_at,omitempty"`
+	ProcessingUntil       *time.Time      `json:"processing_until,omitempty"`
 	ConfirmedAt           *time.Time      `json:"confirmed_at,omitempty"`
 	TicketExpiresAt       *time.Time      `json:"ticket_expires_at,omitempty"`
 	AccessHash            string          `json:"-"`
@@ -158,3 +181,14 @@ func capability(id, key, purpose string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 func bytesJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+// Customer checkout closes before the deadline for in-flight confirmations.
+func (o Order) holdDeadline() time.Time {
+	if o.ProcessingUntil != nil {
+		return *o.ProcessingUntil
+	}
+	if o.ExpiresAt != nil {
+		return *o.ExpiresAt
+	}
+	return time.Time{}
+}

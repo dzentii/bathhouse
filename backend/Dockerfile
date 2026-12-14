@@ -21,5 +21,5 @@ COPY services/${SERVICE}/migrations/ /app/migrations/
 USER 10001
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=6 \
- CMD wget -q -O /dev/null http://127.0.0.1:8080/readyz || exit 1
+ CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
 ENTRYPOINT ["/app/service"]

@@ -30,12 +30,12 @@ func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
 		counts = append(counts, "count(*) FILTER ("+predicate+") AS "+issue)
 	}
 	// Each input above is a fixed server-side expression, never request text.
-	rows, e := s.DB.Query(ctx, `WITH scope AS (SELECT id,bath_id FROM departments WHERE (NOT $1 OR bath_id=ANY($2::integer[])) AND ($3::int IS NULL OR bath_id=$3)),
+	rows, e := s.DB.Query(ctx, `WITH scope AS (SELECT id,bath_id,entry_lead_minutes FROM departments WHERE (NOT $1 OR bath_id=ANY($2::integer[])) AND ($3::int IS NULL OR bath_id=$3)),
  summary AS (SELECT d.bath_id,`+strings.Join(counts, ",")+`,
- count(*) FILTER(WHERE v.entered_at IS NOT NULL AND v.exited_at IS NULL) inside,
- count(*) FILTER(WHERE v.entered_at IS NOT NULL AND v.exited_at IS NULL AND o.ends_at<statement_timestamp()) overdue,
- count(*) FILTER(WHERE o.status='confirmed' AND o.starts_at<=statement_timestamp() AND o.ends_at>statement_timestamp() AND o.ticket_hash IS NOT NULL AND v.order_id IS NULL) awaiting_entry
- FROM scope d JOIN orders o ON o.department_id=d.id LEFT JOIN ticket_visits v ON v.order_id=o.id GROUP BY d.bath_id)
+ coalesce(sum(v.active),0)::bigint inside,
+ coalesce(sum(v.active) FILTER(WHERE o.ends_at<statement_timestamp()),0)::bigint overdue,
+ count(*) FILTER(WHERE o.status='confirmed' AND o.starts_at<=statement_timestamp()+d.entry_lead_minutes*interval '1 minute' AND o.ends_at>statement_timestamp() AND o.ticket_hash IS NOT NULL AND NOT coalesce(v.whole,false) AND coalesce(v.used,0)+cardinality(o.returned_seats)<greatest(1,jsonb_array_length(o.quote->'resources'))) awaiting_entry
+ FROM scope d JOIN orders o ON o.department_id=d.id LEFT JOIN (SELECT order_id,count(*) used,bool_or(seat_index=0) whole,count(*) FILTER(WHERE exited_at IS NULL) active FROM ticket_visits GROUP BY order_id) v ON v.order_id=o.id GROUP BY d.bath_id)
  SELECT b.bath_id,coalesce(expired_hold,0) AS expired_hold,coalesce(allocation_mismatch,0) AS allocation_mismatch,coalesce(payment_mismatch,0) AS payment_mismatch,coalesce(cancellation_requested,0) AS cancellation_requested,
  coalesce(inside,0) AS inside,coalesce(overdue,0) AS overdue,coalesce(awaiting_entry,0) AS awaiting_entry,
  (SELECT count(*) FROM cash_shifts s WHERE s.bath_id=b.bath_id AND closed_at IS NULL) AS open_shifts
@@ -121,11 +121,13 @@ func (s *Service) settlement(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Bad("Некорректный номер заказа"))
 		return
 	}
+	var refundable bool
 	var accepted int
 	var o Order
-	e := s.DB.QueryRow(ctx, `SELECT version,amount_kopecks,status,booking_source,
+	e := s.DB.QueryRow(ctx, `SELECT version,amount_kopecks,status,booking_source,refunded_kopecks,
+ starts_at>statement_timestamp() AND cardinality(returned_seats)<jsonb_array_length(quote->'resources') AND NOT EXISTS (SELECT FROM ticket_visits WHERE order_id=orders.id AND seat_index=0),
  (SELECT count(*) FROM payment_decisions WHERE order_id=orders.id AND status='accepted')
- FROM orders WHERE id=$1`, id).Scan(&o.Version, &o.Amount, &o.Status, &o.BookingSource, &accepted)
+ FROM orders WHERE id=$1`, id).Scan(&o.Version, &o.Amount, &o.Status, &o.BookingSource, &o.Refunded, &refundable, &accepted)
 	if e == pgx.ErrNoRows {
 		e = platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -139,6 +141,9 @@ func (s *Service) settlement(w http.ResponseWriter, r *http.Request) {
 		view["state"] = "review"
 	case o.Status == "confirmed" && (o.BookingSource == "web" || o.BookingSource == "cashier"):
 		view["state"] = "paid"
+		view["refund_enabled"] = refundable
+		view["refunded_kopecks"] = o.Refunded
+		view["net_kopecks"] = o.Amount - o.Refunded
 		view["recorded_kopecks"] = o.Amount
 	case o.Status == "confirmed":
 		view["state"] = "manual_unrecorded"

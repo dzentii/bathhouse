@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"time"
@@ -65,4 +66,29 @@ func applySalesPatch(d Department, p salesPatch, now time.Time) (Department, err
 		return d, platform.Bad("Для приостановки нужна публичная причина длиной 1–500 символов")
 	}
 	return d, nil
+}
+
+// Reserved seats become available at the boundary, in the same window
+// for the public calendar, detailed seat map and order writes.
+func (d Department) counterReserve(start, now time.Time) map[string]bool {
+	if len(d.CounterIDs) == 0 || !now.Before(start.Add(-time.Duration(d.ReleaseBefore)*time.Minute)) {
+		return nil
+	}
+	reserved := make(map[string]bool, len(d.CounterIDs))
+	for _, id := range d.CounterIDs {
+		reserved[id] = true
+	}
+	return reserved
+}
+func webOrderQuote(ctx context.Context, db queryer, d Department, sel Selection, now time.Time) (Quote, error) {
+	if err := requireSales(d, now); err != nil {
+		return Quote{}, err
+	}
+	reserved := d.counterReserve(sel.StartsAt, now)
+	for _, id := range sel.ResourceIDs {
+		if reserved[id] {
+			return Quote{}, platform.Conflict("counter_reserved", "Место пока продаётся только сотрудниками")
+		}
+	}
+	return buildQuote(ctx, db, d, sel, now)
 }

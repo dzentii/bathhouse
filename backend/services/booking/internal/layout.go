@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"banya.local/backend/internal/platform"
 	"github.com/go-chi/chi/v5"
@@ -48,7 +49,8 @@ type layoutDraft struct {
 	Plan     layout `json:"plan"`
 }
 type layoutPatch struct {
-	Template *struct {
+	PublishOn string `json:"publish_on" validate:"max=16"`
+	Template  *struct {
 		DepartmentID string `json:"department_id" validate:"required,max=80"`
 		Version      int64  `json:"version" validate:"min=1"`
 	} `json:"template"`
@@ -102,7 +104,7 @@ func (s *Service) resourceList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if admin {
-		platform.JSON(w, 200, map[string]any{"published": plan, "draft": draft})
+		platform.JSON(w, 200, map[string]any{"published": plan, "draft": draft, "publish_at": d.PublishAt})
 		return
 	}
 	platform.JSON(w, 200, plan)
@@ -122,7 +124,7 @@ func (plan *layout) apply(in layoutPatch, mode string, published []seatPlacement
 				return platform.Bad("Некорректный объект схемы или повтор ID")
 			}
 			switch e.Kind {
-			case "wall", "window", "door", "entrance", "exit", "plunge_pool", "pool", "shower", "bench", "column", "stairs", "label", "other":
+			case "wall", "window", "door", "washing_entrance", "entrance", "exit", "plunge_pool", "pool", "shower", "bench", "column", "stairs", "label", "other":
 			default:
 				return platform.Bad("Неизвестный тип объекта схемы")
 			}
@@ -196,6 +198,10 @@ func (s *Service) changeLayout(w http.ResponseWriter, r *http.Request, action st
 		platform.Fail(w, err)
 		return
 	}
+	if in.PublishOn != "" && action != "publish" {
+		platform.Fail(w, platform.Bad("Дата задаётся только при публикации"))
+		return
+	}
 	if action != "draft" && (in.Template != nil || in.Remove != nil || in.Resources != nil || in.Elements != nil || *in.Revision == 0) {
 		platform.Fail(w, platform.Bad("Укажите версию схемы и ревизию сохранённого черновика"))
 		return
@@ -245,6 +251,11 @@ func (s *Service) changeLayout(w http.ResponseWriter, r *http.Request, action st
 		platform.Fail(w, platform.Conflict("version_conflict", "Изменилась схема или её черновик. Обновите данные"))
 		return
 	}
+	if d.PublishAt != nil && action == "draft" {
+		platform.Fail(w, platform.Conflict("layout_scheduled", "Снимите отложенную публикацию перед редактированием"))
+		return
+	}
+	var at time.Time
 	var before, after any
 	version := published.Version
 	switch action {
@@ -298,12 +309,26 @@ func (s *Service) changeLayout(w http.ResponseWriter, r *http.Request, action st
 		before = revision
 		revision = 0
 	case "publish":
+		if in.PublishOn != "" {
+			at, err = schedulePlan(ctx, tx, d, published, draft, in.PublishOn)
+			if err == nil {
+				before, after = d.PublishAt, at
+				revision = draft.Revision
+				action = "schedule"
+			}
+			op.AfterCommit = func() { s.invalidate(ctx, d.ID) }
+			break
+		}
 		if err = archiveLayout(ctx, tx, d, published); err == nil {
 			err = commitLayout(ctx, tx, d, published, draft.Plan)
 		}
 		version++
 		before, after = published.Version, version
 		revision = 0
+		op.AfterCommit = func() { s.invalidate(ctx, d.ID) }
+	}
+	if err == nil && d.PublishAt != nil && (action == "discard" || action == "publish") {
+		_, err = tx.Exec(ctx, "DELETE FROM scheduled_layouts WHERE department_id=$1", d.ID)
 		op.AfterCommit = func() { s.invalidate(ctx, d.ID) }
 	}
 	if err == nil {
@@ -313,7 +338,11 @@ func (s *Service) changeLayout(w http.ResponseWriter, r *http.Request, action st
 		platform.Fail(w, err)
 		return
 	}
-	op.Commit(w, r, 200, map[string]int64{"version": version, "revision": revision})
+	out := map[string]any{"version": version, "revision": revision}
+	if !at.IsZero() {
+		out["publish_at"] = at
+	}
+	op.Commit(w, r, 200, out)
 }
 
 func commitLayout(ctx context.Context, tx pgx.Tx, d Department, current, next layout) error {

@@ -10,13 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// Only the configured flat test tariff applies to an immediate walk-in.
+// A nil child price preserves the original flat tariff for existing departments.
 type walkPolicy struct {
-	Version  int64 `json:"version" validate:"min=0"`
-	Enabled  *bool `json:"enabled" validate:"required"`
-	Price    int64 `json:"unit_kopecks" validate:"min=1,max=100000000"`
-	Duration int   `json:"duration_minutes" validate:"min=1,max=1440"`
-	Capacity int   `json:"capacity" validate:"min=1,max=10000"`
+	OvertimeRate
+	Child    *int64 `json:"child_kopecks,omitempty" validate:"omitempty,min=0,max=100000000"`
+	Version  int64  `json:"version" validate:"min=0"`
+	Enabled  *bool  `json:"enabled" validate:"required"`
+	Price    int64  `json:"unit_kopecks" validate:"min=1,max=100000000"`
+	Duration int    `json:"duration_minutes" validate:"min=1,max=1440"`
+	Capacity int    `json:"capacity" validate:"min=1,max=10000"`
 }
 type walkSale struct {
 	Version  int64   `json:"version" validate:"min=1"`
@@ -26,7 +28,9 @@ type walkSale struct {
 	Expected int64   `json:"expected_amount_kopecks" validate:"min=1"`
 }
 
-func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
+func (s *Service) publicWalkin(w http.ResponseWriter, r *http.Request) { s.walkinRequest(w, r, true) }
+func (s *Service) walkins(w http.ResponseWriter, r *http.Request)      { s.walkinRequest(w, r, false) }
+func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public bool) {
 	ctx := r.Context()
 	id := chi.URLParam(r, "infoID")
 	if !platform.SafeText(id, 1, 80, false) || id == "." || id == ".." {
@@ -43,7 +47,7 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := platform.CurrentAdmin(ctx)
-	if d.ID != id || d.Mode != "info" || !a.CanAccessBath(int32(d.BathID)) {
+	if d.ID != id || d.Mode != "info" || public && !d.Active || !public && !a.CanAccessBath(int32(d.BathID)) {
 		platform.Fail(w, platform.Err(404, "not_found", "Отделение не найдено"))
 		return
 	}
@@ -72,13 +76,17 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 	var p walkPolicy
 	var used int
 	var now time.Time
-	e = tx.QueryRow(ctx, `SELECT coalesce(p.version,0),coalesce(p.enabled,false),coalesce(p.unit_kopecks,0),coalesce(p.duration_minutes,0),coalesce(p.capacity,0),statement_timestamp(),
+	e = tx.QueryRow(ctx, `SELECT coalesce(p.version,0),coalesce(p.enabled,false),coalesce(p.unit_kopecks,0),coalesce(p.duration_minutes,0),coalesce(p.capacity,0),p.child_kopecks,coalesce(p.overtime_minutes,30),coalesce(p.overtime_kopecks,0),statement_timestamp(),
  (SELECT coalesce(sum((g->>'count')::int),0) FROM orders o LEFT JOIN ticket_visits v ON v.order_id=o.id
  CROSS JOIN LATERAL jsonb_array_elements(o.selection->'guests') g
  WHERE o.department_id=$1 AND o.status='confirmed' AND v.exited_at IS NULL AND (o.ends_at>statement_timestamp() OR v.entered_at IS NOT NULL))
- FROM (SELECT 1) x LEFT JOIN walkin_policy p ON p.department_id=$1`, id).Scan(&p.Version, &p.Enabled, &p.Price, &p.Duration, &p.Capacity, &now, &used)
+ FROM (SELECT 1) x LEFT JOIN walkin_policy p ON p.department_id=$1`, id).Scan(&p.Version, &p.Enabled, &p.Price, &p.Duration, &p.Capacity, &p.Child, &p.Minutes, &p.Rate, &now, &used)
 	if e != nil {
 		platform.Fail(w, e)
+		return
+	}
+	if public && !*p.Enabled {
+		platform.Fail(w, platform.Err(404, "not_found", "Продажа в кассе недоступна"))
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -91,6 +99,9 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 			platform.Fail(w, e)
 			return
 		}
+		if in.Minutes == 0 {
+			in.Minutes = 30
+		}
 		if in.Version != p.Version || in.Capacity < used {
 			platform.Fail(w, platform.Conflict("version_conflict", "Проверьте версию и занятость отделения"))
 			return
@@ -98,8 +109,8 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 		_, e = tx.Exec(ctx, `INSERT INTO departments(id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,archived,online_sales_enabled,sales_pause_reason,catalog_version)
  VALUES($1,$2,$3,$4,$5,'info',1,1,'{}','{}',$6,false,'Только касса',$7) ON CONFLICT(id) DO NOTHING`, id, d.BathID, d.BathName, d.BathAddress, d.Name, !d.Active, d.Version)
 		if e == nil {
-			e = tx.QueryRow(ctx, `INSERT INTO walkin_policy(department_id,enabled,unit_kopecks,duration_minutes,capacity) VALUES($1,$2,$3,$4,$5)
- ON CONFLICT(department_id) DO UPDATE SET enabled=$2,unit_kopecks=$3,duration_minutes=$4,capacity=$5,version=walkin_policy.version+1 RETURNING version`, id, in.Enabled, in.Price, in.Duration, in.Capacity).Scan(&in.Version)
+			e = tx.QueryRow(ctx, `INSERT INTO walkin_policy(department_id,enabled,unit_kopecks,duration_minutes,capacity,child_kopecks,overtime_minutes,overtime_kopecks) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+ ON CONFLICT(department_id) DO UPDATE SET enabled=$2,unit_kopecks=$3,duration_minutes=$4,capacity=$5,child_kopecks=$6,overtime_minutes=$7,overtime_kopecks=$8,version=walkin_policy.version+1 RETURNING version`, id, in.Enabled, in.Price, in.Duration, in.Capacity, in.Child, in.Minutes, in.Rate).Scan(&in.Version)
 		}
 		if e == nil {
 			e = audit(ctx, tx, a, "walkin.configured", id, p, in)
@@ -116,11 +127,8 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	count := 0
-	for _, g := range in.Guests {
-		count += g.Count
-	}
-	if !d.Active || !*p.Enabled || p.Version != in.Version || count+used > p.Capacity || count > 100 || int64(count)*p.Price != in.Expected {
+	lines, count, amount := walkPrice(p, in.Guests)
+	if !d.Active || !*p.Enabled || p.Version != in.Version || count+used > p.Capacity || count > 100 || amount != in.Expected {
 		platform.Fail(w, platform.Conflict("walkin_unavailable", "Проверьте доступность, вместимость, тариф и сумму"))
 		return
 	}
@@ -137,8 +145,8 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 	}
 	end := now.Add(time.Duration(p.Duration) * time.Minute)
 	sel := Selection{DepartmentID: id, ResourceIDs: []string{}, Guests: in.Guests, StartsAt: now, EndsAt: end}
-	q := Quote{DepartmentID: id, BathID: d.BathID, BathName: d.BathName, BathAddress: d.BathAddress, DepartmentName: d.Name, Mode: "info", StartsAt: now, EndsAt: end, Resources: []Resource{}, Guests: in.Guests, Amount: in.Expected, Currency: "RUB", TariffVersion: p.Version,
-		Lines: []PriceLine{{Description: "Посещение без места", TariffID: "walkin", Count: count, Rate: p.Price, Numerator: 1, Denominator: 1}}}
+	q := Quote{OvertimeRate: p.OvertimeRate, DepartmentID: id, BathID: d.BathID, BathName: d.BathName, BathAddress: d.BathAddress, DepartmentName: d.Name, Mode: "info", StartsAt: now, EndsAt: end, Resources: []Resource{}, Guests: in.Guests, Amount: in.Expected, Currency: "RUB", TariffVersion: p.Version,
+		Lines: lines}
 	q.PriceHash = platform.Hash(string(bytesJSON(q)))
 	ticket := capability(orderID, s.Config.TicketKey, "ticket")
 	tag, e := tx.Exec(ctx, `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,amount_kopecks,starts_at,ends_at,confirmed_at,ticket_hash,ticket_expires_at,access_expires_at,contact_purge_at,booking_source,staff_actor_id,test_tender,shift_id)
@@ -155,4 +163,40 @@ func (s *Service) walkins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.finishStaffBooking(w, r, op, orderID, 201)
+}
+
+func walkPrice(p walkPolicy, guests []Guest) ([]PriceLine, int, int64) {
+	var total, full, child, free, adults int
+	for _, g := range guests {
+		total += g.Count
+		if g.Age >= 18 {
+			adults += g.Count
+		}
+		switch {
+		case p.Child == nil || g.Age >= 8:
+			full += g.Count
+		case g.Age >= 3:
+			child += g.Count
+		default:
+			free += g.Count
+		}
+	}
+	if p.Child != nil && adults == 0 {
+		return nil, total, 0
+	}
+	var lines []PriceLine
+	var sum int64
+	add := func(label string, n int, price int64) {
+		if n == 0 {
+			return
+		}
+		lines = append(lines, PriceLine{Description: label, TariffID: "walkin", Count: n, Rate: price, Minutes: p.Duration, Numerator: 1, Denominator: 1})
+		sum += int64(n) * price
+	}
+	add("Посещение без места", full, p.Price)
+	if p.Child != nil {
+		add("Ребёнок 3–7 лет", child, *p.Child)
+		add("Ребёнок до 3 лет", free, 0)
+	}
+	return lines, total, sum
 }

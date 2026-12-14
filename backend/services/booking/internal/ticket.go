@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"banya.local/backend/assets/fonts"
 	"banya.local/backend/internal/platform"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/signintech/gopdf"
 	"github.com/skip2/go-qrcode"
@@ -21,13 +21,18 @@ import (
 const ticketWarning = "Тестовый билет: не является чеком, подтверждением реальной оплаты или разрешением на фактический проход."
 
 type Ticket struct {
-	VerificationCode string    `json:"verification_code,omitempty"`
-	OrderID          string    `json:"order_id"`
-	Status           string    `json:"status"`
-	PaidAt           time.Time `json:"paid_at"`
-	TestMode         bool      `json:"test_mode"`
-	Warning          string    `json:"warning"`
-	Visit            Quote     `json:"visit"`
+	Returned         []int      `json:"returned_seats,omitempty"`
+	Passes           []SeatPass `json:"seat_passes,omitempty"`
+	SeatIndex        int        `json:"seat_index,omitempty"`
+	State            string     `json:"admission_state,omitempty"`
+	Opens            *time.Time `json:"entry_opens_at,omitempty"`
+	VerificationCode string     `json:"verification_code,omitempty"`
+	OrderID          string     `json:"order_id"`
+	Status           string     `json:"status"`
+	PaidAt           time.Time  `json:"paid_at"`
+	TestMode         bool       `json:"test_mode"`
+	Warning          string     `json:"warning"`
+	Visit            Quote      `json:"visit"`
 }
 
 func (s *Service) loadTicket(ctx context.Context, token string) (Ticket, error) {
@@ -35,12 +40,15 @@ func (s *Service) loadTicket(ctx context.Context, token string) (Ticket, error) 
 	if len(token) != 64 {
 		return t, platform.Err(404, "not_found", "Билет не найден")
 	}
-	err := s.DB.QueryRow(ctx, "SELECT id::text,quote,confirmed_at FROM orders WHERE ticket_hash=$1 AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt)
+	err := s.DB.QueryRow(ctx, "SELECT id::text,quote,confirmed_at,returned_seats FROM orders WHERE ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt, &t.Returned)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Билет не найден")
 	}
 	if err == nil {
-		t.VerificationCode = s.verificationCode(t.OrderID)
+		if len(t.Returned) == 0 {
+			t.VerificationCode = s.verificationCode(t.OrderID)
+		}
+		s.addPasses(&t)
 	}
 	return t, err
 }
@@ -58,26 +66,31 @@ func (s *Service) verifyTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	missing := platform.Err(404, "not_found", "Билет не найден")
-	parts := strings.Split(in.Code, ".")
-	if len(parts) != 3 || uuid.Validate(parts[1]) != nil || !platform.Equal(s.verificationCode(parts[1]), in.Code) {
+	id, index, ok := s.parsePass(in.Code)
+	if !ok {
 		platform.Fail(w, missing)
 		return
 	}
-	id := parts[1]
+	var opens, now, end time.Time
+	var entered, exited, other bool
 	ctx := r.Context()
 	var bath int32
 	var visit Quote
 	var paid time.Time
-	err := s.DB.QueryRow(ctx, `SELECT d.bath_id,o.quote,o.confirmed_at FROM orders o JOIN departments d ON d.id=o.department_id
- WHERE o.id=$1 AND o.status='confirmed' AND o.ticket_hash=$2 AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(capability(id, s.Config.TicketKey, "ticket"))).Scan(&bath, &visit, &paid)
-	if err == pgx.ErrNoRows || err == nil && !platform.CurrentAdmin(ctx).CanAccessBath(bath) {
+	err := s.DB.QueryRow(ctx, `SELECT d.bath_id,o.quote,o.confirmed_at,o.starts_at-d.entry_lead_minutes*interval '1 minute',statement_timestamp(),o.ends_at,
+ EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3),
+ EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3 AND exited_at IS NOT NULL),
+ EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND (seat_index=0)<>($3::int=0))
+ FROM orders o JOIN departments d ON d.id=o.department_id
+ WHERE o.id=$1 AND o.status='confirmed' AND o.ticket_hash=$2 AND NOT ($3=ANY(o.returned_seats) OR ($3=0 AND cardinality(o.returned_seats)>0)) AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(capability(id, s.Config.TicketKey, "ticket")), index).Scan(&bath, &visit, &paid, &opens, &now, &end, &entered, &exited, &other)
+	if err == pgx.ErrNoRows || err == nil && (!platform.CurrentAdmin(ctx).CanAccessBath(bath) || index > len(visit.Resources)) {
 		err = missing
 	}
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	platform.JSON(w, 200, Ticket{OrderID: id, Status: "confirmed", PaidAt: paid, TestMode: true, Warning: ticketWarning, Visit: visit})
+	platform.JSON(w, 200, Ticket{SeatIndex: index, Opens: &opens, State: passState(now, opens, end, entered, exited, other), OrderID: id, Status: "confirmed", PaidAt: paid, TestMode: true, Warning: ticketWarning, Visit: visit})
 }
 
 type ticketLayout struct {
@@ -232,16 +245,22 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	if err := p.newPage(); err != nil {
 		return nil, err
 	}
-	if t.VerificationCode != "" {
-		data, err := qrcode.Encode(t.VerificationCode, qrcode.Medium, -6)
+	drawCode := func(code string) error {
+		data, err := qrcode.Encode(code, qrcode.Medium, -6)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		holder, err := gopdf.ImageHolderByBytes(data)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err = p.pdf.ImageByHolder(holder, 426, 32, &gopdf.Rect{W: 124, H: 124}); err != nil {
+			return err
+		}
+		return nil
+	}
+	if t.VerificationCode != "" && len(t.Passes) == 0 {
+		if err := drawCode(t.VerificationCode); err != nil {
 			return nil, err
 		}
 	}
@@ -253,7 +272,10 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	q := t.Visit
 	rows := []row{{"САНДУНОВСКИЕ БАНИ", 20, true}, {"ТЕСТОВЫЙ ЭЛЕКТРОННЫЙ БИЛЕТ", 14, true}, {"Заказ: " + t.OrderID, 10, false}, {"", 6, false}, {q.BathName, 14, true}, {q.BathAddress, 11, false}, {q.DepartmentName, 12, true}, {"Начало: " + q.StartsAt.In(Location).Format("02.01.2006 15:04") + " (Екатеринбург)", 11, false}, {"Окончание: " + q.EndsAt.In(Location).Format("02.01.2006 15:04"), 11, false}, {"", 6, false}}
 	labels := make([]string, 0, len(q.Resources))
-	for _, r := range q.Resources {
+	for i, r := range q.Resources {
+		if slices.Contains(t.Returned, i+1) {
+			continue
+		}
 		labels = append(labels, r.Label)
 	}
 	resourceTitle := "Места: "
@@ -262,6 +284,9 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	}
 	if q.Mode == "sauna" {
 		resourceTitle = "Сауна целиком: "
+	}
+	if len(t.Returned) > 0 {
+		rows = append(rows, row{"Частичный возврат. Показаны действующие места. Состав и сумма ниже — исходный заказ.", 10, true})
 	}
 	rows = append(rows, row{resourceTitle + strings.Join(labels, ", "), 11, true}, row{"СОСТАВ ГОСТЕЙ", 12, true})
 	for _, g := range q.Guests {
@@ -286,6 +311,26 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		}
 		if err := p.write(r.text, r.size, r.bold); err != nil {
 			return nil, err
+		}
+	}
+	for _, pass := range t.Passes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := p.newPage(); err != nil {
+			return nil, err
+		}
+		if err := drawCode(pass.Code); err != nil {
+			return nil, err
+		}
+		if err := p.write("БИЛЕТ НА ОДНО МЕСТО", 16, true); err != nil {
+			return nil, err
+		}
+		p.y = 165
+		for _, txt := range []string{"Место " + pass.Label, q.BathName, q.BathAddress, q.DepartmentName, q.StartsAt.In(Location).Format("02.01.2006 15:04") + " – " + q.EndsAt.In(Location).Format("15:04"), "Заказ " + t.OrderID, ticketWarning} {
+			if err := p.write(txt, 12, false); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := p.footer(); err != nil {

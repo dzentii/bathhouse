@@ -161,7 +161,7 @@ func (s *Service) cancellation(w http.ResponseWriter, r *http.Request, review bo
 		platform.Fail(w, platform.Conflict("version_conflict", "Обновите заказ"))
 		return
 	}
-	if o.Status != "confirmed" || o.BookingSource != "web" || o.CancellationReviewed != nil || review != (o.CancellationRequested != nil) {
+	if o.Status != "confirmed" || len(o.Returned) >= len(o.Quote.Resources) || o.BookingSource != "web" || o.CancellationReviewed != nil || review != (o.CancellationRequested != nil) {
 		platform.Fail(w, platform.Conflict("invalid_request_state", "Проверьте статус заказа и заявки"))
 		return
 	}

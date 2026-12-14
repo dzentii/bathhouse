@@ -128,11 +128,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	if e = requireSales(d, now); e != nil {
-		platform.Fail(w, e)
-		return
-	}
-	q, e := buildQuote(r.Context(), tx, d, in.Selection, now)
+	q, e := webOrderQuote(r.Context(), tx, d, in.Selection, now)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -227,15 +223,11 @@ func (s *Service) hold(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	if now.Add(10 * time.Minute).After(o.AccessExpiresAt) {
-		platform.Fail(w, platform.Conflict("order_access_expiring", "Срок оформления заканчивается; создайте новый заказ для полного удержания на 10 минут"))
+	if now.Add(time.Duration(d.WebHoldMinutes+1)*time.Minute).After(o.AccessExpiresAt) && o.Selection.StartsAt.After(o.AccessExpiresAt) {
+		platform.Fail(w, platform.Conflict("order_access_expiring", "Срок оформления заканчивается; создайте новый заказ"))
 		return
 	}
-	if e = requireSales(d, now); e != nil {
-		platform.Fail(w, e)
-		return
-	}
-	q, e := buildQuote(r.Context(), tx, d, o.Selection, now)
+	q, e := webOrderQuote(r.Context(), tx, d, o.Selection, now)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -250,10 +242,10 @@ func (s *Service) hold(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	// Reserve late in the transaction so the full ten-minute period starts after validation.
+	// Reserve late in the transaction so the configured hold period starts after validation.
 	q.Preliminary = false
 	var held, expires time.Time
-	e = tx.QueryRow(r.Context(), "WITH timing AS MATERIALIZED (SELECT clock_timestamp() AS t) UPDATE orders SET version=version+1,status='held',hold_client_key=$4,held_at=timing.t,expires_at=timing.t+interval '10 minutes',quote=$2,amount_kopecks=$3 FROM timing WHERE id=$1 AND access_expires_at>=timing.t+interval '10 minutes' RETURNING held_at,expires_at", o.ID, bytesJSON(q), q.Amount, clientKey).Scan(&held, &expires)
+	e = tx.QueryRow(r.Context(), "WITH timing AS MATERIALIZED (SELECT clock_timestamp() AS t) UPDATE orders SET version=version+1,status='held',hold_client_key=$4,held_at=timing.t,pay_until=least(starts_at,timing.t+$5::int*interval '1 minute'),expires_at=least(starts_at,timing.t+($5::int+1)*interval '1 minute'),quote=$2,amount_kopecks=$3 FROM timing WHERE id=$1 AND starts_at>timing.t AND access_expires_at>=least(starts_at,timing.t+($5::int+1)*interval '1 minute') RETURNING held_at,pay_until", o.ID, bytesJSON(q), q.Amount, clientKey, d.WebHoldMinutes).Scan(&held, &expires)
 	if errors.Is(e, pgx.ErrNoRows) {
 		e = platform.Conflict("order_access_expiring", "Срок оформления заканчивается; создайте новый заказ")
 	}
