@@ -1,7 +1,7 @@
 <app-site-header>
   @if (current() && !current()?.fullyReturned) {
     <div class="no-print cluster">
-      <button class="btn btn-ghost btn-sm" type="button" (click)="copy()"><app-icon name="copy" /> {{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку' }}</button>
+      <button class="btn btn-ghost btn-sm" type="button" (click)="copy()"><app-icon name="copy" /> {{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку на весь билет' }}</button>
       <button class="btn btn-ghost btn-sm" type="button" (click)="print()">Распечатать</button>
       @if (pdf(); as url) { <a class="btn btn-ghost btn-sm" [href]="url" target="_blank" rel="noopener">Скачать PDF</a> }
     </div>
@@ -9,9 +9,10 @@
 </app-site-header>
 <main class="wrap">
   @if (current(); as o) {
+    @if (transferError()) { <p class="disclaimer no-print" role="alert">{{ transferError() }}</p> }
     @if (o.fullyReturned) { <p>Все места возвращены. Билет недействителен.</p> } @else {
     <article aria-label="Электронный билет" class="ticket">
-      <div class="band"><span>Тестовый электронный билет</span><span>{{passes().length ? 'По местам' : 'Общий билет'}}</span></div>
+      <div class="band"><span>Тестовый электронный билет</span><span>{{o.quote.admission_groups?.length ? 'По группам' : passes().length ? 'По местам' : 'Общий билет'}}</span></div>
       <div class="paper">
         <div class="head">
           <div class="stack stack-sm brand">
@@ -28,7 +29,9 @@
         @if (o.returnedLabels?.length) {<p>Возвращены места {{o.returnedLabels!.join(', ')}}. Скачайте обновлённый PDF.</p>}
         @if (qrImage(); as src) {
           <section class="stack pass" (touchstart)="startSwipe($event)" (touchend)="endSwipe($event)">
-            @if (pass(); as p) {
+            @if (group(); as g) {
+              <strong aria-live="polite">{{groupText(g, o.originalSeats ?? [])}}</strong>
+            } @else if (pass(); as p) {
               <strong aria-live="polite">Место {{p.label}} · проход №{{p.seat_index}}</strong>
             }
             <img [src]="src" alt="QR для проверки билета" width="220" height="220">
@@ -39,9 +42,44 @@
                 <button class="btn btn-ghost btn-sm" [disabled]="index()+1>=passes().length" (click)="index.set(index()+1)">Далее</button>
               </div>
             }
-            <small>{{code()}}</small>
-            @if (passes().length) {
-              <span class="note">После первого входа сменить формат прохода нельзя. Дети без места проходят с местом №1.</span>
+            @if (manual(); as value) {
+              <span class="k">Код для ручного ввода</span>
+              <strong class="manual-code">{{value}}</strong>
+            }
+            @if(o.quote.admission_groups?.length){
+              @if(!pass()){
+                @for(g of o.quote.admission_groups;track g.guardian_seat){<p>{{groupText(g,o.originalSeats ?? [])}}</p>}
+              }
+              <span class="note">Вся группа входит и выходит вместе. Дети с отдельными местами проходят по коду взрослого.</span>
+            } @else if (passes().length) {
+              <span class="note">После первого входа сменить формат прохода нельзя.</span>
+            }
+            @if (transferable()) {
+              <div class="stack transfer no-print">
+                <strong>Гостей по ссылке — {{ passGuestCount(o, seatIndex()) }}</strong>
+                @if (transfer(); as t) {
+                  @if (t.url) {
+                    <p>Получатель сможет использовать этот же пропуск. Повторная отправка не добавит мест.</p>
+                    @if (pass()) {
+                      <p>После входа по общему QR индивидуальные пропуска станут недоступны. Если гости придут порознь, передайте каждому отдельный пропуск. Дети проходят вместе со своим сопровождающим.</p>
+                    } @else if (passGuestCount(o, 0) > 1) {
+                      <p>Это общий пропуск на всю группу. Всем гостям нужно прийти вместе.</p>
+                    }
+                    <p>До первого входа можно <a [routerLink]="['/my-orders', o.id]">перевыпустить весь билет</a>. После этого разошлите новые ссылки всем получателям.</p>
+                    <div class="cluster">
+                      @if (canShare) { <button class="btn btn-primary btn-sm" (click)="sendPass(false)">Поделиться</button> }
+                      <button class="btn btn-ghost btn-sm" (click)="sendPass(true)">Скопировать ссылку</button>
+                    </div>
+                    @if (t.notice) { <span role="status">{{t.notice}}</span> }
+                    @if (t.copyManually) {
+                      <input #link class="inp" aria-label="Гостевая ссылка" readonly autocomplete="off" [value]="t.url" (focus)="link.select()" />
+                    }
+                  } @else { <span role="status">Получаем ссылку…</span> }
+                  <button class="link-btn" (click)="transfer.set(undefined)">Закрыть</button>
+                } @else {
+                  <button class="btn btn-primary btn-sm" (click)="prepareTransfer()">Передать пропуск</button>
+                }
+              </div>
             }
           </section>
         }
@@ -52,6 +90,8 @@
           <div><dt class="k">{{o.returnedSeats?.length ? 'Гости при покупке' : 'Гости'}}</dt><dd class="v">
             @for (g of guestLines(o); track g) { {{ g }}<br> }
           </dd></div>
+          @if(o.quote.age_policy;as rule){<div><dt class="k">Условия при покупке</dt><dd>{{policyText(rule)}}</dd></div>}
+          @for(line of o.quote.lines;track $index){<div><dt class="k">{{line.label}}</dt><dd>{{line.amount|money}}</dd></div>}
           @if (o.quote.tariffName) { <div><dt class="k">Тариф</dt><dd class="v">{{ o.quote.tariffName }}</dd></div> }
           @if (o.buyer.name) { <div><dt class="k">Покупатель</dt><dd class="v">{{ o.buyer.name }}</dd></div> }
         </dl>
@@ -62,6 +102,7 @@
             <span class="paid"><app-icon name="check" [stroke]="2.2" /> Оплачено (тест) · {{ paidAt(o) }}</span>
           </div>
           <div class="right">
+            @if(o.refunded){ <span>Возвращено {{o.refunded | money}}</span> }
             <span class="k">Полная стоимость</span>
             <span class="serif total">{{ o.quote.total | money }}</span>
           </div>
@@ -71,7 +112,13 @@
     </article>
     <section class="text-2 about">
       <span>Сохраните ссылку — по ней билет откроется на телефоне и компьютере без входа в аккаунт.</span>
-      <button class="btn btn-ghost btn-sm" (click)="ticket.reload()">Обновить билет</button>
+      @if (owner(); as id) {
+        <a class="no-print" [routerLink]="['/my-orders',id]">Управление билетом</a>
+      }
+      @if (ownerOrder.error()) {
+        <p role="alert">Заказ недоступен для передачи пропуска. Проверьте соединение и доступ к заказу в браузере покупки.</p>
+      }
+      <button class="btn btn-ghost btn-sm" (click)="reload()">Обновить билет</button>
     </section>
     }
   } @else if (ticket.error(); as e) {
@@ -79,12 +126,12 @@
       <section class="invalid">
         <strong class="invalid-title">Билет не найден</strong>
         <span class="text-2 text-sm">Проверьте ссылку или обновите заказ в браузере, где оформляли покупку.</span>
-        @if(orderId){<a [routerLink]="['/result',orderId]">Обновить заказ</a>}
-        <button class="btn btn-ghost" (click)="ticket.reload()">Проверить ещё раз</button>
+        @if(orderId){<a [routerLink]="['/my-orders',orderId]">Обновить заказ</a>}
+        <button class="btn btn-ghost" (click)="reload()">Проверить ещё раз</button>
         <a routerLink="/" class="text-sm">На главную</a>
       </section>
     } @else {
-      <app-load-error (retry)="ticket.reload()" />
+      <app-load-error (retry)="reload()" />
     }
   } @else {
     <span class="note">Загружаем билет…</span>

@@ -5,14 +5,20 @@ import {
   ManagedLayout,
   ManagedResource,
   Department,
-  BookingPolicy,
-  WalkStatus,
-  WalkSetup,
   NewBookingSetup,
 } from '../core/api/contract';
+import {
+  BookingPolicy,
+  WalkStatus,
+  WalkPolicy as WalkSetup,
+  TariffPreview,
+  BookingConfig,
+} from '../core/api/extended';
+import { agePolicy, validAges, validSchedule } from '../core/family';
+import { todayEkb, addDays, toMinutes } from '../core/format';
+import { AgeFields, PriceImpact } from './age-settings';
 import { Ready } from './readiness';
-import { toMinutes } from '../core/format';
-@Component({ imports: [...controls, Ready], templateUrl: './departments.html' })
+@Component({ imports: [...controls, Ready, AgeFields, PriceImpact], templateUrl: './departments.html' })
 export class Page extends Workspace {
   record?: ManagedDepartment;
   info?: Department;
@@ -47,8 +53,68 @@ export class Page extends Workspace {
     if (m == null || !Number.isInteger(m) || m < 1 || m > 1440 || k == null || k < 0 || k > 100000000)
       throw new Error('Проверьте интервал и сумму доплаты. Для отключения укажите цену 0.');
   }
+  initialSchedule = '';
+  impact?: TariffPreview;
+  sampleStart = this.tomorrow + 'T10:00';
+  sampleEnd = this.tomorrow + 'T11:00';
+  sampleAdults = 1;
+  sampleChildren = '';
+  sampleSeats = 1;
+  addChange() {
+    const rows = this.policy!.age_schedule!;
+    if (rows.length >= 32) return;
+    const prev = rows.at(-1);
+    const valid_from = prev?.valid_from ? addDays(prev.valid_from, 1) : this.tomorrow;
+    rows.push({ ...agePolicy(this.policy, valid_from), valid_from });
+    this.editSettings();
+  }
+  checkAge(p: WalkSetup | BookingPolicy) {
+    if (!validAges(p))
+      throw new Error(
+        'Проверьте возрастные границы от 1 до 18 лет. Детский порог должен быть ниже полного. Лимит детей от 0 до 1000.',
+      );
+    if ('age_schedule' in p && !validSchedule(p.age_schedule ?? [], todayEkb()))
+      throw new Error(
+        'Укажите до 32 будущих дат по возрастанию без повторов и проверьте пороги и лимиты каждой даты.',
+      );
+  }
+  testAges() {
+    this.run(async () => {
+      const p = this.policy!;
+      this.checkAge(p);
+      const ages = this.sampleChildren.trim() ? this.sampleChildren.split(',').map((a) => a.trim()) : [];
+      if (
+        !this.sampleStart ||
+        !this.sampleEnd ||
+        this.sampleStart >= this.sampleEnd ||
+        !Number.isInteger(this.sampleAdults) ||
+        this.sampleAdults < 1 ||
+        !Number.isInteger(this.sampleSeats) ||
+        this.sampleSeats < 1 ||
+        this.sampleSeats > this.resources.length ||
+        ages.some((a) => !/^\d{1,2}$/.test(a) || +a > 17)
+      )
+        throw new Error('Проверьте время, состав и число мест для примера.');
+      const { tariffs } = await this.api.get<BookingConfig>('tariffs/' + encodeURIComponent(this.dep));
+      this.impact = await this.api.send<TariffPreview>(this.base + '/tariff-preview', {
+        tariffs,
+        age_schedule: p.age_schedule,
+        selection: {
+          department_id: this.dep,
+          starts_at: iso(this.sampleStart),
+          ends_at: iso(this.sampleEnd),
+          resource_ids: this.resources.slice(0, this.sampleSeats).map((r) => r.id),
+          guests: [
+            { category: 'adult', count: this.sampleAdults },
+            ...ages.map((age) => ({ category: 'child', age: +age, count: 1 })),
+          ],
+        },
+      });
+    });
+  }
   settingsDirty = false;
   editSettings() {
+    this.impact = undefined;
     this.settingsDirty = true;
     this.dirty = true;
   }
@@ -66,6 +132,7 @@ export class Page extends Workspace {
     this.resources = [];
     this.record = undefined;
     this.info = undefined;
+    this.impact = undefined;
     this.policy = undefined;
     this.walk = undefined;
     this.setup = undefined;
@@ -90,7 +157,12 @@ export class Page extends Workspace {
     if (d.sync_status !== 'ready') return;
     if (d.mode === 'info') {
       this.walk = await this.api.get<WalkStatus>(this.walkPath);
-      this.setup = { overtime_minutes: 30, overtime_kopecks: 0, ...this.walk.policy };
+      this.setup = {
+        overtime_minutes: 30,
+        overtime_kopecks: 0,
+        ...this.walk.policy,
+        ...agePolicy(this.walk.policy, this.today),
+      };
       this.price = this.setup.unit_kopecks ? this.setup.unit_kopecks / 100 : undefined;
     } else {
       const policy = await this.api.get<BookingPolicy>(this.base + '/booking-policy');
@@ -98,8 +170,17 @@ export class Page extends Workspace {
         overtime_minutes: 30,
         overtime_kopecks: 0,
         ...policy,
+        ...(d.mode === 'session'
+          ? {
+              ...agePolicy(policy, this.today),
+              age_schedule: (policy.age_schedule ?? [])
+                .filter((r) => r.valid_from > this.today)
+                .map((r) => ({ ...r, max_minors_per_adult: r.max_minors_per_adult ?? 0 })),
+            }
+          : { sauna_deposit_percent: policy.sauna_deposit_percent ?? 0 }),
         counter_resource_ids: policy.counter_resource_ids ?? [],
       };
+      this.initialSchedule = JSON.stringify(this.policy.age_schedule ?? []);
       const registry: ManagedResource[] = [];
       for (;;) {
         const page = await this.api.get<ManagedLayout>(this.base + '/resources', {
@@ -187,7 +268,13 @@ export class Page extends Workspace {
         : {};
     const settings =
       this.settingsDirty && kind !== 'walk' && kind !== 'policy'
-        ? { policy: this.policy, pause: this.pause, setup: this.setup, price: this.price }
+        ? {
+            initialSchedule: this.initialSchedule,
+            policy: this.policy,
+            pause: this.pause,
+            setup: this.setup,
+            price: this.price,
+          }
         : undefined;
     try {
       await this.loadDeps(false);
@@ -205,12 +292,14 @@ export class Page extends Workspace {
       async () => {
         if (kind === 'walk' && this.setup) {
           if (!this.price || this.price < 0) throw new Error('Укажите цену за человека');
+          this.checkAge(this.setup);
           this.checkOvertime(this.setup);
           if (this.setup.child_kopecks != null && this.setup.child_kopecks < 0)
             throw new Error('Проверьте детскую цену.');
           await this.api.send(this.walkPath, { ...this.setup, unit_kopecks: Math.round(this.price * 100) }, 'PUT');
         } else if (kind === 'policy' && this.policy) {
           const p = this.policy;
+          if (this.mode === 'session') this.checkAge(p);
           this.checkOvertime(p);
           if (!p.online_sales_enabled && (!p.sales_pause_reason.trim() || !this.pause))
             throw new Error('Укажите срок и причину паузы');
@@ -218,6 +307,13 @@ export class Page extends Workspace {
             this.base + '/booking-policy',
             {
               ...p,
+              age_schedule:
+                this.mode === 'session' && JSON.stringify(p.age_schedule) !== this.initialSchedule
+                  ? p.age_schedule
+                  : undefined,
+              child_from_age: this.mode === 'session' ? p.child_from_age : undefined,
+              full_from_age: this.mode === 'session' ? p.full_from_age : undefined,
+              max_minors_per_adult: this.mode === 'session' ? p.max_minors_per_adult : undefined,
               sauna_extra_from_age: this.mode === 'sauna' ? p.sauna_extra_from_age : undefined,
               sauna_deposit_percent: this.mode === 'sauna' ? p.sauna_deposit_percent : undefined,
               sales_paused_until: p.online_sales_enabled ? null : iso(this.pause),
@@ -279,7 +375,8 @@ export class Page extends Workspace {
           this.walk = await this.api.get<WalkStatus>(this.walkPath);
           const p = this.walk.policy;
           this.setup.version = p.version;
-          this.conflict = this.money(p.unit_kopecks) + ' · ' + p.duration_minutes + ' мин · ' + p.capacity + ' чел.';
+          this.conflict =
+            this.money(p.unit_kopecks) + ' · ' + p.duration_minutes + ' мин · ' + p.capacity + ' чел.';
         } else {
           this.record = await this.api.get<ManagedDepartment>(this.base);
           this.info = this.record.active ? await this.api.get<Department>(this.base + '/info') : undefined;

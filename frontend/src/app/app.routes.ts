@@ -47,9 +47,20 @@ export const routes: Routes = [
     title: 'Проверка суммы и оплата',
   },
   {
+    path: 'my-orders/:orderId',
+    loadComponent: () => import('./pages/result/result').then((m) => m.ResultPage),
+    data: { recoverOrder: true },
+    title: 'Мой заказ',
+  },
+  {
     path: 'result/:orderId',
     loadComponent: () => import('./pages/result/result').then((m) => m.ResultPage),
     title: 'Результат оплаты',
+  },
+  {
+    path: 'guest-pass',
+    loadComponent: () => import('./pages/guest-pass/guest-pass').then((m) => m.GuestPassPage),
+    title: 'Гостевой пропуск',
   },
   {
     path: 'ticket/:token',

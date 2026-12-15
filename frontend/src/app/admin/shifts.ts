@@ -1,7 +1,22 @@
 import { Component } from '@angular/core';
 import { Workspace, controls, dirtyGuard } from './workspace';
 import { Shift, ShiftSale, ShiftPage } from '../core/api/contract';
+import { StaffError } from '../core/api/staff';
 export const shifts = 'cashier/shifts';
+
+const rubles = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function shiftMoney(kopecks: number | null | undefined) {
+  if (kopecks == null) return '—';
+  return (kopecks < 0 ? '−' : '') + rubles.format(Math.abs(kopecks) / 100) + ' ₽';
+}
+const breakdown = [
+  { label: 'Продажи билетов', kind: 'ticket', cash: 'cash_ticket_kopecks', card: 'card_ticket_kopecks' },
+  { label: 'Доплаты за время', kind: 'overtime', cash: 'cash_overtime_kopecks', card: 'card_overtime_kopecks' },
+  { label: 'Возвраты', kind: 'refund', cash: 'cash_refund_kopecks', card: 'card_refund_kopecks' },
+] as const;
+export function hasBreakdown(s: Shift) {
+  return breakdown.every((r) => s[r.cash] != null && s[r.card] != null);
+}
 export function ownShift(rows: Shift[], id: string, bath: number) {
   return rows.find((s) => !s.closed_at && s.actor_id === id && s.bath_id === bath);
 }
@@ -11,23 +26,56 @@ export async function requireShift(api: import('../core/api/staff').Staff, actor
   return shift.id;
 }
 export function verifySales(rows: ShiftSale[], s: Shift) {
-  const total = (key: string) => rows.filter((r) => r.test_tender === key).reduce((a, r) => a + r.amount_kopecks, 0);
-  return rows.length === s.count && total('cash') === s.cash_kopecks && total('card') === s.card_kopecks;
+  if (rows.length !== s.count) return false;
+  // The journal signs refunds, while shift subtotals use their positive magnitudes.
+  const amounts = {
+    cash: { ticket: 0, overtime: 0, refund: 0 },
+    card: { ticket: 0, overtime: 0, refund: 0 },
+  };
+  for (const r of rows) {
+    const kind = r.kind ?? 'ticket';
+    amounts[r.test_tender][kind] += kind === 'refund' ? Math.abs(r.amount_kopecks) : r.amount_kopecks;
+  }
+  return (['cash', 'card'] as const).every((tender) => {
+    const a = amounts[tender];
+    return (
+      a.ticket + a.overtime - a.refund === s[tender === 'cash' ? 'cash_kopecks' : 'card_kopecks'] &&
+      breakdown.every((r) => s[r[tender]] == null || s[r[tender]] === a[r.kind])
+    );
+  });
 }
-@Component({ imports: controls, templateUrl: './shifts.html' })
+@Component({ imports: controls, templateUrl: './shifts.html', styleUrl: './shifts.scss' })
 export class Page extends Workspace {
+  readonly shiftMoney = shiftMoney;
+  readonly breakdown = breakdown;
+  readonly hasBreakdown = hasBreakdown;
   status = '';
   off = 0;
   start = 0;
   rows: Shift[] = [];
   selected?: Shift;
+  previous?: Shift;
+  needsRefresh = false;
   sales: ShiftSale[] = [];
   actual: number | null = null;
   comment = '';
-  verify = verifySales;
+  matches = false;
   kop = (v: number) => Math.round(v * 100);
-  difference = (n: number) =>
-    n < 0 ? 'Недостача ' + this.money(-n) : n ? 'Излишек ' + this.money(n) : 'Без расхождения';
+  difference = (n: number | null) =>
+    n == null ? '—' : n < 0 ? 'Недостача ' + shiftMoney(n) : n ? 'Излишек +' + shiftMoney(n) : 'Без расхождения';
+  canClose(s: Shift) {
+    return !s.closed_at && (this.me.role === 'owner' || (s.actor_id === this.me.id && this.auth.can('cashier')));
+  }
+  validClose(s: Shift) {
+    return (
+      !this.needsRefresh &&
+      this.actual != null &&
+      this.actual >= 0 &&
+      this.actual <= 1e10 &&
+      this.kop(this.actual) / 100 === this.actual &&
+      ((this.kop(this.actual) === s.expected_kopecks && s.actor_id === this.me.id) || !!this.comment.trim())
+    );
+  }
   constructor() {
     super();
     this.run(async () => {
@@ -38,30 +86,48 @@ export class Page extends Workspace {
     });
   }
   async fetch() {
-    this.rows = (
-      await this.api.get<ShiftPage>(shifts, {
-        bath_id: this.bath || undefined,
-        status: this.status,
-        limit: 20,
-        offset: this.off,
-      })
-    ).items;
+    const page = await this.api.get<ShiftPage>(shifts, {
+      bath_id: this.bath || undefined,
+      status: this.status,
+      limit: 20,
+      offset: this.off,
+    });
+    this.rows = this.me.role === 'cashier' ? page.items.filter((s) => s.actor_id === this.me.id) : page.items;
   }
-  list(n: number) {
-    if (!dirtyGuard(this)) return;
+  list(n: number, filter?: HTMLSelectElement) {
+    if (!dirtyGuard(this)) {
+      if (filter) filter.value = this.status;
+      return;
+    }
+    if (filter) this.status = filter.value;
     this.dirty = false;
     this.off = n;
     this.selected = undefined;
+    this.previous = undefined;
+    this.rows = [];
     this.run(() => this.fetch());
   }
   async detail(id: string) {
     const path = shifts + '/' + encodeURIComponent(id);
-    const [s, rows] = await Promise.all([this.api.get<Shift>(path), this.api.all<ShiftSale>(path + '/sales')]);
+    let s = await this.api.get<Shift>(path);
+    if (!hasBreakdown(s)) s = await this.api.get<Shift>(path);
+    if (this.me.role === 'cashier' && s.actor_id !== this.me.id) throw new Error('Смена недоступна.');
+    const rows = await this.api.all<ShiftSale>(path + '/sales');
+    const before = this.selected;
+    if (before && before.id === id && !before.closed_at && before.version !== s.version) {
+      this.previous = before;
+      this.actual = null;
+      this.dirty = !s.closed_at && !!this.comment;
+    }
     this.selected = s;
     this.sales = rows;
+    this.matches = verifySales(rows, s);
+    this.needsRefresh = false;
   }
   open(s: Shift) {
+    if (this.busy()) return;
     if (this.dirty && !confirm('Отменить ввод суммы?')) return;
+    this.selected = this.previous = undefined;
     this.actual = null;
     this.dirty = false;
     this.comment = '';
@@ -76,7 +142,11 @@ export class Page extends Workspace {
   }
   close(s: Shift) {
     if (
+      this.busy() ||
+      this.selected !== s ||
+      !this.canClose(s) ||
       this.actual == null ||
+      !this.validClose(s) ||
       !confirm(
         'Закрыть смену ' +
           this.bathName(s.bath_id) +
@@ -85,29 +155,50 @@ export class Page extends Workspace {
           ' от ' +
           this.dt(s.opened_at) +
           '? Ожидается ' +
-          this.money(s.expected_kopecks),
+          shiftMoney(s.expected_kopecks) +
+          ' · Пересчитано ' +
+          shiftMoney(this.kop(this.actual)) +
+          ' · ' +
+          this.difference(this.kop(this.actual) - s.expected_kopecks),
       )
     )
       return;
     const actual_kopecks = this.kop(this.actual);
-    this.run(
-      async () => {
-        const r = await this.api.send<Shift>(shifts + '/' + s.id + '/close', {
+    return this.run(async () => {
+      let r: Shift;
+      try {
+        r = await this.api.send<Shift>(shifts + '/' + s.id + '/close', {
           version: s.version,
           actual_kopecks,
           comment: this.comment.trim(),
         });
-        this.selected = r;
-        this.dirty = false;
-        this.note.set(
-          r.difference_kopecks === actual_kopecks - r.expected_kopecks
-            ? 'Смена закрыта. ' + this.difference(r.difference_kopecks)
-            : 'Итоги закрытия расходятся. Обратитесь к владельцу.',
-        );
+      } catch (e) {
+        if (!(e instanceof StaffError) || e.code !== 'version_conflict' || e.status !== 409) throw e;
+        this.needsRefresh = true;
+        this.actual = null;
+        this.start = 0;
+        try {
+          await this.detail(s.id);
+        } catch {
+          throw new Error('Смена изменилась. Не удалось получить итоги. Обновите смену перед закрытием.');
+        }
         await this.fetch();
-        await this.detail(s.id);
-      },
-      () => this.detail(s.id),
-    );
+        throw new Error(
+          this.selected?.closed_at
+            ? 'Смену уже закрыли. Проверьте итоговые суммы.'
+            : 'Итоги смены изменились. Пересчитайте наличные, введите сумму заново и подтвердите закрытие.',
+        );
+      }
+      this.previous = undefined;
+      this.selected = r;
+      this.dirty = false;
+      this.note.set(
+        r.difference_kopecks === actual_kopecks - r.expected_kopecks
+          ? 'Смена закрыта. ' + this.difference(r.difference_kopecks)
+          : 'Итоги закрытия расходятся. Обратитесь к владельцу.',
+      );
+      await this.fetch();
+      await this.detail(s.id);
+    });
   }
 }

@@ -1,7 +1,13 @@
-// Run from frontend with node scripts/contract.mjs after an OpenAPI change.
+// Run from frontend with node scripts/contract.mjs [backend commit] after an OpenAPI change.
+import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parse } from 'yaml';
-const api = parse(readFileSync('../backend/api/openapi.yaml', 'utf8'));
+const ref = process.argv[2];
+const api = parse(
+  ref
+    ? execFileSync('git', ['show', '--end-of-options', ref + ':backend/api/openapi.yaml'], { encoding: 'utf8' })
+    : readFileSync('../backend/api/openapi.yaml', 'utf8'),
+);
 function type(s) {
   if (s.$ref) return s.$ref.split('/').pop();
   if (s.enum) return s.enum.map((v) => JSON.stringify(v)).join(' | ');

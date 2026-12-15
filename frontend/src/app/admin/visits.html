@@ -1,37 +1,86 @@
 <div class="work">
   <h1 class="admin-h1">Посещения</h1>
   <work-scope [p]="this" [all]="me.role !== 'controller'" [anyDep]="true" (changed)="load(0)" />
-  @if (bath && scopeReady) {
+  @if (canCheck && scopeReady) {
     <ticket-check [page]="this" />
-  } @else if (scopeReady) {
-    <p>Для проверки билета выберите баню.</p>
+  } @else if (scopeReady && me.role !== 'manager') {
+    <p>Для проверки билета выберите баню и отделение.</p>
   }
   @if (pending) {
     <button [disabled]="busy()" (click)="retry()">Повторить запрос доплаты</button>
   }
   <div class="work-row">
     <label
-      >Тестовая регистрация<select [(ngModel)]="status" (change)="load(0)">
+      >Тестовая регистрация<select [disabled]="busy()" [(ngModel)]="status" (change)="load(0)">
         <option value="">Все</option>
         <option value="inside">Внутри</option>
+        <option value="overdue">Без выхода после окончания</option>
         <option value="exited">Вышли</option>
       </select></label
     >
-    <button (click)="refresh()">Обновить</button>
+    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
   </div>
   <work-status [page]="this" />
+  @if (inside != null) {
+    <p>Сейчас внутри {{ bath ? 'в бане' : 'во всех доступных банях' }} — {{ inside }} чел.</p>
+  }
+  @if (available != null) {
+    <p>Свободно в отделении — {{ available }} чел.</p>
+  }
+  @if (canCorrect && correction; as c) {
+    @let r = c.row;
+    <section aria-label="Исправление отметки">
+      <h2>Отменить ошибочный {{ r.exited_at ? 'выход' : 'вход' }}?</h2>
+      <p>
+        {{ bathName(r.bath_id) }} · {{ departmentName(r) }} · Заказ {{ r.order_id }} · {{ who(r) }} ·
+        {{ r.guests }} чел.
+      </p>
+      <p>{{ r.exited_at ? 'Выход' : 'Вход' }} {{ dt(r.exited_at || r.entered_at) }} по Екатеринбургу.</p>
+      @if (r.exited_at) {
+        <p>Гости снова будут числиться внутри. Время превышения и доплата продолжат расти.</p>
+      } @else {
+        <p>Отметка будет снята. По действующему билету можно будет войти снова в разрешённое время.</p>
+      }
+      <p>Продажа сохранится. Деньги не возвращаются.</p>
+      <label
+        >Причина исправления (от 1 до 300 знаков)
+        <textarea
+          #correctionReason
+          [(ngModel)]="c.reason"
+          [disabled]="busy() || c.retry"
+          rows="3"
+          required
+        ></textarea>
+        @if (c.reason.trim() && !validReason) {
+          <span role="alert">Сократите причину до 300 знаков.</span>
+        }
+      </label>
+      @if (c.stale) {
+        <p role="alert">Выберите актуальную отметку в журнале и проверьте время перед подтверждением.</p>
+      } @else {
+        <button [disabled]="busy() || !validReason" (click)="confirmCorrection()">
+          {{ c.retry ? 'Повторить исходный запрос' : 'Подтвердить исправление' }}
+        </button>
+      }
+      <button [disabled]="busy()" (click)="correction = undefined">Закрыть</button>
+    </section>
+  }
   <p>На странице проходов — {{ rows.length }}, гостей — {{ people }}</p>
   @for (r of rows; track key(r)) {
     <section>
-      <strong>{{ bathName(r.bath_id) }} · {{ r.department_id }} · {{ r.guests }} чел.</strong>
+      <strong>{{ bathName(r.bath_id) }} · {{ departmentName(r) }} · {{ r.guests }} чел.</strong>
       <p>Заказ {{ r.order_id }} · {{ who(r) }}</p>
       <p>
         Вход {{ dt(r.entered_at) }} · план до {{ dt(r.scheduled_end) }} ·
         {{ r.exited_at ? 'Выход ' + dt(r.exited_at) : 'Внутри' }} · превышение {{ r.overtime_seconds }} с
       </p>
       <p>
-        Доплата {{ money(r.overtime_kopecks ?? 0) }} ·
-        {{ r.overtime_paid ? 'Оплачено' : r.overtime_kopecks ? 'Не оплачено' : 'Не требуется' }}
+        @if (r.exited_at) {
+          Итоговая доплата {{ money(r.overtime_kopecks ?? 0) }} ·
+          {{ r.overtime_paid ? 'Оплачено' : r.overtime_kopecks ? 'Не оплачено' : 'Не требуется' }}
+        } @else {
+          Предварительная доплата {{ money(r.overtime_kopecks ?? 0) }}
+        }
       </p>
       @if (canCollect(r)) {
         <div class="work-row">
@@ -43,6 +92,11 @@
           >
           <button [disabled]="busy() || !!pending" (click)="collect(r)">Принять доплату</button>
         </div>
+      }
+      @if (correctable(r)) {
+        <button [disabled]="busy() || !!correction?.retry" (click)="beginCorrection(r)">
+          Отменить ошибочный {{ r.exited_at ? 'выход' : 'вход' }}
+        </button>
       }
       @if (admin && !r.exited_at) {
         @if (manual === key(r)) {
@@ -57,7 +111,7 @@
     <p>Посещений нет</p>
   }
   <div class="work-row">
-    <button [disabled]="!off" (click)="load(off - 25)">Назад</button
-    ><button [disabled]="rows.length < 25" (click)="load(off + 25)">Далее</button>
+    <button [disabled]="busy() || !off" (click)="load(off - 25)">Назад</button
+    ><button [disabled]="busy() || rows.length < 25" (click)="load(off + 25)">Далее</button>
   </div>
 </div>

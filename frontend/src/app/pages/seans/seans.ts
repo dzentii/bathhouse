@@ -1,3 +1,4 @@
+import {agePolicy, groupError, policyText} from '../../core/family';
 import {SeatMap} from '../../shared/seat-map';
 import {DestroyRef, HostListener, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -14,7 +15,7 @@ import { MoneyPipe } from '../../shared/money.pipe';
 
 @Component({
   selector: 'app-seans',
-  imports: [SeatMap,RouterLink, SiteHeader, Notice, LoadError, MoneyPipe],
+  imports: [SeatMap, RouterLink, SiteHeader, Notice, LoadError, MoneyPipe],
   templateUrl: './seans.html',
   styleUrl: './seans.scss',
 })
@@ -92,9 +93,29 @@ export class SeansPage {
     return { kind: 'session', banyaId: this.banyaId(), departmentId: this.departmentId(), date: this.date()!, sessionId: s.id, start: s.start, end: s.end, seats: this.sortedPicked() };
   });
 
+  readonly group = computed(() => {
+    const d = this.store.draft();
+    return d?.selection.kind === 'session' &&
+      d.selection.departmentId === this.departmentId() &&
+      d.guests.children.length
+      ? d.guests
+      : { adults: this.picked().length, children: [] };
+  });
+  readonly rule = computed(() => agePolicy(this.policy()?.ageConfig, this.date() ?? ''));
+  readonly policyText = policyText;
+  readonly groupIssue = computed(() => {
+    const selection = this.selection();
+    if (!selection) return '';
+    return groupError(
+      this.group(),
+      this.rule(),
+      this.avail.value()?.remainingGuests ?? this.session()?.remainingGuests,
+      selection.seats.length,
+    );
+  });
   readonly quote = rxResource({
-    params: () => this.selection() ?? undefined,
-    stream: ({ params }) => params ? this.api.quote(params, { adults: params.seats.length, children: [] }) : of(undefined),
+    params: () => (!this.groupIssue() && this.selection() ? { s: this.selection()!, g: this.group() } : undefined),
+    stream: ({ params }) => (params ? this.api.quote(params.s, params.g) : of(undefined)),
   });
 
   /** Итог без исключения: в состоянии ошибки value() ресурса бросает. */
@@ -111,16 +132,16 @@ export class SeansPage {
 
   constructor() {
     inject(DestroyRef).onDestroy(atMidnightEkb(() => this.refresh()));
-    effect(cleanup => {
+    effect((cleanup) => {
       const at = this.avail.hasValue() && this.avail.value().refreshAt;
       if (!at || this.avail.isLoading()) return;
-      const timer = setTimeout(() => this.refresh(), Math.min(2147483000,Math.max(100, at - Date.now() + 100)));
+      const timer = setTimeout(() => this.refresh(), Math.min(2147483000, Math.max(100, at - Date.now() + 100)));
       cleanup(() => clearTimeout(timer));
     });
     let lastConflict = '';
     effect(() => {
       const err = this.quote.error();
-      if (!err || asApiError(err).conflictKind !== 'resource') return;
+      if (!err || !['resource', 'capacity'].includes(asApiError(err).conflictKind ?? '')) return;
       const key = JSON.stringify(this.selection());
       this.flash.set(asApiError(err).message);
       if (key !== lastConflict) {
@@ -131,33 +152,44 @@ export class SeansPage {
     // Восстанавливаем прежний выбор этого отделения (например, после «Изменить выбор»).
     const d = this.store.draft();
     effect(() => {
-      const list = (this.dates.hasValue() ? this.dates.value() : undefined);
-      if (!list || list.some(x => x.date === this.date() && (x.hasSessions || x.status === 'sold_out'))) return;
-      if (this.date()) untracked(() => {this.sessionId.set(null);this.picked.set([]);});
-      const prev = d?.selection.kind === 'session' && d.selection.departmentId === untracked(this.departmentId) ? d.selection : null;
-      const pick = prev && list.some((x) => x.date === prev.date && (x.hasSessions || x.status === 'sold_out'))
-        ? prev.date : list.find((x) => x.hasSessions)?.date ?? list.find(x=>x.status==='sold_out')?.date ?? null;
+      const list = this.dates.hasValue() ? this.dates.value() : undefined;
+      if (!list || list.some((x) => x.date === this.date() && (x.hasSessions || x.status === 'sold_out'))) return;
+      if (this.date())
+        untracked(() => {
+          this.sessionId.set(null);
+          this.picked.set([]);
+        });
+      const prev =
+        d?.selection.kind === 'session' && d.selection.departmentId === untracked(this.departmentId)
+          ? d.selection
+          : null;
+      const pick =
+        prev && list.some((x) => x.date === prev.date && (x.hasSessions || x.status === 'sold_out'))
+          ? prev.date
+          : (list.find((x) => x.hasSessions)?.date ?? list.find((x) => x.status === 'sold_out')?.date ?? null);
       untracked(() => {
         this.date.set(pick);
-        if (prev && pick === prev.date) { this.sessionId.set(prev.sessionId); this.picked.set(prev.seats); }
-        else this.conflictSeats.set([]);
+        if (prev && pick === prev.date) {
+          this.sessionId.set(prev.sessionId);
+          this.picked.set(prev.seats);
+        } else this.conflictSeats.set([]);
       });
     });
     // Автовыбор первого сеанса с местами.
     effect(() => {
-      const list = (this.sessions.hasValue() ? this.sessions.value() : undefined);
+      const list = this.sessions.hasValue() ? this.sessions.value() : undefined;
       if (!list) return;
       const cur = untracked(this.sessionId);
       if (cur && list.some((s) => s.id === cur)) return;
       untracked(() => {
-        this.sessionId.set(list.find((s) => s.free > 0)?.id ?? list[0]?.id ?? null);
+        this.sessionId.set(list.find((s) => s.free > 0 && s.remainingGuests !== 0)?.id ?? list[0]?.id ?? null);
         this.picked.set([]);
         this.conflictSeats.set([]);
       });
     });
     // Если выбранное место стало недоступно — убираем его и объясняем.
     effect(() => {
-      const a = (this.avail.hasValue() ? this.avail.value() : undefined);
+      const a = this.avail.hasValue() ? this.avail.value() : undefined;
       if (!a) return;
       const cur = untracked(this.picked);
       const lost = cur.filter((s) => a.seats[s] !== 'free');
@@ -201,9 +233,14 @@ export class SeansPage {
   continue(): void {
     const sel = this.selection();
     if (!sel || !this.q() || this.quote.isLoading()) return;
-    const prev = this.store.draft();
-    const sameSeats = prev?.selection.kind === 'session' && prev.selection.seats.length === sel.seats.length;
-    this.store.setSelection(sel, sameSeats ? prev!.guests : undefined);
+    this.store.setSelection(sel, this.group());
+    this.router.navigate(['/order']);
+  }
+
+  editGroup() {
+    const s = this.selection();
+    if (!s) return;
+    this.store.setSelection(s, this.group());
     this.router.navigate(['/order']);
   }
 

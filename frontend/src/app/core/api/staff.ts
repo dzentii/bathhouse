@@ -53,7 +53,7 @@ export class Staff {
       .map(([k, v]) => k + '=' + encodeURIComponent(String(v)))
       .join('&');
     const write = !['GET', 'DELETE'].includes(method);
-    const signature = JSON.stringify([this.auth.session()?.profile?.session_id, method, url, body, params]);
+    const signature = key ?? JSON.stringify([this.auth.session()?.profile?.session_id, method, url, body, params]);
     if (write) headers['X-Idempotency-Key'] = key ?? this.retry.get(signature) ?? uuidv4();
     if (this.cooldown > Date.now())
       return throwError(() => new Error('Повторите через ' + Math.ceil((this.cooldown - Date.now()) / 1000) + ' с.'));
@@ -67,13 +67,15 @@ export class Staff {
       catchError((e: HttpErrorResponse) => {
         const code = e.error?.error?.code || '';
         const uncertain = e.status === 0 || e.status >= 500 || code === 'request_in_progress';
-        if (uncertain && write) this.retry.set(signature, headers['X-Idempotency-Key']);
+        if (uncertain && write && !key) this.retry.set(signature, headers['X-Idempotency-Key']);
         else this.retry.delete(signature);
         if (e.status === 429 || e.status === 503) {
           const h = e.headers.get('Retry-After');
           if (h) this.cooldown = Number.isFinite(+h) ? Date.now() + 1000 * Number(h) : Date.parse(h);
         }
-        return throwError(() => new StaffError(e.status, code, toApiError(e).message, write && uncertain));
+        return throwError(() => new StaffError(e.status, code,
+          e.status===404 && (path.startsWith('tickets/') || path.endsWith('/manual-exit'))
+            ? 'Проверьте билет, баню и отделение прохода.' : toApiError(e).message, write && uncertain));
       }),
     );
   }

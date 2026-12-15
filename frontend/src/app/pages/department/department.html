@@ -34,8 +34,9 @@
           @if(!data.isLoading()){<strong>{{ w.active ? 'Свободно сейчас — '+w.available+' из '+w.policy.capacity : 'Приём сейчас закрыт' }}</strong>}
           <span>{{w.policy.duration_minutes}} мин · {{w.policy.unit_kopecks | money}} за гостя</span>
           @if (w.policy.child_kopecks != null) {
-            <span>До 3 лет бесплатно, с 3 до 7 лет {{w.policy.child_kopecks | money}}, с 8 лет полный тариф.</span>
-          }
+            <span>До {{w.policy.child_from_age ?? 3}} лет бесплатно, далее {{w.policy.child_kopecks | money}}, с {{w.policy.full_from_age ?? 8}} лет полный тариф.</span>
+          } @else {<span>Для всех возрастов действует единый тариф.</span>}
+          @if(w.policy.max_minors_per_adult){<span>До {{w.policy.max_minors_per_adult}} детей на взрослого.</span>}
           <span>Нужен взрослый от 18 лет. В числе гостей учитываются все дети.</span>
           <button type="button" class="btn btn-ghost" (click)="data.reload()" [disabled]="data.isLoading()">Обновить наличие</button>
         </section>

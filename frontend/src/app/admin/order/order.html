@@ -24,6 +24,9 @@
       <dl class="dl">
         @if (o.buyer.name) { <dt>Имя</dt><dd>{{ o.buyer.name }}</dd> }
         @if (o.buyer.phone) { <dt>Телефон</dt><dd>{{ o.buyer.phone }}</dd> }
+        @if(o.quote.age_policy;as p){
+          <dt>Правила на дату покупки</dt><dd>Детский тариф с {{p.child_from_age}} лет · Полный с {{p.full_from_age}} лет · Детей на взрослого {{p.max_minors_per_adult || 'без ограничения'}}</dd>
+        }
         <dt>Взрослые</dt><dd>{{ o.guests.adults }}</dd>
         @if (o.guests.children.length) { <dt>Дети</dt><dd>{{ kids(o) }}</dd> }
       </dl>
@@ -39,6 +42,9 @@
           <dt>Сумма возврата</dt><dd>{{o.refunded | money}}</dd>
         }
         <dt>Зафиксировано</dt><dd class="strong">{{ o.quote.total | money }} (полная)</dd>
+        @if(o.paidAmount!=null){<dt>Принято до возвратов</dt><dd>{{o.paidAmount|money}}</dd>}
+        @if(o.depositPaid){<dt>Аванс</dt><dd>{{o.depositPaid|money}}</dd>}
+        @if(o.balancePaidAt){<dt>Доплата</dt><dd>{{time(o.balancePaidAt)}}</dd>}
         <dt>Тестовая оплата</dt>
         <dd>
           @if (isStaff(o)) {

@@ -1,38 +1,68 @@
 <app-site-header [step]="3" />
 <main class="container page-main">
-  @if(!token&&invitation()){
-    <section class="card gap-16"><h1 class="h2">Заказ по ссылке</h1><p>Откройте заказ в этой вкладке, чтобы проверить данные и перейти к тестовой оплате. Ссылка одноразовая.</p>
-    <button class="btn btn-primary" [disabled]="claiming()" (click)="accept()">Открыть заказ</button>
-    @if(claimError()){<p role="alert">{{claimError()}}</p>}</section>
-  } @else if (!token) {
-    <app-notice kind="empty" title="Оформление не найдено">Доступ к этому оформлению есть только в браузере, где оно создано. <a routerLink="/">На главную</a></app-notice>
-  } @else if (order.error(); as e) {
-    @if (connectionLost(e)){
-      <app-notice title="Проверяем оплату" kind="warn">
-        Не удалось получить состояние заказа. <button class="btn btn-ghost" (click)="order.reload()">Проверить ещё раз</button>
-      </app-notice>
-    } @else {<app-load-error [message]="msg(e)" (retry)="order.reload()" />}
-  } @else if ((order.hasValue() ? order.value() : undefined); as o) {
-    <section aria-live="polite" class="hold" [class.low]="remaining() <= 60">
-      <app-icon name="timer" [size]="32" />
-      <div class="stack stack-xs hold-text">
-        <strong class="title-17">{{ heldTitle(o) }}</strong>
-        <span class="text-2 text-sm">Срок определяет сервер — обновление страницы его не продлевает.</span>
-      </div>
-      <div class="timer">
-        <span class="serif clock" role="timer" [attr.aria-label]="'Осталось ' + clock()">{{ clock() }}</span>
-        <div class="track"><div class="fill" [style.width.%]="progress()"></div></div>
-      </div>
+  @if (!token && invitation()) {
+    <section class="card gap-16">
+      <h1 class="h2">Заказ по ссылке</h1>
+      <p>Откройте заказ в этой вкладке, чтобы проверить данные и перейти к тестовой оплате. Ссылка одноразовая.</p>
+      <button class="btn btn-primary" [disabled]="claiming()" (click)="accept()">Открыть заказ</button>
+      @if (claimError()) {
+        <p role="alert">{{ claimError() }}</p>
+      }
     </section>
-
+  } @else if (!token) {
+    <app-notice kind="empty" title="Оформление не найдено"
+      >Доступ к этому оформлению есть только в браузере, где оно создано.
+      <a routerLink="/">На главную</a></app-notice
+    >
+  } @else if (order.error(); as e) {
+    @if (connectionLost(e)) {
+      <app-notice title="Проверяем оплату" kind="warn">
+        Не удалось получить состояние заказа.
+        <button class="btn btn-ghost" (click)="order.reload()">Проверить ещё раз</button>
+      </app-notice>
+    } @else {
+      <app-load-error [message]="msg(e)" (retry)="order.reload()" />
+    }
+  } @else if (order.hasValue() ? order.value() : undefined; as o) {
+    @if (balance(o)) {
+      <section class="card gap-12">
+        <h1 class="h2">Сауна забронирована</h1>
+        <p>
+          Внесено {{ o.depositPaid | money }}. Доплатите до {{ long(o.selection.date) }} в
+          {{ o.selection.start }} по Екатеринбургу.
+        </p>
+        <p>Попытка действует до 10 минут. Банк должен подтвердить доплату до начала визита.</p>
+      </section>
+    } @else {
+      <section aria-live="polite" class="hold" [class.low]="remaining() <= 60">
+        <app-icon name="timer" [size]="32" />
+        <div class="stack stack-xs hold-text">
+          <strong class="title-17">{{ heldTitle(o) }}</strong>
+          <span class="text-2 text-sm">Срок определяет сервер — обновление страницы его не продлевает.</span>
+        </div>
+        <div class="timer">
+          <span class="serif clock" role="timer" [attr.aria-label]="'Осталось ' + clock()">{{ clock() }}</span>
+          <div class="track"><div class="fill" [style.width.%]="progress()"></div></div>
+        </div>
+      </section>
+    }
     <div class="split mt-24">
       <div class="main">
-        @if (o.previousTotal != null) {
+        @if (!balance(o) && o.previousTotal != null) {
           <section class="changed" role="alert">
             <strong class="title-17 changed-title">Сумма изменилась</strong>
-            <span class="changed-text">При проверке заказа применён действующий тариф: было <s>{{ o.previousTotal | money }}</s>, стало <strong class="strong">{{ o.quote.total | money }}</strong>. Новая сумма закреплена до окончания удержания.</span>
+            <span class="changed-text"
+              >При проверке заказа применён действующий тариф: было <s>{{ o.previousTotal | money }}</s
+              >, стало <strong class="strong">{{ o.quote.total | money }}</strong
+              >. Новая сумма закреплена до окончания удержания.</span
+            >
             <label class="agree">
-              <input type="checkbox" [checked]="o.newTotalConfirmed" [disabled]="o.newTotalConfirmed || confirming()" (change)="confirmTotal()">
+              <input
+                type="checkbox"
+                [checked]="o.newTotalConfirmed"
+                [disabled]="o.newTotalConfirmed || confirming()"
+                (change)="confirmTotal()"
+              />
               Согласен с новой суммой
             </label>
           </section>
@@ -41,56 +71,136 @@
         <section class="card gap-16">
           <h2 class="h2-card">Состав заказа</h2>
           <dl class="dl-grid">
-            <div><dt>Посещение</dt><dd>{{ o.banya.name }} · {{ o.department.name }}</dd></div>
-            <div><dt>Дата и время</dt><dd>{{ long(o.selection.date) }} · {{ o.selection.start }}–{{ o.selection.end }}</dd></div>
-            <div><dt>{{ o.selection.kind === 'session' ? 'Места' : 'Помещение' }}</dt><dd>{{ res(o) }}</dd></div>
-            <div><dt>Гости</dt><dd>{{ guests(o) }}</dd></div>
-            <div><dt>Покупатель</dt><dd>{{ o.buyer.name }} · {{ o.buyer.phone }}</dd></div>
-            <div><dt>Заказ</dt><dd>{{ o.id }}</dd></div>
+            <div>
+              <dt>Посещение</dt>
+              <dd>{{ o.banya.name }} · {{ o.department.name }}</dd>
+            </div>
+            <div>
+              <dt>Дата и время</dt>
+              <dd>{{ long(o.selection.date) }} · {{ o.selection.start }}–{{ o.selection.end }}</dd>
+            </div>
+            <div>
+              <dt>{{ o.selection.kind === 'session' ? 'Места' : 'Помещение' }}</dt>
+              <dd>{{ res(o) }}</dd>
+            </div>
+            <div>
+              <dt>Гости</dt>
+              <dd>{{ guests(o) }}</dd>
+            </div>
+            <div>
+              <dt>Покупатель</dt>
+              <dd>{{ o.buyer.name }} · {{ o.buyer.phone }}</dd>
+            </div>
+            <div>
+              <dt>Заказ</dt>
+              <dd>{{ o.id }}</dd>
+            </div>
           </dl>
+          <app-group-summary [groups]="o.quote.admission_groups" [labels]="o.originalSeats" />
+          @if (o.quote.age_policy; as p) {
+            <p class="note">
+              Детский тариф с {{ p.child_from_age }} лет, полный с {{ p.full_from_age }} лет. Лимит детей на
+              взрослого · {{ p.max_minors_per_adult || 'без ограничения' }}.
+            </p>
+          }
+          @for (line of o.quote.lines; track $index) {
+            <div class="spread">
+              <span>{{ line.label }}</span
+              ><span>{{ line.amount | money }}</span>
+            </div>
+          }
         </section>
 
-        <section class="card gap-12">
-          <div class="spread center">
-            <div class="stack stack-xs">
-              <strong class="title-16">Передумали?</strong>
-              <span class="text-2 text-sm">Удержание {{ o.selection.kind === 'session' ? 'всех мест' : 'сауны' }} будет снято — {{ o.selection.kind === 'session' ? 'их' : 'её' }} смогут занять другие гости.</span>
+        @if (!balance(o)) {
+          <section class="card gap-12">
+            <div class="spread center">
+              <div class="stack stack-xs">
+                <strong class="title-16">Передумали?</strong>
+                <span class="text-2 text-sm"
+                  >Удержание {{ o.selection.kind === 'session' ? 'всех мест' : 'сауны' }} будет снято —
+                  {{ o.selection.kind === 'session' ? 'их' : 'её' }} смогут занять другие гости.</span
+                >
+              </div>
+              <button
+                class="btn btn-ghost"
+                type="button"
+                (click)="changeSelection(o)"
+                [disabled]="paying() || releasing()"
+              >
+                {{ releasing() ? 'Снимаем удержание…' : 'Изменить выбор' }}
+              </button>
             </div>
-            <button class="btn btn-ghost" type="button" (click)="changeSelection(o)" [disabled]="paying() || releasing()">{{ releasing() ? 'Снимаем удержание…' : 'Изменить выбор' }}</button>
-          </div>
-          @if (releaseError(); as m) { <app-notice kind="error">{{ m }}</app-notice> }
-        </section>
+            @if (releaseError(); as m) {
+              <app-notice kind="error">{{ m }}</app-notice>
+            }
+          </section>
+        }
       </div>
 
       <aside aria-label="Оплата" class="card side sticky pay">
         <h2 class="h2-card">К оплате</h2>
-        <span class="serif total">{{ o.quote.total | money }}</span>
-        <span class="text-2 text-sm">К оплате полная стоимость заказа.</span>
-
-        <fieldset class="seg" [disabled]="paying()">
-          <legend class="label-caps">Тестовый режим · исход оплаты</legend>
-          <div class="seg-row">
-            @for (opt of outcomes; track opt.value) {
-              <label [class.on]="outcome() === opt.value">
-                <input type="radio" name="outcome" [value]="opt.value" [checked]="outcome() === opt.value" (change)="setOutcome(opt.value)">{{ opt.label }}
-              </label>
-            }
-          </div>
-        </fieldset>
-
-        @if (payError(); as e) { <app-notice kind="error">{{ e.message }}</app-notice> }
+        <span class="serif total">{{ amount(o) | money }}</span>
+        @if (deposit(o)) {
+          <fieldset class="seg" [disabled]="paying()">
+            <legend class="label-caps">Оплата сауны</legend>
+            <div class="seg-row">
+              <label [class.on]="!useDeposit()"
+                ><input type="radio" name="part" [checked]="!useDeposit()" (change)="selectDeposit(false)" />Целиком
+                · {{ o.quote.total | money }}</label
+              >
+              <label [class.on]="useDeposit()"
+                ><input type="radio" name="part" [checked]="useDeposit()" (change)="selectDeposit(true)" />Аванс 50%
+                · {{ o.quote.deposit_kopecks | money }}</label
+              >
+            </div>
+          </fieldset>
+          @if (useDeposit()) {
+            <p>Остаток нужно оплатить до начала визита. Билет появится после доплаты.</p>
+          }
+        } @else {
+          <span class="text-2 text-sm">{{ balance(o) ? 'Остаток за сауну' : 'Полная стоимость заказа' }}</span>
+        }
+        @if (!o.paymentProvider || o.paymentProvider === 'mock') {
+          <fieldset class="seg" [disabled]="paying()">
+            <legend class="label-caps">Тестовый режим · исход оплаты</legend>
+            <div class="seg-row">
+              @for (opt of outcomes; track opt.value) {
+                <label [class.on]="outcome() === opt.value">
+                  <input
+                    type="radio"
+                    name="outcome"
+                    [value]="opt.value"
+                    [checked]="outcome() === opt.value"
+                    (change)="setOutcome(opt.value)"
+                  />{{ opt.label }}
+                </label>
+              }
+            </div>
+          </fieldset>
+        } @else {
+          <p>Для оплаты перейдите на страницу банка на следующем шаге.</p>
+        }
+        @if (payError(); as e) {
+          <app-notice kind="error">{{ e.message }}</app-notice>
+        }
         @if (needsConfirm(o)) {
           <button class="btn" type="button" disabled>Подтвердите новую сумму</button>
         } @else {
-          <button class="btn btn-primary" type="button" (click)="pay(o)" [disabled]="paying() || releasing() || order.isLoading() || remaining() <= 0">
-            {{ paying() ? 'Выполняем тестовую оплату…' : 'Оплатить ' + (o.quote.total | money) }}
+          <button
+            class="btn btn-primary"
+            type="button"
+            (click)="pay(o)"
+            [disabled]="paying() || releasing() || order.isLoading() || remaining() <= 0"
+          >
+            {{ paying() ? 'Выполняем тестовую оплату…' : 'Оплатить ' + (amount(o) | money) }}
           </button>
         }
-        <span class="note">Тестовая оплата: деньги не списываются. Повторное нажатие не создаст второй платёж.</span>
+        <span class="note"
+          >Тестовая оплата: деньги не списываются. Повторное нажатие не создаст второй платёж.</span
+        >
       </aside>
     </div>
   } @else {
     <span class="note">Загружаем заказ…</span>
   }
 </main>
-

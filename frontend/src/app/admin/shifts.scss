@@ -1,0 +1,36 @@
+.totals {
+  width: 100%;
+  max-width: 720px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.totals th,
+.totals td {
+  padding: 10px 8px;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+.totals th:first-child {
+  text-align: left;
+}
+.totals tbody th {
+  font-weight: 400;
+}
+.totals tfoot {
+  font-weight: 600;
+  background: var(--surface-hover);
+}
+.totals small {
+  display: block;
+  font-weight: 400;
+}
+@media (max-width: 600px) {
+  .totals {
+    font-size: 13px;
+    table-layout: fixed;
+  }
+  .totals th,
+  .totals td {
+    padding: 9px 3px;
+  }
+}

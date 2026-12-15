@@ -1,68 +1,158 @@
-<app-site-header [step]="view() === 'success' ? 4 : 3" />
+<app-site-header [step]="order()?.ticketToken ? 4 : 3" />
 <main class="container page-main page">
   @if (!token) {
-    <app-notice kind="empty" title="Оформление не найдено">Результат доступен только в браузере, где оформлялся заказ. <a routerLink="/">На главную</a></app-notice>
+    <app-notice kind="empty" title="Оформление не найдено"
+      >Результат доступен только в браузере, где оформлялся заказ. <a routerLink="/">На главную</a></app-notice
+    >
   } @else {
     @let o = order();
     <section class="state" [class]="'state ' + view()" aria-live="polite">
-      @switch (view()) {
-        @case ('success') {
-          <div class="ico ico-success"><app-icon name="check" [size]="30" [stroke]="2" /></div>
-          <h1 class="ttl">{{o?.fullyReturned ? 'Все места возвращены' : 'Заказ оплачен'}}</h1>
-          <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
-          @if (o?.returnedLabels?.length) {
-            <p>Возвращены места {{o!.returnedLabels!.join(', ')}}. Сумма возврата {{o?.refunded | money}}.</p>
-            @if(!o?.fullyReturned){<p>Откройте обновлённый билет и скачайте новый PDF. Старый общий код больше не действует.</p>}
-          }
-          @if(o?.canRequest){<button class="btn btn-ghost" (click)="cancel(o!)" [disabled]="sending()">Запросить отмену</button>}
-          @if(o?.cancelledAt){<p>Заявка отправлена {{dt(o!.cancelledAt!)}}. @if(o?.reviewedAt){Рассмотрена {{dt(o!.reviewedAt!)}}.} Рассмотрение заявки само по себе не означает возврат денег.</p>}
-          @if(error()){<p role="alert">{{error()}}</p>}
-          @if (o?.ticketToken; as ticketToken) {
-            <div class="actions">
-              <a class="btn btn-primary" [state]="{orderId:orderId()}" [routerLink]="['/ticket', ticketToken]">Открыть билет</a>
-              <button class="btn btn-ghost" type="button" (click)="copy(o!)">{{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку' }}</button>
-            </div>
-          } @else if (!o?.fullyReturned) {
-            <p class="note">Ссылка на билет недоступна.</p>
-          }
+      @if (recover && !o) {
+        @if (payment.error(); as e) {
+          <p role="alert">{{ msg(e) }} Проверьте доступ к заказу в браузере покупки.</p>
+          <button class="btn btn-ghost" (click)="payment.reload()">Повторить</button>
+        } @else {
+          <p>Загружаем заказ…</p>
         }
-        @case ('declined') {
-          <div class="ico ico-error"><app-icon name="cross" [size]="28" [stroke]="2" /></div>
-          <h1 class="ttl">Оплата не прошла</h1>
-          <p class="txt">Тестовая оплата отклонена. @if (canRetryPayment()) { Удержание действует до {{ expiresLabel() }} по Екатеринбургу. }</p>
-          <div class="actions">
-            @if (canRetryPayment()) {
-              <a class="btn btn-primary" [routerLink]="['/payment', orderId()]">Вернуться к оплате</a>
+      } @else if (recover && o && o.status !== 'confirmed') {
+        <h1 class="ttl">У заказа нет оплаченного билета</h1>
+        <a [routerLink]="['/result', o.id]">Проверить состояние заказа</a>
+      } @else if (o && balance(o) && (view() === 'success' || view() === 'declined')) {
+        <h1 class="ttl">Сауна забронирована</h1>
+        @if (view() === 'declined') {
+          <p class="txt">Доплата отклонена. Аванс сохранён.</p>
+        }
+        <p>Внесено {{ o.depositPaid | money }} · Осталось {{ o.balanceDue | money }}</p>
+        <p>
+          Подтверждение доплаты должно прийти до
+          {{ dt(o.selection.kind === 'sauna' ? o.selection.startsAt! : '') }} по Екатеринбургу. Билет появится после
+          полной оплаты.
+        </p>
+        @if (canBalance()) {
+          <a class="btn btn-primary" [routerLink]="['/payment', o.id]">Доплатить {{ o.balanceDue | money }}</a>
+        } @else {
+          <p>Срок доплаты истёк.</p>
+        }
+      } @else {
+        @switch (view()) {
+          @case ('success') {
+            <div class="ico ico-success"><app-icon name="check" [size]="30" [stroke]="2" /></div>
+            @if (o?.fullyReturned && o?.selection?.kind === 'sauna') {
+              <h1 class="ttl">Бронь сауны возвращена</h1>
+              <p>Оформлен возврат {{ o?.refunded | money }}.</p>
             } @else {
-              <a class="btn btn-primary" [routerLink]="backLink()">Вернуться к выбору</a>
+              <h1 class="ttl">{{ o?.fullyReturned ? 'Все места возвращены' : 'Заказ оплачен' }}</h1>
+              <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
             }
-          </div>
+            @if (o?.balancePaidAt; as at) {
+              <p>Остаток оплачен {{ dt(at) }} по Екатеринбургу.</p>
+            }
+            @if (o?.selection?.kind !== 'sauna' && o?.returnedLabels?.length) {
+              <p>Возвращены места {{ o!.returnedLabels!.join(', ') }}. Сумма возврата {{ o?.refunded | money }}.</p>
+              @if (!o?.fullyReturned) {
+                <p>Откройте обновлённый билет и скачайте новый PDF. Старый общий код больше не действует.</p>
+              }
+            }
+            @if (o?.ticketToken && o && !o.fullyReturned) {
+              <ticket-actions [order]="o" [now]="now()" (updated)="payment.set(fromOrder($event))" />
+            } @else if (!o?.fullyReturned) {
+              <p class="note">Ссылка на билет недоступна.</p>
+            }
+          }
+          @case ('declined') {
+            <div class="ico ico-error"><app-icon name="cross" [size]="28" [stroke]="2" /></div>
+            <h1 class="ttl">Оплата не прошла</h1>
+            <p class="txt">
+              Тестовая оплата отклонена.
+              @if (canRetryPayment()) {
+                Удержание действует до {{ expiresLabel() }} по Екатеринбургу.
+              }
+            </p>
+            <div class="actions">
+              @if (canRetryPayment()) {
+                <a class="btn btn-primary" [routerLink]="['/payment', orderId()]">Вернуться к оплате</a>
+              } @else {
+                <a class="btn btn-primary" [routerLink]="backLink()">Вернуться к выбору</a>
+              }
+            </div>
+          }
+          @case ('rejected') {
+            <h1 class="ttl">Заказ не принял платёж</h1>
+            <p>Проверьте состояние возврата. Подтверждение банка может занять время.</p>
+            @if (detail()?.refundStatus; as status) {
+              <p>Статус возврата · {{ status }}</p>
+            }
+            @if (detail()?.refundTarget != null) {
+              <p>
+                К возврату {{ detail()?.refundTarget | money }} · Подтверждено банком
+                {{ detail()?.bankRefunded | money }}
+              </p>
+            }
+            <button class="btn btn-ghost" [disabled]="payment.isLoading()" (click)="payment.reload()">
+              Обновить
+            </button>
+          }
+          @case ('pending') {
+            <div class="ico spinner" aria-hidden="true"></div>
+            <h1 class="ttl">Проверяем оплату</h1>
+            @if (detail()?.paymentUrl; as url) {
+              <a class="btn btn-primary" [href]="url" rel="noreferrer">Перейти к оплате в банке</a>
+            } @else {
+              <p class="txt">Проверьте сохранённый результат. Повторно платить не нужно.</p>
+            }
+            <div class="actions">
+              <button
+                class="btn btn-ghost"
+                type="button"
+                (click)="payment.reload()"
+                [disabled]="payment.isLoading()"
+              >
+                {{ payment.isLoading() ? 'Проверяем…' : 'Проверить ещё раз' }}
+              </button>
+              @if (canRetryPayment()) {
+                <a class="btn btn-primary" [routerLink]="['/payment', orderId()]">Вернуться к оплате</a>
+              }
+            </div>
+            @if (payment.error(); as e) {
+              <span class="note">{{ msg(e) }}</span>
+            }
+          }
+          @case ('expired') {
+            <div class="ico ico-neutral"><app-icon name="timer" [size]="30" [stroke]="1.8" /></div>
+            <h1 class="ttl">Время удержания вышло</h1>
+            <p class="txt">Время для новой оплаты истекло. При повторном выборе проверим доступность и цену.</p>
+            <div class="actions"><a class="btn btn-primary" [routerLink]="backLink()">Выбрать заново</a></div>
+          }
+          @case ('released') {
+            <div class="ico ico-neutral"><app-icon name="info" [size]="28" /></div>
+            <h1 class="ttl">Удержание снято</h1>
+            <p class="txt">
+              Вы вернулись к выбору, прежнее удержание прекращено целиком. Это оформление больше не ожидает оплаты.
+            </p>
+            <div class="actions"><a class="btn btn-primary" [routerLink]="backLink()">К выбору</a></div>
+          }
         }
-        @case ('pending') {
-          <div class="ico spinner" aria-hidden="true"></div>
-          <h1 class="ttl">Проверяем оплату</h1>
-          <p class="txt">Проверьте сохранённый результат. Повторно платить не нужно.</p>
-          <div class="actions">
-            <button class="btn btn-ghost" type="button" (click)="payment.reload()" [disabled]="payment.isLoading()">{{ payment.isLoading() ? 'Проверяем…' : 'Проверить ещё раз' }}</button>
-            @if (canRetryPayment()) { <a class="btn btn-primary" [routerLink]="['/payment', orderId()]">Вернуться к оплате</a> }
-          </div>
-          @if (payment.error(); as e) { <span class="note">{{ msg(e) }}</span> }
+      }
+      @if (o && (view() === 'success' || (balance(o) && view() === 'declined'))) {
+        @if (o.canRequest) {
+          <button class="btn btn-ghost" (click)="cancel(o)" [disabled]="sending()">Запросить отмену</button>
         }
-        @case ('expired') {
-          <div class="ico ico-neutral"><app-icon name="timer" [size]="30" [stroke]="1.8" /></div>
-          <h1 class="ttl">Время удержания вышло</h1>
-          <p class="txt">Время для новой оплаты истекло. При повторном выборе проверим доступность и цену.</p>
-          <div class="actions"><a class="btn btn-primary" [routerLink]="backLink()">Выбрать заново</a></div>
+        @if (o.cancelledAt) {
+          <p>
+            Заявка отправлена {{ dt(o.cancelledAt) }}.
+            @if (o.reviewedAt) {
+              Рассмотрена {{ dt(o.reviewedAt) }}.
+            }
+            Рассмотрение заявки само по себе не означает возврат денег.
+          </p>
         }
-        @case ('released') {
-          <div class="ico ico-neutral"><app-icon name="info" [size]="28" /></div>
-          <h1 class="ttl">Удержание снято</h1>
-          <p class="txt">Вы вернулись к выбору, прежнее удержание прекращено целиком. Это оформление больше не ожидает оплаты.</p>
-          <div class="actions"><a class="btn btn-primary" [routerLink]="backLink()">К выбору</a></div>
+        @if (error()) {
+          <p role="alert">{{ error() }}</p>
         }
       }
     </section>
-    <p class="note disclaimer">Оплата тестовая: настоящего списания нет, билет не является чеком и не даёт права прохода.</p>
+    <p class="note disclaimer">
+      Оплата тестовая: настоящего списания нет, билет не является чеком и не даёт права прохода.
+    </p>
   }
 </main>
-

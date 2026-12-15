@@ -22,6 +22,7 @@
 
         <section class="card" [class.has-error]="fieldError('guests')">
           <h2 class="h2-card">Гости</h2>
+          <p class="note">Укажите состав и возраст тех, кто пойдёт в баню. Если покупаете билет для других и сами не идёте, не включайте себя в число гостей.</p>
           <div class="guest-row">
             <div><strong>Взрослые</strong><small>{{ d.selection.kind === 'session' ? 'Каждому — отдельное место' : 'Нужен хотя бы один взрослый' }}</small></div>
             <div class="counter">
@@ -47,13 +48,17 @@
           <div>
             <button class="link-btn text-sm" type="button" (click)="addChild()" [disabled]="childrenAtMax()">+ Добавить ребёнка</button>
           </div>
+          @if(d.selection.kind==='session'){
+            <app-guardians [guests]="d.guests" [labels]="q()?.resourceLabels" (changed)="setGuardians($event)" />
+            @if(availability.error()){<button type="button" class="btn btn-ghost" (click)="availability.reload()">Проверить вместимость</button>}
+          }
           @if(dept.error()){<p role="alert">Не удалось проверить правила отделения.</p><button class="btn btn-ghost" type="button" (click)="dept.reload()">Повторить проверку</button>}
           @if(groupError()){<p role="alert" class="field-error">{{groupError()}}</p>}
           @if (showErrors() && missingAges()) { <span class="field-error">Укажите возраст каждого ребёнка — от него зависят тариф и место.</span> }
           @if (fieldError('guests'); as m) { <span class="field-error">{{ m }}</span> }
           <span class="note">
             @if (d.selection.kind === 'session') {
-              Выбрано мест — {{seatCount()}}. Отдельное место нужно с 8 лет. Нужен взрослый от 18 лет.
+              Выбрано мест — {{seatCount()}}. {{policyText(ageRule())}}
             } @else {
               Включено гостей — {{policy()?.baseGuests}}. Доплата за дополнительных гостей от {{policy()?.saunaExtraFromAge ?? 13}} лет. Имена гостей не нужны.
             }
@@ -62,6 +67,7 @@
 
         <section class="card">
           <h2 class="h2-card">Покупатель</h2>
+          <p class="note">Укажите свои имя и телефон для связи по заказу. Контакты получателей пропуска не нужны.</p>
           <div class="fields">
             <div class="field">
               <label for="name">Имя</label>
@@ -78,7 +84,7 @@
               @if (showErrors() && phoneError(); as m) { <span id="phone-err" class="field-error">{{ m }}</span> }
             </div>
           </div>
-          <span class="note">Телефон нужен для связи по заказу. Он не открывает доступ к билету.</span>
+          <span class="note">Номер телефона не открывает доступ к билету.</span>
           @if (!api.supportsCabinet) {
           } @else if (customer.isLoggedIn()) {
             <span class="note">Билет появится в личном кабинете.</span>
@@ -91,6 +97,7 @@
       <aside aria-label="Итог заказа" class="card side sticky summary">
         <h2 class="h2-card">Итог</h2>
         @if (q(); as q) {
+          <app-group-summary [groups]="q.admission_groups" [labels]="q.resourceLabels"/>
           <div class="quote-lines">
             @for (l of q.lines; track $index) { <div class="sum-row"><span>{{ l.label }}</span><span>{{ l.amount === 0 ? 'бесплатно' : (l.amount | money) }}</span></div> }
           </div>

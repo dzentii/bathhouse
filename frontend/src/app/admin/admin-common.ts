@@ -21,6 +21,7 @@ export function adminOrderStatusLabel(order: OrderView): string {
     if (order.status === 'confirmed') return 'Подтверждена';
     if (order.status === 'released') return 'Отменена';
   }
+  if(order.paymentStatus==='partially_paid' && !order.fullyReturned)return 'Частично оплачено';
   return STATUS_LABEL[order.status];
 }
 

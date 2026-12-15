@@ -1,19 +1,19 @@
 import { Component } from '@angular/core';
 import { Workspace, controls, iso, dirtyGuard } from './workspace';
 import {
-  BookingConfig,
   ManagedDepartment,
   SchedulePreview,
-  TariffPreview,
   Tariff,
   Slot,
   Layout,
   Selection,
 } from '../core/api/contract';
 import { uuidv4 } from '../core/format';
+import { BookingConfig,TariffPreview } from '../core/api/extended';
+import { PriceImpact } from './age-settings';
 import { Ready } from './readiness';
 import { firstValueFrom } from 'rxjs';
-@Component({ imports: [...controls, Ready], templateUrl: './rules.html' })
+@Component({ imports: [...controls, Ready, PriceImpact], templateUrl: './rules.html' })
 export class Page extends Workspace {
   schedule = this.route.snapshot.routeConfig?.path === 'schedule';
   readonly readOnly = this.auth.role() === 'cashier';
@@ -211,7 +211,7 @@ export class Page extends Workspace {
           ],
         };
       }
-      this.price = await this.api.send<TariffPreview>(this.base + '/tariff-preview', { tariffs: c.tariffs, selection });
+      this.price = await this.api.send<TariffPreview>(this.base + '/tariff-preview', { tariffs: c.tariffs, selection, ...(c.mode==='session' && c.age_schedule ? {age_schedule:c.age_schedule}: {}) });
     }
     if ((this.preview || this.price)?.current_version !== this.version) {
       await this.latest();

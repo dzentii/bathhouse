@@ -31,4 +31,9 @@
 
 .pass { align-items: center; text-align: center; overflow-wrap: anywhere; touch-action: pan-y pinch-zoom; }
 .pass img { max-width: 100%; height: auto; image-rendering: pixelated; }
-.pass small { max-width: 100%; }
+.manual-code { max-width: 100%; font: 600 16px/1.5 monospace; word-spacing: .25em; user-select: all; }
+.transfer { width: 100%; max-width: 540px; align-items: center; padding: 18px; background: var(--surface-hover); border-radius: 6px; font-size: 14px; line-height: 1.5; }
+.transfer p { margin: 0; text-align: left; }
+.transfer .cluster { justify-content: center; }
+.transfer .inp { width: 100%; min-width: 0; }
+.head, .right, .order-id, .grid dd { min-width: 0; overflow-wrap: anywhere; }

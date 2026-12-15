@@ -1,14 +1,36 @@
 import { provideRouter } from '@angular/router';
 import { AdminAuth, staffInterceptor } from '../admin-auth.service';
 import { BookingApi } from './booking-api';
-import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ADMIN_ORDER_PAGE_SIZE, OrderView, SaunaSelection } from '../models';
 import { saunaLastDate, addDays, todayEkb } from '../format';
-import { HttpBookingApi } from './http-booking-api';
+import { historyText, HttpBookingApi, toApiError } from './http-booking-api';
+
+describe('Order history and report errors', () => {
+  it.each([
+    [undefined, 'Завершено просроченное удержание'],
+    ['expire_hold', 'Завершено просроченное удержание'],
+    ['release_stale', 'Освобождены лишние места'],
+    ['retry_refund_check', 'Запрошена повторная сверка возврата'],
+    ['other', 'Выполнено исправление по заказу'],
+  ] as const)('shows the recovery action for %s', (action, label) => {
+    expect(historyText({
+      id: 'event:1', source: 'booking', action: 'order.recovered', created_at: '2026-12-17T09:30:00Z',
+      details: { action },
+    })).toBe(label);
+  });
+
+  it.each(['report_limit', 'export_limit'])('explains how to reduce the report on %s', (code) => {
+    const error = new HttpErrorResponse({ status: 413, error: { error: { code } } });
+    expect(toApiError(error)).toEqual({
+      code: 'validation', message: 'Отчёт слишком большой. Сократите период или выберите отделение.',
+    });
+  });
+});
 
 describe('HttpBookingApi', () => {
   let api: HttpBookingApi;
@@ -49,6 +71,31 @@ describe('HttpBookingApi', () => {
   });
 
   afterEach(() => http.verify());
+
+  it('uses the owner token only to issue the specified pass and the guest token only to read it', async () => {
+    const issued = firstValueFrom(api.shareGuestPass('paid', 3, 'owner'));
+    const owner = http.expectOne({ method: 'GET', url: '/api/v1/orders/paid/guest-passes/3' });
+    expect(owner.request.headers.get('Authorization')).toBe('Bearer owner');
+    expect(owner.request.cache).toBe('no-store');
+    owner.flush({ guest_token: 'guest' });
+    const read = firstValueFrom(api.readGuestPass(await issued));
+    const pass = http.expectOne({ method: 'GET', url: '/api/v1/guest-pass' });
+    expect(pass.request.headers.getAll('Authorization')).toEqual(['Bearer guest']);
+    expect(pass.request.headers.has('ngsw-bypass')).toBe(true);
+    expect(pass.request.cache).toBe('no-store');
+    expect(pass.request.credentials).toBe('omit');
+    expect(pass.request.redirect).toBe('error');
+    pass.flush({ inside: true });
+    expect(await read).toMatchObject({ inside: true });
+  });
+
+  it('recognises a guest pass conflict for the whole ticket without trying any other index', async () => {
+    const request = firstValueFrom(api.shareGuestPass('sauna', 0, 'owner'));
+    http.expectOne('/api/v1/orders/sauna/guest-passes/0').flush(
+      { error: { code: 'guest_pass_unavailable' } }, { status: 409, statusText: 'Conflict' },
+    );
+    await expect(request).rejects.toMatchObject({ code: 'conflict', conflictKind: 'guest_pass' });
+  });
 
   it('finishes sign-in before cancelling old staff requests and selects the role home', async () => {
     const auth = TestBed.inject(AdminAuth);
@@ -131,6 +178,27 @@ describe('HttpBookingApi', () => {
     const read=firstValueFrom(api.getOrder('paid','secret'));
     http.expectOne('/api/v1/orders/paid').flush({...wireOrder,id:'paid',quote:visit,returned_seats:[2,1],refunded_kopecks:5000,ticket_url:'/ticket/old'});
     expect(await read).toMatchObject({status:'confirmed',fullyReturned:true,ticketToken:undefined,refunded:5000,canRequest:false});
+  });
+
+  it('keeps individual manual codes separate and never inherits the common code', async () => {
+    const read = firstValueFrom(api.getTicket('family'));
+    http.expectOne('/api/v1/tickets/family').flush({
+      order_id:'paid',paid_at:startsAt,visit:wireOrder.quote,verification_code:'old',manual_code:'common',
+      seat_passes:[{seat_index:1,verification_code:'first',manual_code:'one'},{seat_index:2,verification_code:'second'}],
+    });
+    const ticket = await read;
+    expect(ticket.manualCode).toBeUndefined();
+    expect(ticket.seatPasses?.map(p=>p.manual_code)).toEqual(['one',undefined]);
+  });
+
+  it('reissues with only the order version, bearer and idempotency key', async () => {
+    const post = firstValueFrom(api.reissueTicket('paid','owner',3,'request'));
+    const req = http.expectOne({method:'POST',url:'/api/v1/orders/paid/reissue-ticket'});
+    expect(req.request.body).toEqual({version:3});
+    expect(req.request.headers.get('Authorization')).toBe('Bearer owner');
+    expect(req.request.headers.get('X-Idempotency-Key')).toBe('request');
+    req.flush({error:{code:'reissue_unavailable'}},{status:409,statusText:'conflict'});
+    await expect(post).rejects.toMatchObject({conflictKind:'reissue'});
   });
 
   it('opens the historical ticket without requesting the current catalog', async () => {
@@ -288,6 +356,19 @@ describe('HttpBookingApi', () => {
     expect(await result).toMatchObject({ bookingSource: 'phone', status: 'confirmed', version: 1, paidAt: undefined, ticketToken: undefined });
   });
 
+  it('removes only the corrected entry when checking which passes have been used', async () => {
+    const result = firstValueFrom(api.adminOrder('staff-token', 'staff-order'));
+    http.expectOne('/api/v1/admin/orders/staff-order').flush(wireOrder);
+    http.expectOne((r) => r.url === '/api/v1/admin/orders/staff-order/history').flush({ items: [
+      { action: 'visit.undo_enter', created_at: endsAt, details: { correction: { seat_index: 1, reason: 'Ошибка' } } },
+      { action: 'visit.enter', created_at: startsAt, details: { seat_index: 2 } },
+      { action: 'visit.enter', created_at: startsAt, details: { seat_index: 1 } },
+    ] });
+    const order = await result;
+    expect(order.enteredSeats).toEqual([2]);
+    expect(order.history.at(-1)?.text).toContain('Отменён ошибочный вход · Проход №1 · Ошибка');
+  });
+
   it('keeps actors attached to individual events when other staff names cannot be read', async () => {
     const result = firstValueFrom(api.adminOrder('staff-token', 'staff-order'));
     http.expectOne('/api/v1/admin/orders/staff-order').flush(wireOrder);
@@ -346,6 +427,151 @@ describe('HttpBookingApi', () => {
     }
   });
 
+  it('charges only the quoted 5001 deposit, resumes at the bank and accepts a 5000 balance after the hold expired', async () => {
+    const path = '/api/v1/orders/sauna-web';
+    const payments = path + '/payments';
+    const order = {
+      ...wireOrder,
+      id: 'sauna-web',
+      status: 'held',
+      booking_source: 'web',
+      amount_kopecks: 10001,
+      server_time: '2026-12-17T08:30:00Z',
+      expires_at: '2026-12-17T08:40:00Z',
+      selection: { starts_at: startsAt },
+      quote: { ...wireOrder.quote, amount_kopecks: 10001, deposit_kopecks: 5001 },
+    };
+    const partial = {
+      ...order,
+      status: 'confirmed',
+      server_time: '2026-12-17T08:50:00Z',
+      payment: { status: 'partially_paid', paid_kopecks: 5001 },
+      deposit_paid_kopecks: 5001,
+      balance_due_kopecks: 5000,
+    };
+    const deposit = { id: 'a', provider: 'alfa_emulator', part: 'deposit', status: 'accepted' };
+    const refused = { id: 'b', provider: 'alfa_test', part: 'balance', status: 'declined' };
+    const start = async (part: 'balance' | 'deposit', id: string, amount: number, items: unknown[]) => {
+      const op = firstValueFrom(api.payTest(order.id, 'token', 'success', id, part));
+      http.expectOne(path).flush(part === 'balance' ? partial : order);
+      const history = http.expectOne((r) => r.url === payments);
+      expect(history.request.headers.get('Authorization')).toBe('Bearer token');
+      history.flush({ provider: part === 'balance' ? 'alfa_test' : 'alfa_emulator', items });
+      const post = http.expectOne({ method: 'POST', url: payments });
+      expect(post.request.body).toEqual({ part, price_hash: 'price-hash', currency: 'RUB', amount_kopecks: amount });
+      expect(post.request.headers.get('X-Idempotency-Key')).toBe(id);
+      post.flush({ id, status: 'pending' });
+      await op;
+    };
+    const read = async (id: string, attempt: object, state: object) => {
+      const result = firstValueFrom(api.checkPayment(order.id, 'token'));
+      http.expectOne(payments + '/' + id).flush({ id, ...attempt });
+      http.expectOne(path).flush(state);
+      return result;
+    };
+    sessionStorage.removeItem('sb-payment:sauna-web');
+    try {
+      await start('deposit', 'a', 5001, []);
+      const pending = { status: 'pending', outcome: 'unknown', provider: 'alfa_emulator' };
+      expect((await read('a', pending, order)).paymentUrl).toBeUndefined();
+      const url = 'https://example.test/checkout';
+      expect(await read('a', { ...pending, payment_url: url }, order)).toMatchObject({
+        result: 'pending',
+        paymentUrl: url,
+      });
+      expect(await read('a', deposit, partial)).toMatchObject({
+        result: 'confirmed',
+        order: { balanceDue: 5000, depositPaid: 5001, ticketToken: undefined },
+      });
+      await start('balance', 'b', 5000, [deposit]);
+      expect(await read('b', refused, partial)).toMatchObject({ result: 'declined', order: { depositPaid: 5001 } });
+      await start('balance', 'c', 5000, [refused, deposit]);
+      const paid = { ...partial, balance_due_kopecks: 0, balance_paid_at: startsAt, ticket_url: '/ticket/new' };
+      expect(await read('c', { status: 'accepted', part: 'balance' }, paid)).toMatchObject({
+        result: 'confirmed',
+        order: { ticketToken: 'new', balancePaidAt: startsAt },
+      });
+      const again = firstValueFrom(api.payTest(order.id, 'token', 'success', 'another', 'balance'));
+      http.expectOne(path).flush(paid);
+      await again;
+      http.expectNone({ method: 'POST', url: payments });
+    } finally {
+      sessionStorage.removeItem('sb-payment:sauna-web');
+    }
+  });
+
+  it('recovers a concurrent payment and treats a rejection separately from a refusal', async () => {
+    const path = '/api/v1/orders/race';
+    const order = { ...wireOrder, id: 'race', status: 'held', booking_source: 'web', expires_at: endsAt };
+    const payments = path + '/payments';
+    sessionStorage.removeItem('sb-payment:race');
+    try {
+      const op = firstValueFrom(api.payTest('race', 'token', 'decline', 'id'));
+      http.expectOne(path).flush(order);
+      http.expectOne((r) => r.url === payments).flush({ provider: 'mock', items: [] });
+      const post = http.expectOne({ method: 'POST', url: payments });
+      expect(post.request.body).toMatchObject({ part: 'full', outcome: 'declined' });
+      post.flush({ error: { code: 'payment_in_progress' } }, { status: 409, statusText: 'conflict' });
+      await expect(op).rejects.toMatchObject({ conflictKind: 'payment' });
+      const check = firstValueFrom(api.checkPayment('race', 'token'));
+      http
+        .expectOne((r) => r.url === payments)
+        .flush({
+          provider: 'mock',
+          items: [
+            { id: 'old', status: 'declined' },
+            { id: 'active', status: 'pending' },
+          ],
+        });
+      http
+        .expectOne(payments + '/active')
+        .flush({
+          id: 'active',
+          provider: 'alfa_emulator',
+          status: 'rejected',
+          refund_target_kopecks: 250000,
+          bank_refunded_kopecks: 0,
+        });
+      http.expectOne(path).flush({ ...order, status: 'expired' });
+      expect(await check).toMatchObject({ result: 'rejected', refundTarget: 250000, bankRefunded: 0 });
+    } finally {
+      sessionStorage.removeItem('sb-payment:race');
+    }
+  });
+
+  it('retains the child order including repeated ages and uses the server seat order', async () => {
+    const selection = {
+      kind: 'session' as const,
+      departmentId: 'hall',
+      banyaId: '1',
+      date: '2026-12-17',
+      start: '14:30',
+      end: '16:00',
+      sessionId: startsAt + '|' + endsAt,
+      seats: ['B', 'A', 'C'],
+    };
+    const guests = { adults: 2, children: [12, 7, 7], guardianSeats: [2, 1, 2] };
+    const resources = ['A', 'B', 'C'].map((label) => ({ label, id: label }));
+    const op = firstValueFrom(api.quote(selection, guests));
+    http.expectOne('/api/v1/departments/hall/resources').flush({ resources });
+    const quote = http.expectOne('/api/v1/quotes');
+    expect(quote.request.body).toMatchObject({
+      guardian_seats: [2, 1, 2],
+      guests: [
+        { category: 'adult', count: 2 },
+        { age: 12, count: 1 },
+        { age: 7, count: 2 },
+      ],
+    });
+    quote.flush({ ...wireOrder.quote, mode: 'session', resources });
+    expect((await op).resourceLabels).toEqual(['A', 'B', 'C']);
+    const auto = firstValueFrom(api.quote(selection, { ...guests, guardianSeats: undefined }));
+    const req = http.expectOne('/api/v1/quotes');
+    expect(req.request.body).not.toHaveProperty('guardian_seats');
+    req.flush({ ...wireOrder.quote, mode: 'session', resources });
+    await auto;
+  });
+
   it('recovers a lost payment response without extending the original reservation', async () => {
     const expires = '2026-12-17T09:40:00Z';
     const webOrder = { ...wireOrder, id: 'web-order', booking_source: 'web', status: 'held', expires_at: expires };
@@ -354,6 +580,7 @@ describe('HttpBookingApi', () => {
     try {
       const sent = firstValueFrom(api.payTest('web-order', 'buyer-token', 'lost-decline', 'saved-key'));
       http.expectOne(url).flush(webOrder);
+      http.expectOne(r=>r.url===url+'/payments').flush({provider:'mock',items:[]});
       const original = http.expectOne({ method: 'POST', url: url + '/payments' });
       const lost = expect(sent).rejects.toMatchObject({ code: 'network' });
       original.flush({ id: 'attempt', status: 'pending' }, { status: 202, statusText: 'Accepted' });

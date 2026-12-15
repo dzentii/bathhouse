@@ -1,30 +1,32 @@
+import { owesBalance, paymentDeadline } from '../../core/payments';
 import { DestroyRef, HostListener, Component, computed, inject, input, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { TicketActions } from './ticket-actions';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { throwError } from 'rxjs';
+import { map, throwError } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
-import { OrderView } from '../../core/models';
+import { PaymentCheck, OrderView } from '../../core/models';
 import { asApiError, uuidv4, dateTimeEkb } from '../../core/format';
 import { SiteHeader } from '../../shared/site-header';
 import { Notice } from '../../shared/notice';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Icon } from '../../shared/icon';
 
-type View = 'success' | 'declined' | 'pending' | 'expired' | 'released';
+type View = 'rejected' | 'success' | 'declined' | 'pending' | 'expired' | 'released';
 
 @Component({
   selector: 'app-result',
-  imports: [RouterLink, SiteHeader, Notice, MoneyPipe, Icon],
+  imports: [RouterLink, SiteHeader, Notice, MoneyPipe, Icon, TicketActions],
   templateUrl: './result.html',
   styleUrl: './result.scss',
 })
 export class ResultPage {
   private api = inject(BookingApi);
   private store = inject(CheckoutStore);
-  private now = signal(Date.now());
+  readonly now = signal(Date.now());
+  readonly recover = !!inject(ActivatedRoute).snapshot.data['recoverOrder'];
   constructor() {
-    let finalCheck = '';
     const timer = setInterval(() => {
       this.now.set(Date.now());
       if (
@@ -34,11 +36,6 @@ export class ResultPage {
         this.payment.hasValue() &&
         this.payment.value().result === 'pending'
       ) {
-        const deadline = this.order()?.processingUntil;
-        if (deadline && Date.parse(deadline) <= Date.now()) {
-          if (finalCheck === this.orderId()) return;
-          finalCheck = this.orderId();
-        }
         this.payment.reload();
       }
     }, 5000);
@@ -53,7 +50,7 @@ export class ResultPage {
   @HostListener('window:online')
   @HostListener('window:storage', ['$event'])
   onStorage(e?: StorageEvent) {
-    if (!e || e.key === 'sb-refund') this.refresh();
+    if (!e || e.key === 'sb-refund' || e.key === 'sb-ticket-reissued') this.refresh();
   }
   @HostListener('document:visibilitychange') refresh() {
     if (!document.hidden && this.token) this.payment.reload();
@@ -77,14 +74,19 @@ export class ResultPage {
       },
     });
   }
-  readonly copied = signal(false);
+  readonly balance = owesBalance;
+  readonly canBalance = computed(() => {
+    const o = this.order();
+    return !!o && owesBalance(o) && Date.parse(paymentDeadline(o) ?? '') > this.now();
+  });
+  readonly detail = computed(() => (this.payment.hasValue() ? this.payment.value() : undefined));
   readonly payment = rxResource({
     params: () => this.orderId(),
     stream: ({ params }) => {
       this.token = this.store.access(params);
-      return this.token
-        ? this.api.checkPayment(params, this.token)
-        : throwError(() => ({ code: 'not_found', message: 'Оформление не найдено.' }));
+      if (!this.token) return throwError(() => ({ code: 'not_found', message: 'Оформление не найдено.' }));
+      if (this.recover) return this.api.getOrder(params, this.token).pipe(map((order) => this.fromOrder(order)));
+      return this.api.checkPayment(params, this.token);
     },
   });
   readonly order = computed(() => (this.payment.hasValue() ? this.payment.value().order : undefined));
@@ -95,6 +97,8 @@ export class ResultPage {
     switch (result) {
       case 'confirmed':
         return 'success';
+      case 'rejected':
+        return 'rejected';
       case 'declined':
         return 'declined';
       case 'expired':
@@ -127,15 +131,12 @@ export class ResultPage {
     return expires ? dateTimeEkb(this.order()?.serverHoldExpiresAt ?? expires) : '';
   });
 
-  copy(o: OrderView): void {
-    const url = `${location.origin}/ticket/${o.ticketToken}`;
-    navigator.clipboard?.writeText(url).then(
-      () => {
-        this.copied.set(true);
-        setTimeout(() => this.copied.set(false), 2500);
-      },
-      () => undefined,
-    );
+  fromOrder(order: OrderView): PaymentCheck {
+    const status = order.status;
+    return {
+      order,
+      result: status === 'confirmed' || status === 'released' || status === 'expired' ? status : 'unknown',
+    };
   }
 
   msg(e: unknown): string {

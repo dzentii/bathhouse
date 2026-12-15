@@ -71,8 +71,88 @@ describe('Refund and admission controls', () => {
       version: 7,
       seat_indices: [2],
       expected_amount_kopecks: 5000,
+      reason: 'customer_request',
+      comment: '',
     });
   });
+  it('only previews complete unused groups and validates the comment before confirmation', async () => {
+    const f = await card(),
+      p = f.componentInstance;
+    const groups = [
+      { guardian_seat: 1, seat_indices: [1], guests: 1, amount_kopecks: 5000 },
+      { guardian_seat: 2, seat_indices: [2, 3], guests: 3, minor_ages: [7, 12], amount_kopecks: 10000 },
+    ];
+    f.componentRef.setInput('order', {
+      ...order,
+      returnedSeats: [],
+      enteredSeats: [1],
+      guests: { adults: 2, children: [7, 12] },
+      quote: { admission_groups: groups },
+    });
+    f.detectChanges();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(p.availableGroups).toEqual([groups[1]]);
+    p.indices = [2];
+    p.estimate();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).not.toHaveBeenCalled();
+    p.indices = [];
+    p.toggleGroup(groups[1]);
+    p.refundReason = 'other';
+    p.comment = '   ';
+    api.send.mockResolvedValueOnce({ ...preview, seat_indices: [2, 3] });
+    p.estimate();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/refund-preview', { seat_indices: [2, 3], version: 7 });
+    p.confirmRefund();
+    expect(api.send).toHaveBeenCalledTimes(1);
+    p.comment = 'Проверили состав';
+    p.confirmRefund();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/refund', {
+      version: 7,
+      seat_indices: [2, 3],
+      expected_amount_kopecks: 5000,
+      reason: 'other',
+      comment: 'Проверили состав',
+    });
+  });
+  it.each([5001, 10001])(
+    'returns the entire sauna once using the server calculation on %i kopecks',
+    async (paid) => {
+      const f = await card(),
+        p = f.componentInstance;
+      f.componentRef.setInput('order', {
+        ...order,
+        originalSeats: ['Сауна'],
+        returnedSeats: [],
+        paidAmount: paid,
+        depositPaid: 5001,
+        balanceDue: 10001 - paid,
+        department: { mode: 'sauna' },
+      });
+      f.detectChanges();
+      await vi.waitFor(() => expect(p.busy()).toBe(false));
+      api.send.mockResolvedValueOnce({
+        ...preview,
+        seat_indices: [1],
+        base_kopecks: paid,
+        withheld_kopecks: 1250,
+        refund_kopecks: paid - 1250,
+      });
+      p.estimate();
+      await vi.waitFor(() => expect(p.busy()).toBe(false));
+      expect(api.send).toHaveBeenLastCalledWith('orders/o/refund-preview', { version: 7 });
+      p.confirmRefund();
+      p.confirmRefund();
+      await vi.waitFor(() => expect(p.busy()).toBe(false));
+      expect(api.send).toHaveBeenCalledTimes(2);
+      expect(api.send).toHaveBeenLastCalledWith(
+        'orders/o/refund',
+        expect.objectContaining({ expected_amount_kopecks: paid - 1250 }),
+      );
+    },
+  );
   it('uses the original cash shift after losing a response, and explains insufficient funds', async () => {
     const p = (await card()).componentInstance;
     p.preview = { ...preview, method: 'cash' };
@@ -117,6 +197,7 @@ describe('Refund and admission controls', () => {
       p = f.componentInstance;
     await vi.waitFor(() => expect(p.busy()).toBe(false));
     p.bath = 3;
+    p.dep = 'hall';
     const code = 'BAN2.00000000-0000-0000-0000-000000000001.2.test';
     const row = { seat_index: 2, order_id: 'o', bath_id: 3, overtime_kopecks: 650 } as TestVisit;
     expect(p.key(row)).not.toBe(p.key({ ...row, seat_index: 0 }));
@@ -125,8 +206,13 @@ describe('Refund and admission controls', () => {
         seat_index: 2,
         admission_state: 'available',
         visit: {
+          department_id: 'hall',
           bath_id: 3,
-          resources: [{ label: '20' }, { label: '3' }],
+          resources: [{ label: '20' }, { label: '3' }, { label: '12' }],
+          admission_groups: [
+            { guardian_seat: 1, seat_indices: [1], guests: 1 },
+            { guardian_seat: 2, seat_indices: [2, 3], guests: 3, minor_ages: [7, 12] },
+          ],
           starts_at: '2027-01-01T10:00:00Z',
           ends_at: '2027-01-01T11:00:00Z',
         },
@@ -135,10 +221,31 @@ describe('Refund and admission controls', () => {
     p.verify(code);
     await vi.waitFor(() => expect(p.busy()).toBe(false));
     expect(api.send).toHaveBeenCalledTimes(1);
-    expect(api.send).toHaveBeenCalledWith('tickets/verify', { code });
+    expect(api.send).toHaveBeenCalledWith(
+      'tickets/verify',
+      { code, bath_id: 3, department_id: 'hall' },
+      'POST',
+      {},
+      false,
+      expect.any(String),
+    );
+    expect(p.groups(p.ticket!)).toEqual(['Места 3, 12 · Гостей 3 · Возраст детей (лет) 7, 12']);
+    expect(p.groups({ ...p.ticket!, seat_index: undefined })).toHaveLength(2);
     p.visit('enter');
     await vi.waitFor(() => expect(p.busy()).toBe(false));
-    expect(api.send).toHaveBeenLastCalledWith('tickets/visit', { code, bath_id: 3, action: 'enter' });
+    expect(api.send).toHaveBeenLastCalledWith(
+      'tickets/visit',
+      {
+        code,
+        bath_id: 3,
+        department_id: 'hall',
+        action: 'enter',
+      },
+      'POST',
+      {},
+      false,
+      expect.any(String),
+    );
     expect(p.canCollect(row)).toBe(false);
     p.reason = 'Без кода';
     p.exit(row);
@@ -147,6 +254,7 @@ describe('Refund and admission controls', () => {
       seat_index: 2,
       bath_id: 3,
       action: 'exit',
+      department_id: 'hall',
       reason: 'Без кода',
     });
     row.exited_at = '2027-01-01T11:01:00Z';

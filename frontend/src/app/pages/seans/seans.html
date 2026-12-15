@@ -38,7 +38,7 @@
           <button class="chip" type="button" [class.on]="s.id === sessionId()" [disabled]="sessions.isLoading()"
                   [attr.aria-pressed]="s.id === sessionId()" (click)="pickSession(s.id)">
             <span class="chip-time">{{ s.start }}–{{ s.end }}</span>
-            <span class="chip-small chip-free">{{ s.free ? s.free + ' свободно' : 'онлайн мест нет' }}</span>
+            <span class="chip-small chip-free">{{ s.free ? s.free + ' свободно' : 'онлайн мест нет' }} @if(s.remainingGuests!=null){ · гостей до {{s.remainingGuests}} }</span>
           </button>
         }
       </div>
@@ -129,6 +129,11 @@
         <span class="text-2 text-sm">{{ picked().length }} {{ seatsWord() }} · предварительно</span>
         <span class="price-lg">{{ picked().length ? (q()?.total | money) : '—' }}</span>
       </div>
+      <p class="note">{{policyText(rule())}}</p>
+      @if(groupIssue()){
+        <app-notice kind="warn">{{groupIssue()}}</app-notice>
+        @if(group().children.length){<button class="btn btn-ghost" type="button" (click)="editGroup()">Изменить состав</button>}
+      }
       @if (picked().length && quote.error(); as e) { <app-notice kind="warn">{{ msg(e) }}</app-notice> }
       <button class="btn btn-primary" type="button" [disabled]="!ready() || !picked().length || picked().length>limit() || !q() || quote.isLoading()" (click)="continue()">Продолжить оформление <span aria-hidden="true">→</span></button>
       <span class="note">Места пока не закреплены за вами. Мы проверим их и удержим на {{policy()?.webHoldMinutes ?? 10}} мин при переходе к оплате.</span>

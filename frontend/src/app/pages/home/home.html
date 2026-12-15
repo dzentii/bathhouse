@@ -7,6 +7,16 @@
     <p class="test-note"><app-icon name="info" class="accent" /> Оплата на сайте тестовая: деньги не списываются, билет не является чеком и не даёт права прохода.</p>
   </section>
 
+  @if (orders.length) {
+    <details class="stack">
+      <summary class="link-btn">Мои заказы в этом браузере</summary>
+      <p class="note">Выберите заказ, чтобы снова открыть билет или скачать PDF.</p>
+      @for (id of orders; track id) {
+        <p><a [routerLink]="['/my-orders', id]">{{id}}</a></p>
+      }
+    </details>
+  }
+
   @if (data.error()) {
     <app-load-error class="load-error" (retry)="data.reload()" />
   }

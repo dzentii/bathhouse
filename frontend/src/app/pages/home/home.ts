@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { CheckoutStore } from '../../core/checkout.store';
 import { BookingApi } from '../../core/api/booking-api';
 import { Department } from '../../core/models';
 import { plural } from '../../core/format';
@@ -18,6 +19,7 @@ import { forkJoin, switchMap } from 'rxjs';
 })
 export class HomePage {
   private api = inject(BookingApi);
+  readonly orders = inject(CheckoutStore).savedOrders();
 
   readonly data = rxResource({
     stream: () => this.api.getBanyas().pipe(switchMap((bs) => forkJoin(bs.map((b) => this.api.getBanya(b.id))))),

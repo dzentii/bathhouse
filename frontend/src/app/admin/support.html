@@ -8,7 +8,22 @@
   } @else if (refundable) {
     <section>
       <h2>Тестовый возврат</h2>
-      @if (canSplit) {
+      @if (groups.length) {
+        <p>Выберите неиспользованные группы. Все места одной группы возвращаются вместе.</p>
+        @for (g of availableGroups; track g.guardian_seat) {
+          <label
+            ><input
+              type="checkbox"
+              [disabled]="busy()"
+              [checked]="indices.includes(g.guardian_seat)"
+              (change)="toggleGroup(g)"
+            />
+            {{ groupText(g, order.originalSeats ?? []) }}
+          </label>
+        } @empty {
+          <p>Нет доступных групп.</p>
+        }
+      } @else if (canSplit) {
         <label
           ><input
             type="checkbox"
@@ -18,7 +33,7 @@
           />Выбрать места для частичного возврата</label
         >
       }
-      @if (part && canSplit) {
+      @if (!groups.length && part && canSplit) {
         <div class="work-row">
           @for (s of availableSeats; track s.index) {
             <label
@@ -31,10 +46,14 @@
             >
           }
         </div>
-      } @else {
+      } @else if (order.department.mode === 'sauna') {
+        <p>Один возврат всей брони. Удержание рассчитывается от внесённой суммы.</p>
+      } @else if (!groups.length) {
         <p>Возврат всех оставшихся мест.</p>
       }
-      <button [disabled]="busy() || (part && !indices.length)" (click)="estimate()">Рассчитать возврат</button>
+      <button [disabled]="busy() || ((part || groups.length) && !indices.length)" (click)="estimate()">
+        Рассчитать возврат
+      </button>
       @if (preview; as p) {
         <p>
           Места
@@ -47,7 +66,27 @@
         @if (p.method !== 'web') {
           <p>Потребуется ваша открытая смена в этой бане.</p>
         }
-        <button class="primary" [disabled]="busy()" (click)="confirmRefund()">Подтвердить возврат</button>
+        <div class="work-row">
+          <label
+            >Причина возврата<select [disabled]="busy()" [(ngModel)]="refundReason">
+              @for (key of reasonKeys; track key) {
+                <option [value]="key">{{ reasons[key] }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Комментарий {{ commentRequired ? '(обязателен)' : '' }}
+            <textarea
+              maxlength="500"
+              [(ngModel)]="comment"
+              [required]="commentRequired"
+              [disabled]="busy()"
+            ></textarea>
+          </label>
+        </div>
+        <button class="primary" [disabled]="busy() || !validReason" (click)="confirmRefund()">
+          Подтвердить возврат
+        </button>
       }
     </section>
   }
@@ -56,6 +95,9 @@
     @if (balance; as b) {
       <p>
         Цена {{ money(b.quoted_kopecks) }} · {{ states[b.state] }}
+        @if (b.balance_due_kopecks != null) {
+          · Остаток {{ money(b.balance_due_kopecks) }}
+        }
         @if (b.recorded_kopecks != null) {
           · зарегистрировано {{ money(b.recorded_kopecks) }}
         }
@@ -69,11 +111,22 @@
         </p>
       }
     }
+    @if (balance?.reconciliation; as r) {
+      <order-reconciliation [orderId]="order.id" [data]="r" />
+    }
+    @if (balance?.state === 'review') {
+      <a routerLink="/admin/reports" [queryParams]="{ bath_id: order.banya.id, order_id: order.id }"
+        >Проверить реестр возвратов и эквайринг</a
+      >
+    }
     @if (unavailable) {
       <p>Попытки оплаты недоступны. Подтверждённая сумма сохраняется.</p>
     }
     @for (a of attempts; track a.id) {
-      <p>{{ dt(a.created_at) }} · {{ statuses[a.status] }} · {{ money(a.amount_kopecks) }}</p>
+      <p>
+        {{ dt(a.created_at) }} · {{ a.id }} · {{ a.provider || 'mock' }} · {{ parts[a.part ?? 'full'] }} ·
+        {{ statuses[a.status] }} · {{ money(a.amount_kopecks) }}
+      </p>
     }
     <button [disabled]="busy()" (click)="refresh()">Обновить сверку</button>
     @if (order.linkStatus; as status) {
@@ -93,7 +146,9 @@
     @if (expired) {
       <p>Зависший резерв {{ order.id }} · {{ dt(order.serverHoldExpiresAt!) }} · {{ places }}</p>
       <label>Причина завершения<input maxlength="300" [(ngModel)]="reason" /></label>
-      <button [disabled]="busy() || !reason.trim()" (click)="action('recover')">Завершить просроченный резерв</button>
+      <button [disabled]="busy() || !reason.trim()" (click)="action('recover')">
+        Завершить просроченный резерв
+      </button>
     }
   </section>
   <section>

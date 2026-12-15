@@ -124,7 +124,7 @@
         <span class="price-lg">{{ canContinue() ? (q()?.total | money) : '—' }}</span>
       </div>
       <button class="btn btn-primary" type="button" [disabled]="!canContinue()" (click)="continue()">Продолжить оформление <span aria-hidden="true">→</span></button>
-      <span class="note">Сауна оплачивается полностью, без предоплаты. Время удерживается {{policy()?.webHoldMinutes ?? 10}} мин после перехода к оплате.</span>
+      <span class="note">Доступные варианты оплаты появятся после проверки заказа. Время удерживается {{policy()?.webHoldMinutes ?? 10}} мин после перехода к оплате.</span>
     </aside>
   </div>
 </main>

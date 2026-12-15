@@ -1,3 +1,6 @@
+import { VisitAttendance } from './attendance';
+import { Sales, RefundReport, AcquiringReport, acquiringIssues, refundReason } from '../core/finance';
+import { ReconciliationView } from './reconciliation';
 import { Component } from '@angular/core';
 import { Workspace, controls, iso } from './workspace';
 import { daysBetween } from '../core/format';
@@ -5,7 +8,6 @@ import {
   DailyOperationalReport,
   PeriodOperationalReport,
   OperationalReportOrders,
-  SalesReport,
   SnapshotPage,
   SnapshotInfo,
   SavedReport,
@@ -18,7 +20,7 @@ export function csvCell(value: unknown) {
   const s = String(value ?? '');
   return '"' + (/^[\s]*[=+@-]/.test(s) ? "'" : '') + s.replaceAll('"', '""') + '"';
 }
-@Component({ imports: controls, templateUrl: './reports.html' })
+@Component({ imports: [...controls, ReconciliationView, VisitAttendance], templateUrl: './reports.html' })
 export class Page extends Workspace {
   from = this.today;
   to = this.today;
@@ -27,7 +29,40 @@ export class Page extends Workspace {
   source = '';
   status = '';
   summary?: PeriodOperationalReport | DailyOperationalReport;
-  sales?: SalesReport;
+  sales?: Sales;
+  refundOrder = String(this.params['order_id'] ?? '');
+  refunds?: RefundReport;
+  acquiring?: AcquiringReport;
+  refundOffset = 0;
+  acquiringOffset = 0;
+  limit = 25;
+  refundReason = refundReason;
+  issues = acquiringIssues;
+  showRefunds(offset = 0) {
+    if (!this.valid || offset < 0 || offset > 10000) return;
+    this.run(async () => {
+      this.refunds = undefined;
+      this.refunds = await this.api.get<RefundReport>('reports/refunds', {
+        ...this.filter,
+        order_id: this.refundOrder.trim() || undefined,
+        limit: this.limit,
+        offset,
+      });
+      this.refundOffset = offset;
+    });
+  }
+  showAcquiring(offset = 0) {
+    if (offset < 0 || offset > 10000) return;
+    this.run(async () => {
+      this.acquiring = undefined;
+      this.acquiring = await this.api.get<AcquiringReport>('reports/acquiring', {
+        bath_id: this.bath || undefined,
+        limit: this.limit,
+        offset,
+      });
+      this.acquiringOffset = offset;
+    });
+  }
   details: OperationalReportOrders['items'] = [];
   next?: OperationalReportOrders['next'];
   loaded = false;
@@ -63,10 +98,12 @@ export class Page extends Workspace {
     this.loaded = false;
   }
   dates() {
+    this.refunds = undefined;
     this.reset();
     this.summary = undefined;
   }
   change() {
+    this.acquiring = undefined;
     this.dates();
     this.sales = undefined;
     this.saved = undefined;
@@ -75,6 +112,7 @@ export class Page extends Workspace {
     this.refresh();
   }
   async fetch() {
+    this.summary = undefined;
     if (!this.valid) throw new Error('Период от 1 до 14 календарных дней включительно.');
     this.summary =
       this.from === this.to
@@ -104,7 +142,7 @@ export class Page extends Workspace {
     });
   }
   async reconcile() {
-    this.sales = await this.api.get<SalesReport>('reports/sales', {
+    this.sales = await this.api.get<Sales>('reports/sales', {
       ...this.area,
       from: iso(this.start),
       until: iso(this.end),

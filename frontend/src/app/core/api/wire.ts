@@ -1,7 +1,8 @@
+import type { Provider, PaymentPart, AgeConfig, QuoteDetails } from './extended';
 import type { BathContact, Employee, LayoutElement, Profile } from './contract';
 
 /**
- * Типы ответов бекенда MVP (backend/api/openapi.yaml, версия 1.15.0).
+ * Типы ответов бекенда MVP (backend/api/openapi.yaml).
  * Только те поля, которые использует фронтенд. Имена — как в контракте (snake_case).
  */
 
@@ -17,6 +18,7 @@ export interface WDepartments { items: WDepartment[]; limit: number; offset: num
 export interface WGuest { category?: 'adult' | 'child'; age?: number; count: number }
 
 export interface WSelection {
+  guardian_seats?: number[];
   department_id: string;
   resource_ids: string[];
   starts_at: string;
@@ -54,7 +56,7 @@ export interface WTariff {
   extra_hourly_kopecks: number;
 }
 
-export interface WConfig extends Pick<import('./contract').BookingConfig,
+export interface WConfig extends AgeConfig, Pick<import('./contract').BookingConfig,
   'web_hold_minutes' | 'advance_days' | 'max_order_seats' | 'sauna_extra_from_age' |
   'counter_resource_ids' | 'release_before_minutes' | 'layout_publish_at'> {
   id: string;
@@ -77,14 +79,14 @@ export interface WConfig extends Pick<import('./contract').BookingConfig,
   sales_pause_reason: string;
 }
 
-export interface WAvailabilityItem { starts_at: string; ends_at: string; gender: string; resources: WResource[] }
+export interface WAvailabilityItem { remaining_guests?: number; starts_at: string; ends_at: string; gender: string; resources: WResource[] }
 export interface WAvailability { department_id: string; date: string; server_time: string; items: WAvailabilityItem[] }
 
 export type WCalendarStatus = 'available' | 'sold_out' | 'closed' | 'out_of_sale' | 'unavailable';
 export interface WCalendar { items: { date: string; status: WCalendarStatus; available_slots: number; free_resources: number }[] }
 
 export interface WPriceLine { description: string; tariff_id: string; minutes: number; count: number; rate_kopecks: number; numerator: number; denominator: number }
-export interface WQuote {
+export interface WQuote extends QuoteDetails {
   department_id: string;
   bath_id: number;
   /** Снимок на момент расчёта. */
@@ -105,11 +107,14 @@ export interface WQuote {
 
 export type WOrderStatus = 'draft' | 'held' | 'confirmed' | 'released' | 'expired';
 export interface WPaymentSummary {
-  status: 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
+  status: 'partially_paid' | 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
   paid_kopecks: number;
   attempts_unavailable?: true;
 }
 export interface WOrder extends Pick<import('./contract').Order, 'processing_until' | 'returned_seats' | 'refunded_kopecks'> {
+  deposit_paid_kopecks?: number;
+  balance_due_kopecks?: number;
+  balance_paid_at?: string;
   cancellation_requested_at?: string;
   cancellation_reviewed_at?: string;
   payment_link_status?: string;
@@ -134,12 +139,47 @@ export interface WCreatedOrder { order: WOrder; order_token: string }
 export interface WHeldOrder { order: WOrder; price_changed: boolean }
 
 export type WAttemptStatus = 'pending' | 'accepted' | 'declined' | 'rejected';
-export interface WAttempt { id: string; order_id: string; status: WAttemptStatus; reason: string }
-export interface WPaymentRequest { amount_kopecks: number; currency: 'RUB'; price_hash: string; outcome: 'success' | 'declined' }
+export interface WAttempt {
+  provider?: Provider;
+  part?: PaymentPart;
+  payment_url?: string;
+  refund_status?: string;
+  bank_refunded_kopecks?: number;
+  refund_target_kopecks?: number;
+  id: string;
+  order_id: string;
+  status: WAttemptStatus;
+  reason: string;
+}
+export interface WPaymentRequest {
+  amount_kopecks: number;
+  currency: 'RUB';
+  price_hash: string;
+  part?: PaymentPart;
+  outcome?: 'success' | 'declined';
+}
 
-export interface WTicket extends Pick<import('./contract').Ticket, 'returned_seats' | 'seat_passes'> { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
+export interface WTicket extends Pick<import('./contract').Ticket, 'returned_seats' | 'seat_passes' | 'manual_code' | 'refunded_kopecks'> { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
 
 export interface WSession { access_token: string; csrf_token: string; expires_at: string }
+
+/** GET /guest-pass is an inline OpenAPI response with no buyer or order information. */
+export interface GuestPass {
+  bath_name: string;
+  bath_address: string;
+  department_name: string;
+  starts_at: string;
+  ends_at: string;
+  entry_opens_at: string;
+  seat_index: number;
+  labels: string[];
+  guests: number;
+  verification_code: string;
+  manual_code: string;
+  inside: boolean;
+  test_mode: boolean;
+  warning: string;
+}
 export type WEmployee = Employee;
 export type WProfile = Profile;
 
@@ -151,7 +191,16 @@ export interface WHistoryEntry {
   actor_id?: string;
   actor_name?: string;
   actor_display_name?: string;
-  details?: { note_id?: number; replaces?: number; text?: string; reason?: string };
+  details?: {
+    action?: string;
+    seat_index?: number;
+    correction?: { seat_index: number; reason: string };
+    comment?: string;
+    note_id?: number;
+    replaces?: number;
+    text?: string;
+    reason?: string;
+  };
 }
 
 export interface WBlock { id: string; department_id: string; resource_ids: string[]; starts_at: string; ends_at: string; reason: string; version: number; active: boolean }

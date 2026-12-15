@@ -29,7 +29,9 @@
         </div>
         <label>Описание услуг<textarea [(ngModel)]="description" rows="4" maxlength="12000"></textarea></label>
         @if (!record && mode !== 'info') {
-          <p>Начальный график на каждый день, смешанное посещение. После создания настройте дни, перерывы и цены.</p>
+          <p>
+            Начальный график на каждый день, смешанное посещение. После создания настройте дни, перерывы и цены.
+          </p>
           <div class="work-row">
             <label>Начало<input type="time" [(ngModel)]="start" /></label
             ><label>Конец<input type="time" [(ngModel)]="end" /></label>
@@ -93,13 +95,16 @@
           <label>Вместимость<input type="number" min="1" max="10000" [(ngModel)]="setup.capacity" /></label>
         </div>
         <p>
-          Пустое поле оставляет единый тариф. При заданной детской цене до 3 лет бесплатно, с 3 до 7 лет действует
-          детский тариф, с 8 лет полный.
+          Пустая детская цена оставляет единый тариф. При заданной цене младше детского порога бесплатно. Лимит 0
+          снимает ограничение.
         </p>
+        <age-fields [policy]="setup" />
         <h3>Доплата за время</h3>
         <p>За каждый начатый интервал одного прохода. При цене 0 доплата выключена.</p>
         <div class="work-row">
-          <label>Интервал, мин<input type="number" min="1" max="1440" [(ngModel)]="setup.overtime_minutes" /></label>
+          <label
+            >Интервал, мин<input type="number" min="1" max="1440" [(ngModel)]="setup.overtime_minutes"
+          /></label>
           <label
             >Цена интервала, ₽<input
               type="number"
@@ -145,7 +150,9 @@
           <label
             >Удержание в кассе, мин<input type="number" min="1" max="30" [(ngModel)]="p.cash_hold_minutes"
           /></label>
-          <label>Вход до начала, мин<input type="number" min="0" max="60" [(ngModel)]="p.entry_lead_minutes" /></label>
+          <label
+            >Вход до начала, мин<input type="number" min="0" max="60" [(ngModel)]="p.entry_lead_minutes"
+          /></label>
           <label>Открытие продаж, дней<input type="number" min="1" max="31" [(ngModel)]="p.advance_days" /></label>
           <label>Мест в заказе<input type="number" min="1" max="100" [(ngModel)]="p.max_order_seats" /></label>
           @if (mode === 'sauna') {
@@ -157,14 +164,46 @@
                 [(ngModel)]="p.sauna_extra_from_age"
             /></label>
             <label
-              >Будущая предоплата<select [(ngModel)]="p.sauna_deposit_percent">
+              >Предоплата на сайте<select [(ngModel)]="p.sauna_deposit_percent">
                 <option [ngValue]="0">0%</option>
                 <option [ngValue]="50">50%</option>
               </select></label
             >
-            <p>Сейчас доступна только полная оплата. Процент сохраняется на будущее.</p>
+            <p>При 50% гость может внести аванс и доплатить до начала визита.</p>
           }
         </div>
+        @if (mode === 'session') {
+          <h3>Возраст на день посещения</h3>
+          <p>
+            Пороги от 1 до 18 лет. До детского порога бесплатно. С полного порога нужно отдельное место. Лимит 0
+            снимает ограничение.
+          </p>
+          <age-fields [policy]="p" />
+          <h3>Будущие изменения по Екатеринбургу</h3>
+          @for (row of p.age_schedule; track $index) {
+            <div class="work-row">
+              <label>Действует с<input type="date" [min]="tomorrow" [(ngModel)]="row.valid_from" /></label>
+              <age-fields [policy]="row" />
+              <button (click)="p.age_schedule!.splice($index, 1); editSettings()">Удалить дату</button>
+            </div>
+          }
+          <button [disabled]="(p.age_schedule?.length ?? 0) >= 32" (click)="addChange()">Добавить дату</button>
+          <details>
+            <summary>Проверить расписание возрастных правил до сохранения</summary>
+            <p>Проверка с действующими тарифами ничего не публикует.</p>
+            <div class="work-row">
+              <label>Начало<input type="datetime-local" [(ngModel)]="sampleStart" /></label>
+              <label>Конец<input type="datetime-local" [(ngModel)]="sampleEnd" /></label>
+              <label>Взрослых<input type="number" min="1" [(ngModel)]="sampleAdults" /></label>
+              <label>Возраст детей через запятую<input [(ngModel)]="sampleChildren" /></label>
+              <label>Мест<input type="number" min="1" [max]="resources.length" [(ngModel)]="sampleSeats" /></label>
+              <button [disabled]="busy()" (click)="testAges()">Предпросмотр</button>
+            </div>
+            @if (impact; as preview) {
+              <price-impact [preview]="preview" />
+            }
+          </details>
+        }
         <h3>Кассовый резерв</h3>
         <div class="work-row">
           <label

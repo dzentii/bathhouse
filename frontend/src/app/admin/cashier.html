@@ -13,9 +13,10 @@
     <section>
       @if (shift; as s) {
         <h2>Смена с {{ dt(s.opened_at) }}</h2>
+        @if (s.open_since_previous_day) { <strong class="work-error">Смена открыта с предыдущей даты</strong> }
         <p>
-          Начало {{ money(s.opening_kopecks) }} · {{ s.count }} операций · наличные {{ money(s.cash_kopecks) }} · карта
-          {{ money(s.card_kopecks) }} · в кассе {{ money(s.expected_kopecks) }}
+          Начало {{ shiftMoney(s.opening_kopecks) }} · {{ s.count }} операций · наличные {{ shiftMoney(s.cash_kopecks) }} ·
+          карта {{ shiftMoney(s.card_kopecks) }} · в кассе {{ shiftMoney(s.expected_kopecks) }}
         </p>
         <a routerLink="/admin/shifts" [queryParams]="{ bath_id: bath, shift: s.id }">Сверить и закрыть смену</a>
       } @else {
@@ -64,7 +65,9 @@
       <section>
         <strong>Ссылка открывает доступ к заказу. Передайте её покупателю лично.</strong>
         <p>{{ money(l.amount_kopecks) }} · до {{ dt(l.expires_at) }}</p>
-        <input aria-label="Адрес оплаты" readonly [value]="url" /><button (click)="copy()">Скопировать ссылку</button>
+        <input aria-label="Адрес оплаты" readonly [value]="url" /><button (click)="copy()">
+          Скопировать ссылку
+        </button>
         <a [routerLink]="['/admin/orders', l.order_id]">Карточка заказа</a>
       </section>
     }
@@ -82,7 +85,8 @@
       @if (order; as o) {
         <strong>{{ names[o.status] }} · {{ o.id }} · {{ money(o.amount_kopecks) }}</strong>
         <p>
-          {{ o.quote.department_name }} · {{ dt(o.quote.starts_at) }} — {{ dt(o.quote.ends_at) }} · {{ seats(o.quote) }}
+          {{ o.quote.department_name }} · {{ dt(o.quote.starts_at) }} — {{ dt(o.quote.ends_at) }} ·
+          {{ seats(o.quote) }}
         </p>
         <p>
           @for (g of o.quote.guests; track $index) {
@@ -90,9 +94,15 @@
           }
         </p>
         @if (o.status === 'held') {
-          <p>Удержание до {{ dt(o.expires_at!) }} · {{ remaining ? 'осталось ' + remaining + ' с' : 'срок вышел' }}</p>
+          <p>
+            Удержание до {{ dt(o.expires_at!) }} · {{ remaining ? 'осталось ' + remaining + ' с' : 'срок вышел' }}
+          </p>
           <div class="work-row">
-            <button class="primary" [disabled]="busy() || !remaining || !shift || !!pending" (click)="finish(o, false)">
+            <button
+              class="primary"
+              [disabled]="busy() || !remaining || !shift || !!pending"
+              (click)="finish(o, false)"
+            >
               Подтвердить · {{ names[tender] }}
             </button>
             <button [disabled]="busy() || !!pending" (click)="finish(o, true)">Освободить</button>
@@ -130,7 +140,9 @@
             @if (admin) {
               <div class="work-row">
                 <button [attr.aria-pressed]="mode === 'sale'" (click)="mode = 'sale'">Кассовая продажа</button
-                ><button [attr.aria-pressed]="mode === 'link'" (click)="mode = 'link'">Новый заказ по ссылке</button>
+                ><button [attr.aria-pressed]="mode === 'link'" (click)="mode = 'link'">
+                  Новый заказ по ссылке
+                </button>
               </div>
             }
             <div class="work-row">
@@ -152,7 +164,12 @@
                 >Интервал<select [(ngModel)]="index" (change)="resources = []; quote = undefined">
                   <option [ngValue]="-1">Выберите время</option>
                   @for (i of slots; track $index) {
-                    <option [ngValue]="$index">{{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}</option>
+                    <option [ngValue]="$index">
+                      {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}
+                      @if (i.remaining_guests != null) {
+                        · гостей до {{ i.remaining_guests }}
+                      }
+                    </option>
                   }
                 </select></label
               >
@@ -183,33 +200,61 @@
             </p>
           }
           @if (walk && walk.policy.child_kopecks != null) {
-            <p>До 3 лет бесплатно, с 3 до 7 лет {{ money(walk.policy.child_kopecks) }}, с 8 лет полный тариф.</p>
+            <p>
+              До {{ ages.child_from_age }} лет бесплатно, затем {{ money(walk.policy.child_kopecks) }}, с
+              {{ ages.full_from_age }} лет полный тариф.
+            </p>
           } @else if (walk) {
             <p>Для всех возрастов действует единый тариф.</p>
           }
           @if (!walk || (walk.active && walk.policy.enabled)) {
             @for (g of guests; track $index) {
               <div class="work-row">
-                <label>Возраст<input type="number" [(ngModel)]="g.age" min="0" max="120" /></label
-                ><label>Гостей<input type="number" [(ngModel)]="g.count" min="1" max="100" /></label>
-                <button [disabled]="guests.length === 1" (click)="guests.splice($index, 1)">Убрать</button>
+                <label
+                  >Возраст<input
+                    type="number"
+                    [(ngModel)]="g.age"
+                    (ngModelChange)="guardians = undefined"
+                    min="0"
+                    max="120" /></label
+                ><label
+                  >Гостей<input
+                    type="number"
+                    [(ngModel)]="g.count"
+                    (ngModelChange)="guardians = undefined"
+                    min="1"
+                    max="100"
+                /></label>
+                <button [disabled]="guests.length === 1" (click)="guests.splice($index, 1); guardians = undefined">
+                  Убрать
+                </button>
               </div>
             }
             <p>
               Нужен взрослый от 18 лет. Всего гостей с детьми — {{ count }}.
               @if (config?.mode === 'session') {
-                С 8 лет нужно отдельное место. Лимит мест — {{ config?.max_order_seats ?? 100 }}.
+                {{ policyText(ages) }} Лимит мест — {{ config?.max_order_seats ?? 100 }}.
               }
               @if (!validGroup) {
                 Проверьте возраст и вместимость.
               }
             </p>
-            <button (click)="guests.push({ age: 7, count: 1 })">Добавить возраст</button>
-            @if (!validGroup) {
+            <button (click)="guests.push({ age: 7, count: 1 }); guardians = undefined">Добавить возраст</button>
+            @if (config?.mode === 'session') {
+              <app-guardians [guests]="family" [labels]="quotedLabels" (changed)="guardians = $event" />
+            }
+            @if (walk && ages.max_minors_per_adult) {
+              <p>До {{ ages.max_minors_per_adult }} детей на взрослого.</p>
+            }
+            @if (familyError) {
+              <p role="status">{{ familyError }}</p>
+            } @else if (!validGroup) {
               <p>Укажите возраст от 0 до 120 лет и от 1 до 100 гостей.</p>
             }
             @if (walk && order?.status === 'confirmed') {
-              <button (click)="order = undefined; guests = [{ age: 30, count: 1 }]; refresh()">Новая продажа</button>
+              <button (click)="order = undefined; guests = [{ age: 30, count: 1 }]; refresh()">
+                Новая продажа
+              </button>
             } @else if (walk) {
               <button
                 class="primary"
@@ -221,6 +266,7 @@
             } @else {
               <button (click)="price()" [disabled]="!selection || busy()">Рассчитать стоимость</button>
               @if (quoted; as q) {
+                <app-group-summary [groups]="q.admission_groups" [labels]="quotedLabels" />
                 <button
                   class="primary"
                   [disabled]="busy() || !!pending || (mode === 'sale' && (minutes < 1 || minutes > 30))"

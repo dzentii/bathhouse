@@ -14,10 +14,19 @@ import {
  * Ошибки приходят как ApiError (см. models.ts) через throwError.
  */
 export abstract class BookingApi {
+  shareGuestPass(orderId: string, seatIndex: number, orderToken: string): Observable<string> {
+    return throwError(() => new Error('В деморежиме нет гостевых пропусков.'));
+  }
+  readGuestPass(guestToken: string): Observable<import('./wire').GuestPass> {
+    return throwError(() => new Error('В деморежиме нет гостевых пропусков.'));
+  }
   checkoutOrder(id: string, token: string) { return this.getOrder(id, token); }
   resumeDraft(): Observable<OrderView | null> { return of(null); }
   claim(id: string, secret: string, key: string): Observable<string> {
     return throwError(() => new Error('В деморежиме нет ссылок на оплату.'));
+  }
+  reissueTicket(id: string, token: string, version: number, key: string): Observable<OrderView> {
+    return throwError(() => new Error('В деморежиме нет перевыпуска билетов.'));
   }
   requestCancellation(id: string, token: string, version: number, key: string): Observable<OrderView> {
     return throwError(() => new Error('В деморежиме нет заявок на отмену.'));
@@ -28,7 +37,7 @@ export abstract class BookingApi {
   clearCache(): void {}
   /** true — данные демонстрационные, не с сервера. */
   abstract readonly isDemo: boolean;
-  /** Сервер поддерживает личный кабинет покупателя (вход по SMS). В бекенде MVP его нет. */
+  /** Для выбранного клиента API реализован личный кабинет покупателя. */
   abstract readonly supportsCabinet: boolean;
   /** Ссылка на PDF-билет, если сервер его формирует. */
   abstract ticketPdfUrl(ticketToken: string): string | null;
@@ -59,10 +68,10 @@ export abstract class BookingApi {
   abstract releaseHold(orderId: string, accessToken: string, idempotencyKey: string): Observable<void>;
   abstract confirmNewTotal(orderId: string, accessToken: string): Observable<OrderView>;
   /**
-   * Тестовая оплата. Повтор с тем же ключом отправляет то же тело. Билет — только после confirmed.
-   * Если за 15 с итог не получен — ошибка code 'network': результат уточняется через checkPayment.
+   * Создать попытку оплаты. Состояние попытки и ссылку банка возвращает checkPayment.
+   * При потере ответа повторяем исходный запрос с сохранённым ключом.
    */
-  abstract payTest(orderId: string, accessToken: string, outcome: TestPaymentOutcome, idempotencyKey: string): Observable<OrderView>;
+  abstract payTest(orderId: string, accessToken: string, outcome: TestPaymentOutcome, idempotencyKey: string, part?: import('./extended').PaymentPart): Observable<OrderView>;
   hasPaymentInProgress(_orderId: string): boolean { return false; }
   /** Уточнить итог по сохранённой попытке оплаты и состоянию заказа. */
   abstract checkPayment(orderId: string, accessToken: string): Observable<PaymentCheck>;

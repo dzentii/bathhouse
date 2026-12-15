@@ -44,7 +44,7 @@ export class AdminOrderPage {
   private support = viewChild(OrderSupport);
   dirty(): boolean {
     const support = this.support();
-    return !!((this.cancellation() && this.reason.trim()) || support?.text.trim() || support?.reason.trim());
+    return !!((this.cancellation() && this.reason.trim()) || support?.comment.trim() || support?.text.trim() || support?.reason.trim());
   }
   @HostListener('window:beforeunload', ['$event']) leave(e: BeforeUnloadEvent) {
     if (this.dirty()) e.preventDefault();
@@ -116,7 +116,7 @@ export class AdminOrderPage {
   payText(o: OrderView): string {
     if (!o.paymentStatus) return 'Нет данных об оплате';
     return {
-      none: 'Платёж не проводился', pending: 'Результат уточняется', accepted: 'Успешно',
+      partially_paid:'Частично оплачено', none: 'Платёж не проводился', pending: 'Результат уточняется', accepted: 'Успешно',
       declined: 'Отказ', rejected: 'Отклонена', unavailable: 'Данные временно недоступны',
     }[o.paymentStatus];
   }

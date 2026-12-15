@@ -1,0 +1,68 @@
+<main class="wrap">
+  @if (current(); as p) {
+    <article aria-label="Гостевой пропуск" class="ticket">
+      <div class="band">
+        <span>Гостевой пропуск</span>
+        @if (p.test_mode) {
+          <span>Тестовый режим</span>
+        }
+      </div>
+      <div class="paper">
+        <header class="stack stack-sm brand">
+          <span class="serif brand-name">{{ p.bath_name }}</span>
+          <h1 class="serif dept">{{ p.department_name }}</h1>
+          <span class="address">{{ p.bath_address }}</span>
+        </header>
+        <dl class="grid">
+          <div>
+            <dt class="k">Время Екатеринбурга</dt>
+            <dd class="v">{{ dt(p.starts_at) }} — {{ dt(p.ends_at) }}</dd>
+            <dd class="v">Вход с {{ dt(p.entry_opens_at) }}</dd>
+          </div>
+          <div>
+            <dt class="k">Места или помещение</dt>
+            <dd class="v">{{ p.labels.join(', ') }}</dd>
+            <dd class="v">Гостей — {{ p.guests }}</dd>
+          </div>
+        </dl>
+        <div class="cut"></div>
+        <section class="stack pass">
+          @if (p.inside) {
+            <strong>Вы внутри. Покажите этот QR-код на выходе.</strong>
+          } @else {
+            <strong>Покажите QR-код на входе</strong>
+          }
+          <img [src]="qr()" alt="QR-код гостевого пропуска" width="220" height="220" />
+          @if (manual(); as code) {
+            <span class="k">Код для ручного ввода</span>
+            <strong class="manual-code">{{ code }}</strong>
+          }
+          @if (p.guests > 1) {
+            <span class="note">Вся группа входит и выходит вместе.</span>
+          }
+        </section>
+        <p class="disclaimer">{{ p.warning }}</p>
+      </div>
+    </article>
+    <button class="btn btn-ghost no-print" (click)="refresh()">Обновить пропуск</button>
+    <p class="note no-print">
+      Для повторного открытия после перезагрузки используйте исходную ссылку от покупателя.
+    </p>
+  } @else if (!hasLink()) {
+    <section class="invalid">
+      <h1 class="h1-sm">Гостевой пропуск</h1>
+      <p>Откройте исходную ссылку от покупателя. После перезагрузки пропуск не сохраняется.</p>
+    </section>
+  } @else if (pass.error()) {
+    <section class="invalid">
+      @if (missing()) {
+        <p role="alert">Пропуск недоступен. Уточните у покупателя, действует ли ссылка</p>
+      } @else {
+        <p role="alert">Не удалось загрузить пропуск. Проверьте соединение и повторите запрос.</p>
+      }
+      <button class="btn btn-ghost" (click)="refresh()">Повторить запрос</button>
+    </section>
+  } @else {
+    <p role="status">Загружаем пропуск…</p>
+  }
+</main>

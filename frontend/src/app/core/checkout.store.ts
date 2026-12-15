@@ -57,6 +57,11 @@ export class CheckoutStore {
     write(() => localStorage, TOKENS, all);
   }
 
+  savedOrders(): string[] {
+    const saved = read<Record<string, string>>(() => localStorage, TOKENS);
+    return Object.keys(saved ?? {}).filter(id => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)).reverse();
+  }
+
   access(orderId: string): string | null {
     return this.claimed().get(orderId)
       ?? read<string>(() => sessionStorage, 'sb-claimed:' + orderId)

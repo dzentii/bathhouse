@@ -86,6 +86,13 @@ describe('Cashier screen', () => {
     c.walk.policy.child_kopecks = 0;
     expect(c.walkTotal).toBe(20000);
     expect(c.validGroup).toBe(true);
+    c.walk.policy.full_from_age=10;
+    c.walk.policy.child_from_age=5;
+    c.walk.policy.max_minors_per_adult=2;
+    expect(c.walkTotal).toBe(10000);
+    expect(c.validGroup).toBe(false);
+    c.walk.policy.max_minors_per_adult=0;
+    expect(c.validGroup).toBe(true);
     c.walk.available = 3;
     expect(c.validGroup).toBe(false);
     c.guests.pop();

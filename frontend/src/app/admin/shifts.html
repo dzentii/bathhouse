@@ -3,58 +3,102 @@
   <work-scope [p]="this" [all]="true" [departments]="false" (changed)="list(0)" />
   <div class="work-row">
     <label
-      >Состояние<select [(ngModel)]="status" (change)="list(0)">
+      >Состояние<select #filter [disabled]="busy()" [value]="status" (change)="list(0, filter)">
         <option value="">Все</option>
         <option value="open">Открытые</option>
         <option value="closed">Закрытые</option>
+        <option value="overnight">Открытые с предыдущих дат</option>
+        <option value="discrepancy">Закрытые с расхождением</option>
       </select></label
     >
-    <button (click)="refresh()">Обновить</button>
+    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
   </div>
   <work-status [page]="this" />
   @if (selected; as s) {
     <section>
       <h2>{{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</h2>
       <p>{{ dt(s.opened_at) }} — {{ s.closed_at ? dt(s.closed_at) : 'открыта' }} · тестовая смена</p>
-      <p>
-        Начало {{ money(s.opening_kopecks) }} · {{ s.count }} операций · наличные {{ money(s.cash_kopecks) }} · карта
-        {{ money(s.card_kopecks) }}
-      </p>
-      <strong>В кассе ожидается {{ money(s.expected_kopecks) }}</strong>
-      @if (s.closed_at) {
-        <p>По факту {{ money(s.actual_kopecks!) }} · {{ difference(s.difference_kopecks!) }} · {{ s.comment }}</p>
-        <p>
-          {{ verify(sales, s) ? 'Итоги совпадают с реестром' : 'Расхождение с реестром операций. Требуется сверка.' }}
+      @if (s.open_since_previous_day) {
+        <strong class="work-error">Смена открыта с предыдущей даты</strong>
+      }
+      <p>На начало смены {{ shiftMoney(s.opening_kopecks) }} · Операций {{ s.count }}</p>
+      @if (previous; as old) {
+        <p class="work-note">
+          До обновления было операций — {{ old.count }}, в кассе ожидалось {{ shiftMoney(old.expected_kopecks) }}.
+          Сейчас операций — {{ s.count }}, ожидается {{ shiftMoney(s.expected_kopecks) }}.
         </p>
-      } @else if ((s.actor_id === me.id && auth.can('cashier')) || auth.role() === 'owner') {
+      }
+      <table class="totals" aria-label="Сверка смены по способам оплаты">
+        <thead>
+          <tr>
+            <th scope="col">Операция</th>
+            <th scope="col">Наличные</th>
+            <th scope="col">Карта</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (r of breakdown; track r.kind) {
+            <tr>
+              <th scope="row">{{ r.label }}</th>
+              <td>
+                {{ shiftMoney(s[r.cash]) }}
+                @if (previous && previous[r.cash] !== s[r.cash]) {
+                  <small>Было {{ shiftMoney(previous[r.cash]) }}</small>
+                }
+              </td>
+              <td>
+                {{ shiftMoney(s[r.card]) }}
+                @if (previous && previous[r.card] !== s[r.card]) {
+                  <small>Было {{ shiftMoney(previous[r.card]) }}</small>
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">Итог после возвратов</th>
+            <td>{{ shiftMoney(s.cash_kopecks) }}</td>
+            <td>{{ shiftMoney(s.card_kopecks) }}</td>
+          </tr>
+        </tfoot>
+      </table>
+      @if (!hasBreakdown(s)) {
+        <p role="status">Полная разбивка операций недоступна. Пропущенные суммы отмечены прочерком.</p>
+      }
+      <strong>В кассе ожидается {{ shiftMoney(s.expected_kopecks) }}</strong>
+      <p [class.work-error]="!matches">
+        {{ matches ? 'Итоги совпадают с реестром' : 'Расхождение с реестром операций. Требуется сверка.' }}
+      </p>
+      @if (s.closed_at) {
+        <p>
+          По факту {{ shiftMoney(s.actual_kopecks) }} · {{ difference(s.difference_kopecks) }}
+          @if (s.comment) {
+            · {{ s.comment }}
+          }
+        </p>
+      } @else if (canClose(s)) {
         <div class="work-row">
           <label
             >Фактические наличные, ₽<input
               type="number"
               step=".01"
               min="0"
+              max="10000000000"
+              [disabled]="busy() || needsRefresh"
               [(ngModel)]="actual"
               (ngModelChange)="dirty = true"
           /></label>
-          @if (actual != null) {
+          @if (actual != null && (actual < 0 || actual > 10000000000 || kop(actual) / 100 !== actual)) {
+            <span role="alert">Введите сумму от 0 до 10 млрд рублей с точностью до копейки.</span>
+          } @else if (actual != null) {
             <strong>{{ difference(kop(actual) - s.expected_kopecks) }}</strong>
           }
           <label
             >{{ s.actor_id === me.id ? 'Комментарий при расхождении' : 'Причина закрытия чужой смены'
-            }}<input maxlength="500" [(ngModel)]="comment"
+            }}<input maxlength="500" [disabled]="busy()" [(ngModel)]="comment" (ngModelChange)="dirty = true"
           /></label>
-          <button
-            class="primary"
-            [disabled]="
-              busy() ||
-              actual == null ||
-              actual < 0 ||
-              ((kop(actual) - s.expected_kopecks !== 0 || s.actor_id !== me.id) && !comment.trim())
-            "
-            (click)="close(s)"
-          >
-            Закрыть смену
-          </button>
+          <button class="primary" [disabled]="busy() || !validClose(s)" (click)="close(s)">Закрыть смену</button>
         </div>
       }
       <div class="work-list">
@@ -65,7 +109,7 @@
               · проход №{{ r.seat_index }}
             }
             · {{ r.order_id }} · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
-            {{ money(r.amount_kopecks) }}
+            {{ shiftMoney(r.amount_kopecks) }}
           </div>
         } @empty {
           Нет операций
@@ -82,14 +126,20 @@
       <div class="work-row">
         <button (click)="open(s)" [disabled]="busy()">
           {{ dt(s.opened_at) }} · {{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</button
-        ><span>{{ s.closed_at ? 'Закрыта' : 'Открыта' }} · {{ money(s.expected_kopecks) }}</span>
+        ><span>{{ s.closed_at ? 'Закрыта' : 'Открыта' }} · {{ shiftMoney(s.expected_kopecks) }}</span>
+        @if (s.open_since_previous_day) {
+          <strong class="work-error">Смена открыта с предыдущей даты</strong>
+        }
+        @if (s.closed_at && s.difference_kopecks) {
+          <span>{{ difference(s.difference_kopecks) }} · {{ s.comment }}</span>
+        }
       </div>
     } @empty {
       Смен нет
     }
   </div>
   <div class="work-row">
-    <button [disabled]="!off" (click)="list(off - 20)">Назад</button
-    ><button [disabled]="rows.length < 20" (click)="list(off + 20)">Далее</button>
+    <button [disabled]="busy() || !off" (click)="list(off - 20)">Назад</button
+    ><button [disabled]="busy() || rows.length < 20" (click)="list(off + 20)">Далее</button>
   </div>
 </div>

@@ -8,14 +8,18 @@
     <section>
       <h2>{{ bathName(r.bath_id) }}</h2>
       <p>
-        Открытых смен {{ r.open_shifts }} · групп внутри {{ r.inside }} · превышений {{ r.overdue }} · билетов без входа
+        Открытых смен {{ r.open_shifts }} · открытых проходов {{ r.inside }} · людей внутри с детьми
+        {{ r.inside_guests ?? '—' }} · превышений {{ r.overdue }} · билетов без входа
         {{ r.awaiting_entry }}
       </p>
       <div class="work-row">
         @for (k of keys; track k) {
           <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: k }"
-            >{{ labels[k] }} · {{ r[k] }}</a
-          >
+            >{{ labels[k] }}
+            @if (r[k] != null) {
+              · {{ r[k] }}
+            }
+          </a>
         }
         <a routerLink="/admin/visits" [queryParams]="{ bath_id: r.bath_id }">Гости в бане</a>
       </div>

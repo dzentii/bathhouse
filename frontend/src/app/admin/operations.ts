@@ -1,7 +1,9 @@
 import { Component } from '@angular/core';
 import { controls, Workspace } from './workspace';
-import { OperationCounts, OperationsSummary } from '../core/api/contract';
+import { OperationCounts } from '../core/api/contract';
 export const issues = {
+  balance_due: 'Есть остаток к оплате',
+  refund_overdue: 'Возврат без сверки от 10 минут',
   expired_hold: 'Просроченный резерв',
   allocation_mismatch: 'Расхождение мест',
   payment_mismatch: 'Расхождение оплаты',
@@ -20,7 +22,9 @@ export class Page extends Workspace {
     });
   }
   async fetch() {
-    this.rows = (await this.api.get<OperationsSummary>('operations', { bath_id: this.bath || undefined })).items;
+    this.rows = (
+      await this.api.get<{ items: Page['rows'] }>('operations', { bath_id: this.bath || undefined })
+    ).items;
   }
   override refresh() {
     this.run(() => this.fetch());

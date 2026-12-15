@@ -1,5 +1,9 @@
-import qr from 'qrcode-generator';
+import { policyText, groupText } from '../../core/family';
+import { guestLink } from '../../core/guest-link';
+import { manualPassCode, passQr } from '../../shared/pass-codes';
+import { firstValueFrom } from 'rxjs';
 import { Component, HostListener, linkedSignal, computed, inject, input, signal } from '@angular/core';
+import { CheckoutStore } from '../../core/checkout.store';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { BookingApi } from '../../core/api/booking-api';
@@ -10,6 +14,26 @@ import { LoadError } from '../../shared/load-error';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Icon } from '../../shared/icon';
 
+type Transfer = { url?: string; notice?: string; copyManually?: boolean };
+
+export function passGuestCount(ticket: OrderView, seatIndex: number) {
+  if (seatIndex === 0) return ticket.guests.adults + ticket.guests.children.length;
+  return ticket.quote.admission_groups?.find((g) => g.guardian_seat === seatIndex)?.guests ?? 1;
+}
+
+export function canTransfer(order: OrderView, ticketToken: string) {
+  return (
+    (order.bookingSource ?? 'web') === 'web' &&
+    order.status === 'confirmed' &&
+    !order.fullyReturned &&
+    !order.balanceDue &&
+    order.paymentStatus !== 'partially_paid' &&
+    !!order.ticketToken &&
+    order.ticketToken === ticketToken &&
+    (!order.visitDeadline || Date.parse(order.visitDeadline) > Date.now())
+  );
+}
+
 @Component({
   selector: 'app-ticket',
   imports: [RouterLink, SiteHeader, LoadError, MoneyPipe, Icon],
@@ -17,8 +41,18 @@ import { Icon } from '../../shared/icon';
   styleUrl: './ticket.scss',
 })
 export class TicketPage {
+  readonly policyText = policyText;
+  readonly groupText = groupText;
+  readonly group = computed(() =>
+    this.current()?.quote.admission_groups?.find((g) => g.guardian_seat === this.pass()?.seat_index),
+  );
   private api = inject(BookingApi);
   readonly token = input.required<string>();
+  private store = inject(CheckoutStore);
+  readonly owner = computed(() => {
+    const id = this.current()?.id;
+    return id && this.store.access(id) ? id : undefined;
+  });
   readonly copied = signal(false);
 
   readonly ticket = rxResource({ params: () => this.token(), stream: ({ params }) => this.api.getTicket(params) });
@@ -33,7 +67,13 @@ export class TicketPage {
     return 0;
   });
   readonly pass = computed(() => this.passes()[this.index()]);
-  readonly code = computed(() => this.pass()?.verification_code ?? this.current()?.verificationCode);
+  readonly code = computed(() =>
+    this.passes().length ? this.pass()?.verification_code : this.current()?.verificationCode,
+  );
+  readonly manual = computed(() => {
+    const code = this.passes().length ? this.pass()?.manual_code : this.current()?.manualCode;
+    return manualPassCode(code);
+  });
   readonly pdf = computed(() => {
     const url = this.api.ticketPdfUrl(this.token());
     const count = this.current()?.returnedSeats?.length;
@@ -49,20 +89,91 @@ export class TicketPage {
       this.index.update((i) => Math.max(0, Math.min(this.passes().length - 1, i + Math.sign(dx))));
   }
   @HostListener('window:storage', ['$event']) onStorage(e: StorageEvent) {
-    if (e.key === 'sb-refund') this.ticket.reload();
+    if (e.key === 'sb-refund' || e.key === 'sb-ticket-reissued') {
+      this.reload();
+    }
   }
   @HostListener('document:visibilitychange') refresh() {
-    if (!document.hidden) this.ticket.reload();
+    if (!document.hidden) this.reload();
+  }
+  reload() {
+    this.copied.set(false);
+    this.transfer.set(undefined);
+    this.transferError.set('');
+    this.ownerOrder.reload();
+    this.ticket.reload();
   }
 
-  readonly qrImage = computed(() => {
-    const code = this.code();
-    if (!code) return '';
-    const q = qr(0, 'M');
-    q.addData(code);
-    q.make();
-    return q.createDataURL(5, 20);
+  readonly qrImage = computed(() => passQr(this.code()));
+  // Keep the order key stable during an in-place ticket reload.
+  private readonly ownerOrderId = computed(() => {
+    const id = this.ticket.hasValue() ? this.ticket.value().id : undefined;
+    return !this.api.isDemo && id && this.store.access(id) ? id : undefined;
   });
+  protected readonly ownerOrder = rxResource({
+    params: this.ownerOrderId,
+    stream: ({ params }) => this.api.getOrder(params, this.store.access(params)!),
+  });
+  readonly transferable = computed(() => {
+    const order = this.ownerOrder.hasValue() && !this.ownerOrder.isLoading() ? this.ownerOrder.value() : undefined;
+    return !!order && order.id === this.owner() && canTransfer(order, this.token());
+  });
+  readonly seatIndex = computed(() => this.pass()?.seat_index ?? 0);
+  readonly passGuestCount = passGuestCount;
+  readonly canShare = typeof navigator.share === 'function';
+  readonly transfer = linkedSignal<Transfer | undefined>(() => {
+    this.current();
+    this.seatIndex();
+    return undefined;
+  });
+  readonly transferError = signal('');
+
+  async prepareTransfer() {
+    const id = this.owner();
+    const token = id && this.store.access(id);
+    if (!id || !token || !this.transferable() || this.transfer()) return;
+    const request: Transfer = {};
+    this.transfer.set(request);
+    this.transferError.set('');
+    try {
+      const secret = await firstValueFrom(this.api.shareGuestPass(id, this.seatIndex(), token));
+      if (this.transfer() === request) this.transfer.set({ url: guestLink(secret) });
+    } catch (e) {
+      if (this.transfer() !== request) return;
+      this.transfer.set(undefined);
+      const error = asApiError(e);
+      if (error.conflictKind === 'guest_pass') {
+        this.reload();
+        this.transferError.set('Этот пропуск уже нельзя передать. Проверьте обновлённый билет.');
+      } else {
+        this.transferError.set(
+          error.code === 'not_found'
+            ? 'Заказ недоступен. Проверьте доступ к заказу в браузере покупки.'
+            : error.message,
+        );
+      }
+    }
+  }
+  async sendPass(copy: boolean) {
+    const active = this.transfer();
+    if (!active?.url || !this.transferable()) return;
+    try {
+      if (copy) await navigator.clipboard.writeText(active.url);
+      else await navigator.share({ url: active.url });
+      if (this.transfer() === active)
+        this.transfer.set({
+          url: active.url,
+          notice: copy ? 'Гостевая ссылка скопирована' : 'Ссылка передана в меню отправки',
+        });
+    } catch (e) {
+      if (this.transfer() !== active || (e instanceof DOMException && e.name === 'AbortError')) return;
+      this.transfer.set({
+        url: active.url,
+        copyManually: copy,
+        notice: copy ? 'Выделите ссылку и скопируйте вручную.' : 'Меню отправки недоступно. Скопируйте ссылку.',
+      });
+    }
+  }
   full(d: string): string {
     return dateFull(d);
   }

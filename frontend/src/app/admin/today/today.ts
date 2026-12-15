@@ -1,3 +1,6 @@
+import { GroupSummary } from '../../shared/group-summary';
+import { Guardians } from '../../shared/guardians';
+import { agePolicy, groupError, policyText } from '../../core/family';
 import { SeatMap } from '../../shared/seat-map';
 import { Staff } from '../../core/api/staff';
 import {addDays,daysBetween} from '../../core/format';
@@ -26,7 +29,7 @@ interface StaffBookingOperation {
 
 @Component({
   selector: 'app-admin-today',
-  imports: [FormsModule, RouterLink, LoadError, MoneyPipe, SeatMap],
+  imports: [GroupSummary, FormsModule, RouterLink, LoadError, MoneyPipe, SeatMap, Guardians],
   templateUrl: './today.html',
   styleUrl: './today.scss',
 })
@@ -108,18 +111,49 @@ export class AdminTodayPage {
   });
   readonly saunaDurations = signal<number[]>([]);
 
+  readonly guardians = signal<number[] | undefined>(undefined);
+  readonly policyText = policyText;
+  readonly config = rxResource({
+    params: () => (this.department()?.mode === 'session' ? { b: this.bath(), d: this.departmentId() } : undefined),
+    stream: ({ params }) => this.api.getDepartment(params.b, params.d),
+  });
+  readonly rule = computed(() =>
+    agePolicy(this.config.hasValue() ? this.config.value().department.ageConfig : undefined, this.date()),
+  );
+  readonly familyError = computed(() => {
+    const g = this.guests();
+    if (!g || this.department()?.mode !== 'session') return '';
+    if (!this.config.hasValue())
+      return this.config.error() ? 'Не удалось получить правила отделения.' : 'Проверяем правила…';
+    return groupError(
+      g,
+      this.rule(),
+      this.hall.hasValue() ? this.hall.value().remainingGuests : undefined,
+      this.seats().length,
+    );
+  });
   readonly guests = computed<Guests | undefined>(() => {
     if (this.moveId()) return this.original()?.guests;
     const adults = this.adults();
     const raw = this.childAges().trim();
     const ages = raw ? raw.split(',').map((age) => age.trim()) : [];
-    if (!Number.isInteger(adults) || adults < 1 || adults > 100 || ages.some((age) => !/^\d{1,2}$/.test(age) || Number(age) > 17)) return undefined;
-    return { adults, children: ages.map(Number) };
+    if (
+      !Number.isInteger(adults) ||
+      adults < 1 ||
+      adults > 100 ||
+      ages.some((age) => !/^\d{1,2}$/.test(age) || Number(age) > 17)
+    )
+      return undefined;
+    return {
+      adults,
+      children: ages.map(Number),
+      guardianSeats: this.department()?.mode === 'session' ? this.guardians() : undefined,
+    };
   });
   readonly selection = computed<Selection | undefined>(() => {
     const d = this.department();
     const date = this.date();
-    if (!d || !date) return undefined;
+    if (!d || !date || this.familyError()) return undefined;
     const base = { banyaId: this.bath(), departmentId: d.id, date };
     if (d.mode === 'session' && this.sessions.hasValue() && this.hall.hasValue() && !this.hall.isLoading()) {
       const session = this.sessions.value().find((s) => s.id === this.sessionId());
@@ -134,7 +168,17 @@ export class AdminTodayPage {
       const slot = day.intervals.find((s) => s.startsAt === this.saunaStart() && s.free);
       if (slot) {
         const { start, end, startsAt, endsAt, resourceId, resourceLabel } = slot;
-        return { kind: 'sauna', ...base, start, end, startsAt, endsAt, resourceId, resourceLabel, minutes: day.duration };
+        return {
+          kind: 'sauna',
+          ...base,
+          start,
+          end,
+          startsAt,
+          endsAt,
+          resourceId,
+          resourceLabel,
+          minutes: day.duration,
+        };
       }
     }
     return undefined;
@@ -166,18 +210,44 @@ export class AdminTodayPage {
 
   constructor() {
     effect(() => {
+      const failure = this.quote.error() ?? this.preview.error();
+      if (failure && asApiError(failure).conflictKind === 'capacity')
+        untracked(() => {
+          this.error.set(asApiError(failure).message);
+          this.setSession('');
+          this.sessions.reload();
+        });
+    });
+    effect(() => {
       if (!this.catalog.hasValue() || this.moveId()) return;
       const catalog = this.catalog.value();
       const selected = untracked(this.bath);
-      const match=catalog.find(c=>c.banya.id===selected);
-      if(match){
-        if(!untracked(this.department)&&match.departments.some(d=>d.mode!=='info'))untracked(()=>this.selectDepartment(this.departments().find(d=>d.id===this.saved.dep)?.id||this.departments()[0]?.id||''))
-      }else{
+      const match = catalog.find((c) => c.banya.id === selected);
+      if (match) {
+        if (!untracked(this.department) && match.departments.some((d) => d.mode !== 'info'))
+          untracked(() =>
+            this.selectDepartment(
+              this.departments().find((d) => d.id === this.saved.dep)?.id || this.departments()[0]?.id || '',
+            ),
+          );
+      } else {
         const first = catalog.find((b) => b.departments.some((d) => d.mode !== 'info'));
         if (first) untracked(() => this.selectBath(first.banya.id));
       }
     });
-    effect(()=>{if(this.department()&&!this.moveId()&&this.auth.token)sessionStorage.setItem('sb-staff:today',JSON.stringify({bath:this.bath(),dep:this.departmentId(),date:this.date(),until:this.until(),resource:this.resource()}))})
+    effect(() => {
+      if (this.department() && !this.moveId() && this.auth.token)
+        sessionStorage.setItem(
+          'sb-staff:today',
+          JSON.stringify({
+            bath: this.bath(),
+            dep: this.departmentId(),
+            date: this.date(),
+            until: this.until(),
+            resource: this.resource(),
+          }),
+        );
+    });
     let prefilled = '';
     effect(() => {
       const original = this.original();
@@ -306,9 +376,13 @@ export class AdminTodayPage {
         if (uncertain) return;
         if (error.conflictKind === 'price') {
           this.priceChange.set({ quoteKey: operation.quoteKey, previousAmount: operation.amount });
-          this.quote.reload();this.preview.reload();
+          this.quote.reload();
+          this.preview.reload();
         } else if (operation.isMove && (error.conflictKind === 'version' || error.code === 'expired')) {
           this.moveNeedsRefresh.set(true);
+        } else if (error.conflictKind === 'capacity') {
+          this.setSession('');
+          this.sessions.reload();
         } else if (error.conflictKind === 'resource') {
           if (operation.isMove) this.error.set(`${message} Исходная бронь сохранена.`);
           this.occupancy.reload();

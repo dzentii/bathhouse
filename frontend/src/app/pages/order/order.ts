@@ -1,3 +1,6 @@
+import { GroupSummary } from '../../shared/group-summary';
+import { agePolicy, policyText, groupError } from '../../core/family';
+import { Guardians } from '../../shared/guardians';
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -14,7 +17,7 @@ import { MoneyPipe } from '../../shared/money.pipe';
 
 @Component({
   selector: 'app-order',
-  imports: [FormsModule, RouterLink, SiteHeader, Notice, MoneyPipe],
+  imports: [GroupSummary, Guardians, FormsModule, RouterLink, SiteHeader, Notice, MoneyPipe],
   templateUrl: './order.html',
   styleUrl: './order.scss',
 })
@@ -33,7 +36,7 @@ export class OrderPage {
       const error = this.quote.error();
       if (!error) return;
       const err = asApiError(error);
-      if (err.conflictKind === 'resource') this.reselect(err);
+      if (err.conflictKind === 'resource' || err.conflictKind === 'capacity') this.reselect(err);
     });
   }
   private reselect(err: ApiError) {
@@ -93,6 +96,15 @@ export class OrderPage {
   readonly missingAges = computed(() => (this.draft()?.guests.children ?? []).some((a) => a == null));
   readonly policy = computed(() => (this.dept.hasValue() ? this.dept.value().department : undefined));
   readonly maxGuests = computed(() => this.policy()?.maxGuests ?? null);
+  readonly policyText = policyText;
+  readonly ageRule = computed(() => agePolicy(this.policy()?.ageConfig, this.draft()?.selection.date ?? ''));
+  readonly availability = rxResource({
+    params: () => {
+      const s = this.draft()?.selection;
+      return s?.kind === 'session' ? s : undefined;
+    },
+    stream: ({ params }) => this.api.getSessions(params.departmentId, params.date),
+  });
   readonly groupError = computed(() => {
     const d = this.draft();
     if (!d) return '';
@@ -101,11 +113,12 @@ export class OrderPage {
     if (d.selection.kind === 'session') {
       if (this.seatCount() > (this.policy()?.maxOrderSeats ?? 100))
         return 'Превышен лимит мест в заказе. Измените выбор.';
-      if (
-        !this.missingAges() &&
-        d.guests.adults + d.guests.children.filter((a) => a != null && a >= 8).length !== this.seatCount()
-      )
-        return 'Каждому гостю от 8 лет нужно отдельное место. Измените состав или выбор мест.';
+      if (this.availability.error()) return 'Не удалось проверить вместимость.';
+      if (!this.availability.hasValue()) return 'Проверяем вместимость…';
+      const id = d.selection.sessionId;
+      const slot = this.availability.value().find((s) => s.id === id);
+      if (!slot) return 'Выберите другой сеанс.';
+      return groupError(d.guests, this.ageRule(), slot.remainingGuests, this.seatCount());
     }
     return '';
   });
@@ -137,7 +150,16 @@ export class OrderPage {
 
   fieldError(field: string): string | null { const e = this.error(); return e?.field === field ? e.message : null; }
 
+  setGuardians(guardianSeats?: number[]) {
+    const d = this.draft();
+    if (d) this.setGuests({ ...d.guests, guardianSeats });
+  }
   private setGuests(g: Guests): void {
+    if (
+      g.guardianSeats &&
+      (g.guardianSeats.length !== g.children.length || g.guardianSeats.some((i) => i > g.adults))
+    )
+      g.guardianSeats = undefined;
     this.error.set(null);
     this.store.update({ guests: g });
   }

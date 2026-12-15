@@ -1,3 +1,6 @@
+import { GroupSummary } from '../../shared/group-summary';
+import { canDeposit, owesBalance, paymentDeadline, paymentAmount } from '../../core/payments';
+import { PaymentPart } from '../../core/api/extended';
 import { readClaim, forgetClaim } from '../../core/claim';
 import { HostListener, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -12,10 +15,9 @@ import { LoadError } from '../../shared/load-error';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { Icon } from '../../shared/icon';
 
-
 @Component({
   selector: 'app-payment',
-  imports: [RouterLink, SiteHeader, Notice, LoadError, MoneyPipe, Icon],
+  imports: [GroupSummary, RouterLink, SiteHeader, Notice, LoadError, MoneyPipe, Icon],
   templateUrl: './payment.html',
   styleUrl: './payment.scss',
 })
@@ -35,6 +37,19 @@ export class PaymentPage {
   readonly payError = signal<ApiError | null>(null);
   readonly releaseError = signal<string | null>(null);
   readonly outcome = signal<TestPaymentOutcome>('success');
+  readonly balance = owesBalance;
+  readonly deposit = canDeposit;
+  readonly useDeposit = signal(false);
+  part(o: OrderView): PaymentPart {
+    return owesBalance(o) ? 'balance' : canDeposit(o) && this.useDeposit() ? 'deposit' : 'full';
+  }
+  amount(o: OrderView) {
+    return paymentAmount(o, this.part(o));
+  }
+  selectDeposit(value: boolean) {
+    this.useDeposit.set(value);
+    this.payKey = uuidv4();
+  }
   private payKey = uuidv4();
 
   readonly outcomes: { value: TestPaymentOutcome; label: string }[] = [
@@ -82,7 +97,7 @@ export class PaymentPage {
   });
 
   readonly remaining = computed(() => {
-    const exp = (this.order.hasValue() ? this.order.value() : undefined)?.holdExpiresAt;
+    const exp = this.order.hasValue() ? paymentDeadline(this.order.value()) : undefined;
     return exp ? Math.max(0, Math.ceil((Date.parse(exp) - this.now()) / 1000)) : 0;
   });
   readonly progress = computed(() => {
@@ -107,7 +122,10 @@ export class PaymentPage {
       }
       if (
         o &&
-        (o.status !== 'held' ||
+        ((o.status !== 'held' && !owesBalance(o)) ||
+          o.attemptStatus === 'pending' ||
+          o.attemptStatus === 'rejected' ||
+          (o.attemptStatus === 'accepted' && !owesBalance(o)) ||
           ['pending', 'accepted', 'unavailable'].includes(o.paymentStatus || '') ||
           o.paymentAttemptsUnavailable ||
           (!this.paying() && (!this.remaining() || this.api.hasPaymentInProgress(o.id))))
@@ -123,7 +141,9 @@ export class PaymentPage {
     return s.length === 1 ? `Место ${s[0]} удержано за вами` : `Места ${s.slice(0, -1).join(', ')} и ${s[s.length - 1]} удержаны за вами`;
   }
 
-  needsConfirm(o: OrderView): boolean { return o.previousTotal != null && !o.newTotalConfirmed; }
+  needsConfirm(o: OrderView): boolean {
+    return !owesBalance(o) && o.previousTotal != null && !o.newTotalConfirmed;
+  }
 
   confirmTotal(): void {
     const o = (this.order.hasValue() ? this.order.value() : undefined);
@@ -143,15 +163,23 @@ export class PaymentPage {
   }
 
   pay(o: OrderView): void {
-    if (!this.token || this.paying() || this.releasing() || this.order.isLoading() || !o.holdExpiresAt || Date.parse(o.holdExpiresAt) <= Date.now() || this.needsConfirm(o)) return;
+    if (
+      !this.token ||
+      this.paying() ||
+      this.releasing() ||
+      this.order.isLoading() ||
+      !this.remaining() ||
+      this.needsConfirm(o)
+    )
+      return;
     this.paying.set(true);
     this.payError.set(null);
-    this.api.payTest(o.id, this.token, this.outcome(), this.payKey).subscribe({
+    this.api.payTest(o.id, this.token, this.outcome(), this.payKey, this.part(o)).subscribe({
       next: () => this.router.navigate(['/result', o.id]),
       error: (e: unknown) => {
         const err = asApiError(e);
         this.paying.set(false);
-        if (err.code === 'network' || err.code === 'unknown') {
+        if (err.code === 'network' || err.code === 'unknown' || err.conflictKind === 'payment') {
           // Ответ не получен: это не успех и не отказ — уточняем сохранённый итог.
           this.router.navigate(['/result', o.id]);
         } else if (err.code === 'expired') {
@@ -159,7 +187,10 @@ export class PaymentPage {
         } else if (err.code === 'declined') {
           // Отказ не снимает удержание: можно повторить до конца срока, но это уже новая попытка — новый ключ.
           this.payKey = uuidv4();
-          this.payError.set({ ...err, message: `${err.message} Удержание сохраняется до конца срока — можно попробовать ещё раз.` });
+          this.payError.set({
+            ...err,
+            message: `${err.message} Удержание сохраняется до конца срока — можно попробовать ещё раз.`,
+          });
           this.order.reload();
         } else {
           this.payError.set(err);
@@ -169,7 +200,14 @@ export class PaymentPage {
   }
 
   changeSelection(o: OrderView): void {
-    if (!this.token || this.paying() || this.releasing() || this.api.hasPaymentInProgress(o.id)) return;
+    if (
+      !this.token ||
+      this.paying() ||
+      this.releasing() ||
+      o.status !== 'held' ||
+      this.api.hasPaymentInProgress(o.id)
+    )
+      return;
     this.releasing.set(true);
     this.releaseError.set(null);
     this.api.releaseHold(o.id, this.token, this.releaseKey).subscribe({

@@ -1,14 +1,16 @@
+import { GroupSummary } from '../shared/group-summary';
+import { Guardians } from '../shared/guardians';
+import { agePolicy, policyText, groupError } from '../core/family';
+import { BookingConfig, WalkStatus, QuoteDetails } from '../core/api/extended';
 import { Component, signal } from '@angular/core';
 import { controls } from './workspace';
-import { shifts, ownShift } from './shifts';
+import { shifts, ownShift, hasBreakdown, shiftMoney } from './shifts';
 import { StaffError } from '../core/api/staff';
 import {
   Shift,
   Order,
-  WalkStatus,
   Guest,
   Availability,
-  BookingConfig,
   OccupancyItem,
   Selection,
   Quote,
@@ -21,8 +23,9 @@ import { Admission, TicketCheck } from './admission';
 type Checkout = Pick<Order, 'version' | 'quote'> & { id: string };
 
 type Sale = { key: string; path: string; body: object; bath: number };
-@Component({ imports: [...controls, TicketCheck, SeatMap], templateUrl: './cashier.html' })
+@Component({ imports: [GroupSummary, ...controls, TicketCheck, SeatMap, Guardians], templateUrl: './cashier.html' })
 export class Page extends Admission {
+  readonly shiftMoney = shiftMoney;
   private activeShift = signal<Shift | undefined>(undefined);
   get shift() {
     return this.activeShift();
@@ -35,7 +38,7 @@ export class Page extends Admission {
   config?: BookingConfig;
   day = this.params['date'] || this.today;
   duration = 60;
-  slots: Availability['items'] = [];
+  slots: (Availability['items'][number] & { remaining_guests?: number })[] = [];
   index = -1;
   resources: string[] = [];
   occupancy: OccupancyItem[] = [];
@@ -46,7 +49,7 @@ export class Page extends Admission {
   minutes = 10;
   mode = this.admin && this.params['link'] ? 'link' : 'sale';
   tender: 'cash' | 'card' = 'cash';
-  quote?: Quote;
+  quote?: Quote & QuoteDetails;
   signature = '';
   link?: PaymentLink;
   holds: Order[] = [];
@@ -96,8 +99,36 @@ export class Page extends Admission {
   get count() {
     return this.guests.reduce((n, g) => n + g.count, 0);
   }
+  guardians?: number[];
+  readonly policyText = policyText;
+  get ages() {
+    return agePolicy(this.walk?.policy ?? this.config, this.day);
+  }
+  get family() {
+    const children: number[] = [];
+    let adults = 0;
+    for (const g of this.guests) {
+      if (!Number.isInteger(g.count) || g.count < 1 || g.count > 100) continue;
+      if (g.age! >= 18) adults += g.count;
+      else for (let j = 0; j < g.count; j++) children.push(g.age!);
+    }
+    return { adults, children, guardianSeats: this.config?.mode === 'session' ? this.guardians : undefined };
+  }
+  get familyError() {
+    if (this.config?.mode === 'sauna') return '';
+    return groupError(
+      this.family,
+      this.ages,
+      this.slot?.remaining_guests,
+      this.config?.mode === 'session' ? this.resources.length : undefined,
+    );
+  }
+  get quotedLabels() {
+    return this.quoted?.resources.map((r) => r.label);
+  }
   get validGroup() {
     return (
+      !this.familyError &&
       this.count > 0 &&
       this.count <= Math.min(100, this.walk?.available ?? this.config?.max_guests ?? 100) &&
       this.guests.some((g) => g.age! >= 18) &&
@@ -112,7 +143,7 @@ export class Page extends Admission {
   get slot() {
     return this.slots[this.index];
   }
-  get selection(): Selection | undefined {
+  get selection(): (Selection & { guardian_seats?: number[] }) | undefined {
     const i = this.slot;
     if (
       !i ||
@@ -121,12 +152,8 @@ export class Page extends Admission {
       this.resources.length > (this.config?.max_order_seats ?? 100)
     )
       return;
-    if (
-      this.config?.mode === 'session' &&
-      this.guests.reduce((n, g) => n + (g.age! >= 8 ? g.count : 0), 0) !== this.resources.length
-    )
-      return;
     return {
+      ...(this.family.guardianSeats && this.family.children.length ? { guardian_seats: this.guardians } : {}),
       department_id: this.dep,
       starts_at: i.starts_at,
       ends_at: i.ends_at,
@@ -188,10 +215,12 @@ export class Page extends Admission {
   open() {
     this.run(
       async () => {
-        this.shift = await this.api.send<Shift>(shifts, {
+        const opened = await this.api.send<Shift>(shifts, {
           bath_id: this.bath,
           opening_kopecks: Math.round(this.opening * 100),
         });
+        if (hasBreakdown(opened)) this.shift = opened;
+        else await this.loadShift();
       },
       () => this.loadShift(),
     );
@@ -230,6 +259,7 @@ export class Page extends Admission {
     this.order = undefined;
     this.link = undefined;
     this.clearCode();
+    this.guardians = undefined;
     this.checkout = undefined;
     this.bookingNumber = '';
     this.shift = undefined;
@@ -304,7 +334,7 @@ export class Page extends Admission {
     if (s)
       this.run(
         async () => {
-          this.quote = await this.api.send<Quote>('quotes', s, 'POST', {}, true);
+          this.quote = await this.api.send<Quote & QuoteDetails>('quotes', s, 'POST', {}, true);
           this.signature = JSON.stringify(s);
         },
         () => this.times(),
@@ -442,7 +472,12 @@ export class Page extends Admission {
     return !p
       ? 0
       : this.guests.reduce((n, g) => {
-          const price = p.child_kopecks == null || g.age! >= 8 ? p.unit_kopecks : g.age! < 3 ? 0 : p.child_kopecks;
+          const price =
+            p.child_kopecks == null || g.age! >= this.ages.full_from_age
+              ? p.unit_kopecks
+              : g.age! < this.ages.child_from_age
+                ? 0
+                : p.child_kopecks;
           return n + price * g.count;
         }, 0);
   }

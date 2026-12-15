@@ -1,4 +1,5 @@
-import type { BathContact, Layout, OrderSearch } from './api/contract';
+import type { BathContact, Layout } from './api/contract';
+import type { AgeConfig, OrderSearch, Provider, WalkStatus, QuoteDetails } from './api/extended';
 
 /**
  * Логическая модель данных по ФЗ (раздел II).
@@ -21,7 +22,8 @@ export interface Banya {
 }
 
 export interface Department {
-  walkin?: import('./api/contract').WalkStatus;
+  walkin?: WalkStatus;
+  ageConfig?: AgeConfig;
   advanceDays?: number;
   maxOrderSeats?: number;
   saunaExtraFromAge?: number;
@@ -54,6 +56,7 @@ export interface SeatPlan { layout?: Layout; width: number; height: number; seat
 export interface SeatScheme { version: string; zones: SeatZone[]; plan?: SeatPlan }
 
 export interface SessionSlot {
+  remainingGuests?: number;
   id: string;
   start: string;
   end: string;
@@ -72,6 +75,7 @@ export interface DateAvailability {
 
 export type SeatState = 'counter' | 'free' | 'occupied' | 'blocked';
 export interface SessionAvailability {
+  remainingGuests?: number;
   refreshAt?: number;
   scheme: SeatScheme;
   seats: Record<string, SeatState>;
@@ -144,6 +148,7 @@ export interface SaunaSelection {
 export type Selection = SessionSelection | SaunaSelection;
 
 export interface Guests {
+  guardianSeats?: number[];
   adults: number;
   /** Возраст каждого ребёнка в полных годах на дату посещения; null — ещё не указан. От возраста зависят тариф и место. */
   children: (number | null)[];
@@ -152,14 +157,20 @@ export interface Guests {
 export interface Buyer { name: string; phone: string }
 
 export interface QuoteLine { label: string; amount: Kopecks }
-export interface Quote { lines: QuoteLine[]; total: Kopecks; tariffName: string; currency?: 'RUB' }
+export interface Quote extends QuoteDetails { resourceLabels?: string[]; lines: QuoteLine[]; total: Kopecks; tariffName: string; currency?: 'RUB' }
 
 /** draft — черновик без удержания (бывает после конфликта при переходе к оплате). */
 export type OrderStatus = 'draft' | 'held' | 'confirmed' | 'declined' | 'expired' | 'released' | 'pending';
 export type StaffBookingChannel = 'phone' | 'front_desk';
-export type OrderPaymentStatus = 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
+export type OrderPaymentStatus = 'partially_paid' | 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
 
 export interface OrderView {
+  paymentProvider?: Provider;
+  attemptStatus?: import('./api/wire').WAttemptStatus;
+  balanceDue?: number;
+  depositPaid?: number;
+  balancePaidAt?: string;
+  balanceDeadline?: string;
   id: string;
   version?: number;
   bookingSource?: 'web' | 'cashier' | StaffBookingChannel;
@@ -185,11 +196,14 @@ export interface OrderView {
   holdSeconds?: number;
   seatPasses?: import('./api/contract').Ticket['seat_passes'];
   originalSeats?: string[];
+  enteredSeats?: number[];
   returnedSeats?: number[];
   returnedLabels?: string[];
   fullyReturned?: boolean;
   refunded?: number;
   verificationCode?: string;
+  manualCode?: string;
+  visitDeadline?: string;
   cancelledAt?: string;
   reviewedAt?: string;
   canRequest?: boolean;
@@ -226,16 +240,20 @@ export interface ApiError {
   field?: string;
   conflictSeats?: string[];
   /** 409: конфликт ресурса, цены, версии записи или ключа повтора. */
-  conflictKind?: 'resource' | 'price' | 'version' | 'idempotency';
+  conflictKind?: 'capacity' | 'payment' | 'resource' | 'price' | 'version' | 'idempotency' | 'reissue' | 'guest_pass';
 }
 
 /** Результат проверки тестовой оплаты по сохранённой попытке и заказу. */
 export interface PaymentCheck {
   order: OrderView;
   /** Итог для экрана результата. 'unknown' — ответа пока нет, это не отказ и не успех. */
-  result: 'confirmed' | 'declined' | 'pending' | 'expired' | 'released' | 'unknown';
+  result: 'rejected' | 'confirmed' | 'declined' | 'pending' | 'expired' | 'released' | 'unknown';
   /** Попытка оплаты, если клиент её знает. */
   paymentId?: string;
+  paymentUrl?: string;
+  refundStatus?: string;
+  refundTarget?: number;
+  bankRefunded?: number;
 }
 
 /* ---------- Личный кабинет покупателя ---------- */

@@ -91,7 +91,7 @@
                   <select class="sel" name="session" [ngModel]="sessionId()" (ngModelChange)="setSession($event)">
                     <option value="">Выберите сеанс</option>
                     @for (s of sessions.value(); track s.id) {
-                      <option [value]="s.id">{{ s.start }}–{{ s.end }} · свободно {{ s.free }}</option>
+                      <option [value]="s.id">{{ s.start }}–{{ s.end }} · свободно {{ s.free }} @if(s.remainingGuests!=null){ · гостей до {{s.remainingGuests}} }</option>
                     }
                   </select>
                 </label>
@@ -150,13 +150,20 @@
               </label>
               <label class="fl">Имя гостя<input class="sel" name="buyerName" maxlength="100" required [(ngModel)]="name"></label>
               <label class="fl">Телефон<input class="sel" type="tel" name="phone" maxlength="32" required [(ngModel)]="phone"></label>
-              <label class="fl">Взрослые<input class="sel" type="number" name="adults" min="1" max="100" [ngModel]="adults()" (ngModelChange)="adults.set($event)"></label>
+              <label class="fl">Взрослые<input class="sel" type="number" name="adults" min="1" max="100" [ngModel]="adults()" (ngModelChange)="adults.set($event); guardians.set(undefined)"></label>
               <label class="fl">Возраст детей через запятую
-                <input class="sel" name="childAges" maxlength="300" placeholder="Например, 4, 9" [ngModel]="childAges()" (ngModelChange)="childAges.set($event)">
+                <input class="sel" name="childAges" maxlength="300" placeholder="Например, 4, 9" [ngModel]="childAges()" (ngModelChange)="childAges.set($event); guardians.set(undefined)">
               </label>
+              @if(department()?.mode==='session' && guests();as g){
+                <app-guardians [guests]="g" [labels]="quote.hasValue()?quote.value().resourceLabels:undefined" (changed)="guardians.set($event)"/>
+              }
               @if (!guests()) { <span class="note" role="status">Укажите число взрослых и возраст детей от 0 до 17 лет.</span> }
             }
 
+            @if(department()?.mode==='session'){
+              <p class="note">{{policyText(rule())}}</p>
+              @if(familyError()){<p role="status">{{familyError()}}</p>}
+            }
             @if (moveId() && selection(); as next) {
               <p>Новый визит: {{ long(next.date) }} · {{ next.start }}–{{ next.end }}.</p>
             }
@@ -167,6 +174,7 @@
             } @else if (quote.isLoading()) { <span class="note" role="status">Рассчитываем стоимость…</span> }
             @else if (quote.error(); as e) { <app-load-error [message]="err(e)" (retry)="quote.reload()" /> }
             @else if (quote.hasValue()) {
+              <app-group-summary [groups]="quote.value().admission_groups" [labels]="quote.value().resourceLabels"/>
               @if (previousAmount() !== undefined) {
                 <p role="status">Цена изменилась: было {{ previousAmount() | money }}, стало {{ quote.value().total | money }}. Подтвердите обновлённую сумму.</p>
               } @else {

@@ -1,7 +1,10 @@
+import { refundReason } from '../finance';
+import { Provider, PaymentPart, WalkStatus } from './extended';
+import { owesBalance, paymentDeadline, paymentAmount } from '../payments';
 import { CheckoutStore } from '../checkout.store';
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParameterCodec, HttpParams } from '@angular/common/http';
-import { Observable, catchError, defer, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, tap, throwError, timeout, timer, toArray } from 'rxjs';
+import { HttpBackend, HttpClient, HttpErrorResponse, HttpHeaders, HttpParameterCodec, HttpParams } from '@angular/common/http';
+import { Observable, catchError, defer, firstValueFrom, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, tap, throwError, timeout, toArray } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { BookingApi } from './booking-api';
 import {
@@ -11,7 +14,7 @@ import {
 } from '../models';
 import { dateTimeEkb, TIME_ZONE, addDays, formatMoney, sortSeats, todayEkb, uuidv4 } from '../format';
 import {
-  WAttempt, WAvailability, WBath, WBlock, WBlockRelease, WBlockReleaseRequest, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WEmployee, WError, WGuest,
+  GuestPass, WAttempt, WAvailability, WBath, WBlock, WBlockRelease, WBlockReleaseRequest, WCalendar, WConfig, WCreatedOrder, WDayType, WDepartment, WEmployee, WError, WGuest,
   WHeldOrder, WHistoryEntry, WLayout, WList, WManagedBath, WOrder, WPaymentRequest, WProfile, WQuote, WSelection, WSession, WSlot, WTariff, WTicket,
 } from './wire';
 
@@ -74,9 +77,12 @@ function slotKey(s: { start: string; end: string }): string { return `${s.start}
 function toWireGuests(g: Guests): WGuest[] {
   if (g.children.some((a) => a == null)) throw { code: 'validation', field: 'guests', message: 'Укажите возраст каждого ребёнка.' } satisfies ApiError;
   const res: WGuest[] = g.adults ? [{ category: 'adult', count: g.adults }] : [];
-  const byAge = new Map<number, number>();
-  for (const a of g.children as number[]) byAge.set(a, (byAge.get(a) ?? 0) + 1);
-  [...byAge.entries()].sort((a, b) => a[0] - b[0]).forEach(([age, count]) => res.push({ category: 'child', age, count }));
+  // Keep the order of minors aligned with guardian_seats when expanding counts.
+  for (const age of g.children as number[]) {
+    const last=res.at(-1);
+    if(last?.category === 'child' && last.age === age) last.count++;
+    else res.push({category:'child', age, count:1});
+  }
   return res;
 }
 function fromWireGuests(list: WGuest[]): Guests {
@@ -142,6 +148,10 @@ export function toApiError(e: unknown): ApiError {
     case 404: case 410: return { code: 'not_found', message:'Запись недоступна или больше не существует.' };
     // Здесь в conflictSeats пока внутренние id ресурсов; в номера мест их переводит createHold.
     case 409:
+      if (code === 'guest_pass_unavailable') return { code: 'conflict', conflictKind: 'guest_pass', message: 'Этот пропуск уже нельзя передать.' };
+      if (code === 'reissue_unavailable') return { code: 'conflict', conflictKind: 'reissue', message: 'Перевыпуск доступен только для полностью оплаченного веб-заказа до первого прохода и окончания визита.' };
+      if (code === 'session_capacity') return { code:'conflict', conflictKind:'capacity', message:'Недостаточно вместимости для всей группы. Выберите другой сеанс.' };
+      if (code === 'payment_in_progress') return { code:'conflict', conflictKind:'payment', message };
       if (code === 'request_in_progress') return { code: 'network', message };
       if (code === 'resource_unavailable' || code === 'counter_reserved' || code === 'layout_pending') return { code: 'conflict', message, conflictKind: 'resource', conflictSeats: body?.error?.details?.resource_ids };
       if (code === 'price_changed') return { code: 'conflict', message, conflictKind: 'price' };
@@ -149,6 +159,11 @@ export function toApiError(e: unknown): ApiError {
         return { code: 'conflict', message, conflictKind: code === 'version_conflict' ? 'version' : 'idempotency' };
       }
       return { code: 'conflict', message };
+    case 413:
+      if (code === 'report_limit' || code === 'export_limit') {
+        return { code: 'validation', message: 'Отчёт слишком большой. Сократите период или выберите отделение.' };
+      }
+      return { code: 'unknown', message };
     case 429: case 503: return { code:'network',message:retryMessage(e) };
     default: return { code: 'unknown', message: e.status >= 500 ? 'Сервис временно недоступен. Попробуйте ещё раз через несколько секунд.' : message };
   }
@@ -162,6 +177,8 @@ export function toApiError(e: unknown): ApiError {
 @Injectable()
 export class HttpBookingApi extends BookingApi {
   private http = inject(HttpClient);
+  // Bypass session interceptors so only the explicit bearer can be sent with a pass request.
+  private passHttp = new HttpClient(inject(HttpBackend));
   private checkout = inject(CheckoutStore);
   private base = environment.apiBaseUrl;
 
@@ -278,9 +295,7 @@ export class HttpBookingApi extends BookingApi {
           banya: this.bath(banyaId),
           walkin:
             d.mode === 'info'
-              ? this.get<import('./contract').WalkStatus>('/walkins/' + encodeURIComponent(d.id)).pipe(
-                  catchError(() => of(undefined)),
-                )
+              ? this.get<WalkStatus>('/walkins/' + encodeURIComponent(d.id)).pipe(catchError(() => of(undefined)))
               : of(undefined),
           cfg: d.mode === 'info' ? of(undefined) : this.config(d.id),
           layout: d.mode === 'session' ? this.layout(d.id).pipe(catchError(() => of(undefined))) : of(undefined),
@@ -338,6 +353,7 @@ export class HttpBookingApi extends BookingApi {
           id: `${i.starts_at}|${i.ends_at}`,
           start: ekb(i.starts_at).time,
           end: ekb(i.ends_at).time,
+          remainingGuests: i.remaining_guests,
           free: i.resources.filter((r) => r.state === 'free').length,
         })),
       ),
@@ -354,7 +370,8 @@ export class HttpBookingApi extends BookingApi {
         const item = a.items.find((i) => `${i.starts_at}|${i.ends_at}` === sessionId);
         if (!item)
           return throwError(
-            () => ({ code: 'conflict', message: 'Этот сеанс больше недоступен. Выберите другой.' }) satisfies ApiError,
+            () =>
+              ({ code: 'conflict', message: 'Этот сеанс больше недоступен. Выберите другой.' }) satisfies ApiError,
           );
         const now = Date.parse(a.server_time);
         const release = Date.parse(item.starts_at) - (cfg.release_before_minutes ?? 0) * 60000;
@@ -379,6 +396,7 @@ export class HttpBookingApi extends BookingApi {
                   : 'occupied';
         }
         return of({
+          remainingGuests: item.remaining_guests,
           refreshAt: Number.isFinite(boundary) ? Date.now() + boundary - now : undefined,
           scheme: {
             version: String(layout.version),
@@ -431,20 +449,42 @@ export class HttpBookingApi extends BookingApi {
     return defer(() => {
       const g = toWireGuests(guests);
       if (sel.kind === 'sauna' && sel.resourceId && sel.startsAt && sel.endsAt) {
-        return of({ department_id: sel.departmentId, resource_ids: [sel.resourceId], starts_at: sel.startsAt, ends_at: sel.endsAt, guests: g });
+        return of({
+          department_id: sel.departmentId,
+          resource_ids: [sel.resourceId],
+          starts_at: sel.startsAt,
+          ends_at: sel.endsAt,
+          guests: g,
+        });
       }
-      return this.layout(sel.departmentId).pipe(map((layout): WSelection => {
-        if (sel.kind === 'session') {
-          const [starts_at, ends_at] = sel.sessionId.split('|');
-          const ids = sel.seats.map((label) => layout.resources.find((r) => r.label === label)?.id);
-          if (ids.some((x) => !x)) throw { code: 'conflict', message: 'Схема зала изменилась. Выберите места заново.' } satisfies ApiError;
-          return { department_id: sel.departmentId, resource_ids: ids as string[], starts_at, ends_at, guests: g };
-        }
-        const start = minutesOf(sel.start);
-        const room = layout.resources.find((r) => r.active !== false) ?? layout.resources[0];
-        if (!room) throw { code: 'not_found', message: 'Сауна не найдена.' } satisfies ApiError;
-        return { department_id: sel.departmentId, resource_ids: [room.id], starts_at: sel.startsAt ?? ekbIso(sel.date, start), ends_at: sel.endsAt ?? ekbIso(sel.date, start + sel.minutes), guests: g };
-      }));
+      return this.layout(sel.departmentId).pipe(
+        map((layout): WSelection => {
+          if (sel.kind === 'session') {
+            const [starts_at, ends_at] = sel.sessionId.split('|');
+            const ids = sel.seats.map((label) => layout.resources.find((r) => r.label === label)?.id);
+            if (ids.some((x) => !x))
+              throw { code: 'conflict', message: 'Схема зала изменилась. Выберите места заново.' } satisfies ApiError;
+            return {
+              department_id: sel.departmentId,
+              resource_ids: ids as string[],
+              starts_at,
+              ends_at,
+              guests: g,
+              ...(guests.children.length && guests.guardianSeats ? { guardian_seats: guests.guardianSeats } : {}),
+            };
+          }
+          const start = minutesOf(sel.start);
+          const room = layout.resources.find((r) => r.active !== false) ?? layout.resources[0];
+          if (!room) throw { code: 'not_found', message: 'Сауна не найдена.' } satisfies ApiError;
+          return {
+            department_id: sel.departmentId,
+            resource_ids: [room.id],
+            starts_at: sel.startsAt ?? ekbIso(sel.date, start),
+            ends_at: sel.endsAt ?? ekbIso(sel.date, start + sel.minutes),
+            guests: g,
+          };
+        }),
+      );
     });
   }
 
@@ -485,6 +525,10 @@ export class HttpBookingApi extends BookingApi {
     return this.send<WCreatedOrder>('POST', '/orders/' + encodeURIComponent(id) + '/claim', { secret }, { key }).pipe(
       map((r) => r.order_token),
     );
+  }
+  override reissueTicket(id: string, token: string, version: number, key: string) {
+    return this.send<WOrder>('POST', '/orders/' + encodeURIComponent(id) + '/reissue-ticket', { version }, { token, key })
+      .pipe(map((order) => this.view(order)));
   }
   override requestCancellation(id: string, token: string, version: number, key: string) {
     return this.send<WOrder>(
@@ -622,21 +666,30 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  private latestAttempt(id: string, token: string) {
-    const path = '/orders/' + encodeURIComponent(id) + '/payments';
-    // The server sorts by creation time and ID descending.
-    return this.get<WList<WAttempt>>(path, { limit: 100, offset: 0 }, token).pipe(
-      switchMap((r) =>
-        r.items.length ? this.get<WAttempt>(path + '/' + encodeURIComponent(r.items[0].id), undefined, token) : of(undefined),
-      ),
+  private paymentHistory(id: string, token: string) {
+    return this.get<WList<WAttempt> & { provider?: Provider }>(
+      '/orders/' + encodeURIComponent(id) + '/payments',
+      { limit: 100, offset: 0 },
+      token,
+    ).pipe(
+      map(({ items, provider }) => ({
+        provider,
+        attempt: items.find((a) => a.status === 'pending') ?? items[0],
+      })),
     );
   }
+
   override checkoutOrder(id: string, token: string): Observable<OrderView> {
     return this.getOrder(id, token).pipe(
       switchMap((order) => {
-        if (order.status !== 'held' || this.hasPaymentInProgress(id) || order.paymentAttemptsUnavailable ||
-            ['pending', 'accepted', 'unavailable'].includes(order.paymentStatus || '')) return of(order);
-        return this.latestAttempt(id, token).pipe(map((a) => (a ? { ...order, paymentStatus: a.status } : order)));
+        if (order.paymentAttemptsUnavailable) return of(order);
+        return this.paymentHistory(id, token).pipe(
+          map(({ provider, attempt }) => ({
+            ...order,
+            paymentProvider: provider,
+            attemptStatus: attempt?.status,
+          })),
+        );
       }),
     );
   }
@@ -655,36 +708,80 @@ export class HttpBookingApi extends BookingApi {
     // Сервер не хранит согласие: сумма и price_hash подтверждаются самим платежом. Отмечаем согласие локально.
     const c = this.priceChanges()[orderId];
     if (c) this.savePriceChange(orderId, { ...c, confirmed: true });
-    return this.getOrder(orderId, accessToken);
+    return this.checkoutOrder(orderId, accessToken);
   }
 
-  payTest(orderId: string, accessToken: string, outcome: TestPaymentOutcome, idempotencyKey: string): Observable<OrderView> {
-    const id = encodeURIComponent(orderId);
-    const saved = this.savedPayment(orderId);
-    if (saved && (!saved.finished || saved.key === idempotencyKey)) {
-      return this.waitPayment(orderId, accessToken).pipe(timeout({ first: PAYMENT_WAIT_MS, with: paymentTimeoutError }));
-    }
+  payTest(
+    orderId: string,
+    token: string,
+    outcome: TestPaymentOutcome,
+    key: string,
+    part: PaymentPart = 'full',
+  ): Observable<OrderView> {
+    // Serialize the history check and submission across tabs when Web Locks are available.
+    // The API still arbitrates competing clients via payment_in_progress.
+    const submit = () => this.submitPayment(orderId, token, outcome, key, part);
+    return navigator.locks
+      ? defer(async () => await navigator.locks.request('sb-pay:' + orderId, () => firstValueFrom(submit())))
+      : submit();
+  }
 
-    return this.get<WOrder>(`/orders/${id}`, undefined, accessToken).pipe(
+  private submitPayment(
+    orderId: string,
+    token: string,
+    outcome: TestPaymentOutcome,
+    key: string,
+    part: PaymentPart,
+  ): Observable<OrderView> {
+    const saved = this.savedPayment(orderId);
+    if (saved && (!saved.finished || saved.key === key))
+      return this.checkPayment(orderId, token).pipe(map((p) => p.order));
+
+    return this.get<WOrder>('/orders/' + encodeURIComponent(orderId), undefined, token).pipe(
       switchMap((o) => {
-        if (o.status !== 'held') return of(this.view(o));
-        if (o.payment?.attempts_unavailable || ['unavailable', 'accepted', 'pending'].includes(o.payment?.status || ''))
+        const order = this.view(o);
+        const deadline = paymentDeadline(order);
+        const amount = paymentAmount(order, part);
+        if (order.status === 'confirmed' && !owesBalance(order)) return of(order);
+        if (
+          o.payment?.attempts_unavailable ||
+          ['unavailable', 'accepted', 'pending'].includes(o.payment?.status || '')
+        )
           return paymentTimeoutError();
-        if (!o.expires_at || Date.parse(o.server_time) >= Date.parse(o.expires_at)) return of(this.view(o));
-        const request: SavedPayment = {
-          key: idempotencyKey,
-          body: {
-            amount_kopecks: o.amount_kopecks,
-            currency: o.quote.currency,
-            price_hash: o.quote.price_hash,
-            outcome: outcome === 'decline' || outcome === 'lost-decline' ? 'declined' : 'success',
-          },
-        };
-        this.savePayment(orderId, request);
-        if (outcome !== 'lost' && outcome !== 'lost-decline') return this.waitPayment(orderId, accessToken);
-        return this.postPayment(orderId, accessToken, request).pipe(
-          // Имитируем потерянный ответ: ID восстанавливается повтором того же POST.
-          switchMap(() => throwError(() => ({ code: 'network', message: 'Ответ на оплату потерян.' }) satisfies ApiError)),
+        if (!deadline || Date.parse(deadline) <= Date.now() || amount == null) return of(order);
+        // Recheck the history immediately before submitting, including attempts in other tabs.
+        return this.paymentHistory(orderId, token).pipe(
+          switchMap(({ provider, attempt }) => {
+            if (Date.parse(deadline) <= Date.now()) return of(order);
+            if (
+              attempt?.status === 'pending' ||
+              attempt?.status === 'rejected' ||
+              (attempt?.status === 'accepted' && !(part === 'balance' && attempt.part === 'deposit'))
+            )
+              return of(order);
+            const mock = provider === 'mock' || !provider; // Pre-1.22 is mock-only.
+            const request: SavedPayment = {
+              key,
+              body: {
+                amount_kopecks: amount,
+                currency: 'RUB',
+                price_hash: o.quote.price_hash,
+                ...(provider || part !== 'full' ? { part } : {}),
+              },
+            };
+            if (mock) {
+              request.body.outcome = outcome === 'decline' || outcome === 'lost-decline' ? 'declined' : 'success';
+            }
+            this.savePayment(orderId, request);
+            return this.postPayment(orderId, token, request).pipe(
+              map((a) => {
+                if (mock && (outcome === 'lost' || outcome === 'lost-decline'))
+                  throw { code: 'network', message: 'Ответ на оплату потерян.' };
+                this.savePayment(orderId, { ...request, paymentId: a.id });
+                return order;
+              }),
+            );
+          }),
         );
       }),
       timeout({ first: PAYMENT_WAIT_MS, with: paymentTimeoutError }),
@@ -719,34 +816,50 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  checkPayment(orderId: string, accessToken: string): Observable<PaymentCheck> {
+  checkPayment(orderId: string, token: string): Observable<PaymentCheck> {
     const request = this.savedPayment(orderId);
-    const path = `/orders/${encodeURIComponent(orderId)}/payments`;
-    const readAttempt = (paymentId: string) =>
-      this.get<WAttempt>(`${path}/${encodeURIComponent(paymentId)}`, undefined, accessToken);
-    const attempt: Observable<WAttempt | undefined> = request?.paymentId
-      ? readAttempt(request.paymentId)
-      : request && !request.finished
-        ? this.postPayment(orderId, accessToken, request).pipe(
-            switchMap((a) => {
-              this.savePayment(orderId, { ...request, paymentId: a.id });
-              return readAttempt(a.id);
-            }),
-          )
-        : this.latestAttempt(orderId, accessToken);
-    return attempt.pipe(
-      map((a) => ({ a, error: undefined })),
-      catchError((error: ApiError) => of({ a: undefined, error })),
-      switchMap(({ a, error }) =>
-        this.getOrder(orderId, accessToken).pipe(
+    const path = '/orders/' + encodeURIComponent(orderId) + '/payments/';
+    const history = () => this.paymentHistory(orderId, token).pipe(map((h) => h.attempt?.id));
+    const attemptId =
+      !request || request.finished
+        ? history()
+        : request.paymentId
+          ? of(request.paymentId)
+          : this.postPayment(orderId, token, request).pipe(
+              map((a) => {
+                this.savePayment(orderId, { ...request, paymentId: a.id });
+                return a.id;
+              }),
+              catchError((e: ApiError) => (e.conflictKind === 'payment' ? history() : throwError(() => e))),
+            );
+    return attemptId.pipe(
+      switchMap((id) => (id ? this.get<WAttempt>(path + encodeURIComponent(id), undefined, token) : of(undefined))),
+      switchMap((a) =>
+        this.getOrder(orderId, token).pipe(
           map((order): PaymentCheck => {
-            const paymentId = a?.id ?? this.savedPayment(orderId)?.paymentId;
-            const result = paymentResult(order, a?.status);
-            const current = this.savedPayment(orderId);
-            if (current && result !== 'pending' && result !== 'unknown')
-              this.savePayment(orderId, { ...current, finished: true });
-            if (error && (result === 'unknown' || result === 'pending')) throw error;
-            return { order, result, paymentId };
+            const result = paymentResult(order, a);
+            if (
+              request &&
+              !request.finished &&
+              a &&
+              a.status !== 'pending' &&
+              this.savedPayment(orderId)?.key === request.key
+            )
+              this.savePayment(orderId, { ...request, paymentId: a.id, finished: true });
+            const link = a?.payment_url;
+            const isBank = a?.provider === 'alfa_test' || a?.provider === 'alfa_emulator';
+            return {
+              order,
+              result,
+              paymentId: a?.id,
+              paymentUrl:
+                a?.status === 'pending' && isBank && link && /^(?:https?:\/\/|\/(?![\/\\]))/i.test(link)
+                  ? link
+                  : undefined,
+              refundStatus: a?.refund_status,
+              bankRefunded: a?.bank_refunded_kopecks,
+              refundTarget: a?.refund_target_kopecks,
+            };
           }),
         ),
       ),
@@ -754,14 +867,19 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  private waitPayment(orderId: string, token: string): Observable<OrderView> {
-    const poll = (): Observable<OrderView> => this.checkPayment(orderId, token).pipe(switchMap(({ order, result }) => {
-      if (result === 'declined') return throwError(() => ({ code: 'declined', message: 'Тестовая оплата отклонена. Билет не выдан.' } satisfies ApiError));
-      if (result === 'pending' && order.processingUntil && Date.parse(order.processingUntil) <= Date.now()) return paymentTimeoutError();
-      if (result === 'pending' || result === 'unknown') return timer(1000).pipe(switchMap(poll));
-      return of(order);
-    }));
-    return poll();
+  private passRequest<T>(path: string, token: string): Observable<T> {
+    return this.passHttp.get<T>(this.base + path, {
+      headers: this.headers({ token }).set('ngsw-bypass', 'true'),
+      cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+      timeout: 18000,
+    }).pipe(catchError((e) => throwError(() => toApiError(e))));
+  }
+  override shareGuestPass(orderId: string, seatIndex: number, orderToken: string) {
+    const path = '/orders/' + encodeURIComponent(orderId) + '/guest-passes/' + seatIndex;
+    return this.passRequest<{ guest_token: string }>(path, orderToken).pipe(map(r => r.guest_token));
+  }
+  override readGuestPass(guestToken: string) {
+    return this.passRequest<GuestPass>('/guest-pass', guestToken);
   }
 
   getTicket(ticketToken: string): Observable<OrderView> {
@@ -779,6 +897,8 @@ export class HttpBookingApi extends BookingApi {
         ticketToken,
         ...seatReturns(t.visit, t.returned_seats),
         seatPasses: t.seat_passes?.filter((p) => !t.returned_seats?.includes(p.seat_index)),
+        refunded: t.refunded_kopecks,
+        manualCode: t.seat_passes?.length || t.returned_seats?.length ? undefined : t.manual_code,
         verificationCode: t.seat_passes?.length || t.returned_seats?.length ? undefined : t.verification_code,
         history: [],
       })),
@@ -796,10 +916,10 @@ export class HttpBookingApi extends BookingApi {
     try { sessionStorage.setItem(PRICE_CHANGES, JSON.stringify({ ...this.priceChanges(), [orderId]: c })); } catch { /* хранилище недоступно */ }
   }
 
-  /* ---------- Личный кабинет: в бекенде MVP нет ---------- */
+  /* ---------- Личный кабинет пока не подключён в HTTP-клиенте ---------- */
 
   private noCabinet<T>(): Observable<T> {
-    return throwError(() => ({ code: 'not_found', message: 'Личный кабинет пока не поддерживается сервером. Покупка доступна без входа.' } satisfies ApiError));
+    return throwError(() => ({ code: 'not_found', message: 'Личный кабинет пока недоступен. Покупка доступна без входа.' } satisfies ApiError));
   }
   requestLoginCode(): Observable<LoginCodeRequest> { return this.noCabinet(); }
   verifyLoginCode(): Observable<CustomerSession> { return this.noCabinet(); }
@@ -910,7 +1030,9 @@ export class HttpBookingApi extends BookingApi {
     }).pipe(
       map(({ o, h }) => ({
         ...this.view(o, adminStatus(o)),
-        historyCursor: h.next_before && h.next_before_id ? { before: h.next_before, before_id: h.next_before_id } : undefined,
+        enteredSeats: usedPasses(h.items),
+        historyCursor:
+          h.next_before && h.next_before_id ? { before: h.next_before, before_id: h.next_before_id } : undefined,
         history: [...h.items]
           .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
           .map((event) => ({
@@ -1201,6 +1323,7 @@ function toDepartment(d: WDepartment, cfg?: WConfig, layout?: WLayout): Departme
     baseGuests: d.mode === 'sauna' ? cfg?.base_guests ?? null : undefined,
     maxGuests: cfg?.max_guests,
     advanceDays: cfg?.advance_days,
+    ageConfig: cfg && {child_from_age:cfg.child_from_age, full_from_age:cfg.full_from_age, max_minors_per_adult:cfg.max_minors_per_adult, age_schedule:cfg.age_schedule},
     maxOrderSeats: cfg?.max_order_seats,
     saunaExtraFromAge: d.mode === 'sauna' ? cfg?.sauna_extra_from_age ?? 13 : undefined,
     webHoldMinutes: cfg?.web_hold_minutes,
@@ -1257,6 +1380,8 @@ function tariffRows(cfg: WConfig): TariffLine[] {
 
 function toQuote(q: WQuote): Quote {
   return {
+    admission_groups:q.admission_groups, age_policy:q.age_policy, deposit_kopecks:q.deposit_kopecks,
+    resourceLabels:q.resources.map(r=>r.label),
     lines: q.lines.map((l) => ({
       label: l.count > 1 ? `${l.description} × ${l.count}` : l.description,
       amount: q.mode==='info'?l.rate_kopecks*l.count:l.denominator ? Math.round(l.numerator / l.denominator) : l.rate_kopecks * l.count,
@@ -1304,6 +1429,7 @@ function seatReturns(q: WQuote, returned: number[] = []) {
 function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderStatus): OrderView {
   const visit = o.quote;
   const returns = seatReturns(visit, o.returned_seats);
+  if (visit.mode==='sauna' && (o.refunded_kopecks ?? 0)>0) returns.fullyReturned=true;
   // Срок удержания пересчитываем по часам сервера: часы устройства могут спешить или отставать.
   const skew = Date.now() - Date.parse(o.server_time);
   const ticket = o.ticket_url ? decodeURIComponent(o.ticket_url.replace(/\/+$/, '').split('/').pop() ?? '') : undefined;
@@ -1312,7 +1438,10 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     version: o.version,
     bookingSource: o.booking_source,
     serverTime: o.server_time,
+    visitDeadline: new Date(Date.parse(visit.ends_at) + skew).toISOString(),
     paidAmount: o.payment?.paid_kopecks,
+    depositPaid:o.deposit_paid_kopecks, balanceDue:o.balance_due_kopecks, balancePaidAt:o.balance_paid_at,
+    balanceDeadline: o.balance_due_kopecks ? new Date(Date.parse(o.selection?.starts_at ?? visit.starts_at) + skew).toISOString() : undefined,
     linkStatus: o.payment_link_status,
     cancelledAt: o.cancellation_requested_at,
     reviewedAt: o.cancellation_reviewed_at,
@@ -1329,9 +1458,9 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     status: status ?? publicStatus(o.status),
     ...visitDetails(visit),
     selection: toSelection(visit),
-    guests: fromWireGuests(visit.guests),
+    guests: {...fromWireGuests(visit.guests), guardianSeats:o.selection?.guardian_seats},
     buyer: { name: o.buyer?.name ?? '', phone: o.buyer?.phone ?? '' },
-    quote: toQuote(visit),
+    quote: {...toQuote(visit), total:o.amount_kopecks},
     previousTotal: change && change.previous !== o.amount_kopecks ? change.previous : undefined,
     newTotalConfirmed: change?.confirmed,
     holdExpiresAt: o.expires_at ? new Date(Date.parse(o.expires_at) + skew).toISOString() : undefined,
@@ -1347,14 +1476,30 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
 
 function publicStatus(s: WOrder['status']): OrderStatus { return s; }
 
-function paymentResult(order: OrderView, attempt?: WAttempt['status']): PaymentCheck['result'] {
-  if (order.status === 'confirmed' || order.status === 'expired' || order.status === 'released') return order.status;
+function paymentResult(order: OrderView, attempt?: WAttempt): PaymentCheck['result'] {
+  if (attempt?.status === 'pending') return 'pending';
+  if (attempt?.status === 'rejected' || (!attempt && order.paymentStatus === 'rejected')) return 'rejected';
+  if (order.status === 'confirmed') {
+    if (owesBalance(order)) {
+      if (attempt?.part === 'balance' && attempt.status === 'accepted') return 'pending';
+      if (
+        order.paymentStatus === 'pending' ||
+        order.paymentStatus === 'unavailable' ||
+        order.paymentAttemptsUnavailable
+      )
+        return 'pending';
+      if (attempt?.part === 'balance' && attempt.status === 'declined') return 'declined';
+    }
+    return 'confirmed';
+  }
+  if (order.status === 'expired' || order.status === 'released') return order.status;
   if (order.status === 'draft') return 'released';
-  if (order.paymentAttemptsUnavailable || ['pending', 'accepted', 'unavailable'].includes(order.paymentStatus || '')) return 'pending';
-  if (attempt === 'pending' || attempt === 'accepted') return 'pending';
+  if (order.paymentAttemptsUnavailable || ['pending', 'accepted', 'unavailable'].includes(order.paymentStatus || ''))
+    return 'pending';
+  if (attempt?.status === 'accepted') return 'pending';
   if (order.holdExpiresAt && Date.parse(order.holdExpiresAt) <= Date.now()) return 'expired';
-  if (attempt === 'declined' || attempt === 'rejected') return 'declined';
-  return attempt ? 'pending' : 'unknown';
+  if (attempt?.status === 'declined') return 'declined';
+  return 'unknown';
 }
 
 function adminStatus(o: WOrder): OrderStatus {
@@ -1363,11 +1508,32 @@ function adminStatus(o: WOrder): OrderStatus {
   return publicStatus(o.status);
 }
 
+function usedPasses(history: WHistoryEntry[]) {
+  // The history API returns newest first. An exit still counts as a used pass.
+  const used = new Set<number>();
+  for (const { action, details } of [...history].reverse()) {
+    if (action === 'visit.enter' || action === 'visit.exit') used.add(details?.seat_index ?? 0);
+    if (action === 'visit.undo_enter' && details?.correction) used.delete(details.correction.seat_index);
+    if (action === 'visit.undo_exit' && details?.correction) used.add(details.correction.seat_index);
+  }
+  return [...used];
+}
+
 export function historyText(h: WHistoryEntry): string {
+  if (h.action === 'order.recovered') {
+    // В записях до API 1.31 не было поля action.
+    switch (h.details?.action || 'expire_hold') {
+      case 'expire_hold': return 'Завершено просроченное удержание';
+      case 'release_stale': return 'Освобождены лишние места';
+      case 'retry_refund_check': return 'Запрошена повторная сверка возврата';
+      default: return 'Выполнено исправление по заказу';
+    }
+  }
+  if(h.action==='order.test_refund')return ['Тестовый возврат',refundReason(h.details?.reason),h.details?.comment].filter(Boolean).join(' · ');
   if(h.action==='order.note')return (h.details?.replaces?'Исправление комментария':'Комментарий')+' · '+(h.details?.text||'Текст удалён по сроку хранения');
   const known: Record<string, string> = {
     'order.link_created':'Создана ссылка на оплату','order.link_claimed':'Ссылка открыта покупателем','order.link_revoked':'Ссылка отозвана',
-    'order.cashier_confirmed':'Кассовая продажа подтверждена','order.recovered':'Завершено просроченное удержание',
+    'order.cashier_confirmed':'Кассовая продажа подтверждена',
     'order.cancellation_requested':'Покупатель запросил отмену','order.cancellation_reviewed':'Заявка на отмену рассмотрена',
     'order.created': 'Создан черновик заказа',
     'order.updated': 'Черновик изменён',
@@ -1375,10 +1541,13 @@ export function historyText(h: WHistoryEntry): string {
     'visit.overtime_paid': 'Зарегистрирована доплата за время',
     'visit.enter': 'Зарегистрирован вход',
     'visit.exit': 'Зарегистрирован выход',
+    'visit.undo_enter': 'Отменён ошибочный вход',
+    'visit.undo_exit': 'Отменён ошибочный выход',
+    'ticket.reissued': 'Билет перевыпущен',
     'order.held': 'Выбор удержан до срока оплаты',
     'order.released': 'Удержание снято покупателем',
     'order.expired': 'Удержание истекло',
-    'order.confirmed': 'Заказ подтверждён, билет выпущен',
+    'order.confirmed': 'Заказ подтверждён',
     'order.staff_confirmed': 'Бронь подтверждена сотрудником',
     'order.staff_cancelled': 'Бронь отменена сотрудником',
     'order.staff_rescheduled': 'Бронь перенесена сотрудником',
@@ -1387,6 +1556,10 @@ export function historyText(h: WHistoryEntry): string {
     'payment.declined': 'Тестовая оплата отклонена',
   };
   const label = known[h.action] ?? h.action;
+  if (h.details?.correction) {
+    const {seat_index, reason} = h.details.correction;
+    return [label, seat_index ? 'Проход №' + seat_index : 'Вся группа', reason].filter(Boolean).join(' · ');
+  }
   return h.action.startsWith('order.staff_') && h.details?.reason ? `${label}. Причина: ${h.details.reason}` : label;
 }
 

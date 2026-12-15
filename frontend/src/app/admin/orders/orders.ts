@@ -1,6 +1,6 @@
 import { ActivatedRoute } from '@angular/router';
 import { issues } from '../operations';
-import { OrderSearch } from '../../core/api/contract';
+import { OrderSearch } from '../../core/api/extended';
 import { compact } from '../../core/api/staff';
 import { HostListener, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';

@@ -121,14 +121,14 @@
                 @if (c.mode === 'session') {
                   <label>Длительность, мин<input type="number" [(ngModel)]="r.duration_minutes" /></label>
                   <label
-                    >Место с 8 лет, ₽<input
+                    >Полный тариф, ₽<input
                       type="number"
                       step=".01"
                       [ngModel]="r.adult_kopecks / 100"
                       (ngModelChange)="r.adult_kopecks = kop($event)"
                   /></label>
                   <label
-                    >Ребёнок 3–7 лет, ₽<input
+                    >Детский тариф, ₽<input
                       type="number"
                       step=".01"
                       [ngModel]="r.child_kopecks / 100"
@@ -155,10 +155,10 @@
               </div>
             </section>
           }
-          <small
-            >Для сеансов дети до 3 лет проходят бесплатно, в 3–7 лет действует детский тариф без места. С 8 лет нужно
-            отдельное место. Возрастные границы заданы сервером.</small
-          ><button (click)="rule()">Новое правило</button>
+          @if (c.mode === 'session') {
+            <small>Возрастные границы на дату визита задаются в правилах отделения.</small>
+          }
+          <button (click)="rule()">Новое правило</button>
           <section>
             <label><input type="checkbox" [(ngModel)]="sample" />Проверить цену на примере</label>
             @if (sample) {
@@ -190,12 +190,7 @@
         }
         @if (price; as p) {
           <p>Действующие удержания сохраняют цену.</p>
-          @if (p.proposed_quote) {
-            <p>
-              Новая цена {{ money(p.proposed_quote.amount_kopecks) }} · разница
-              {{ money(p.price_difference_kopecks || 0) }}
-            </p>
-          }
+          <price-impact [preview]="p" />
         }
         <div class="work-row">
           <button [disabled]="busy() || !!remote" (click)="check()">Предпросмотр</button
