@@ -634,3 +634,37 @@ func TestRegressionSnapshotBoundaries(t *testing.T) {
 	err := visitCandidates(stopped, d, dayStart(sel.StartsAt), 60, sel.StartsAt.Add(-time.Hour), "one", func(Selection, string) {})
 	require.ErrorIs(t, err, context.Canceled)
 }
+
+func TestRegressionAdminScopeAfterDraftMove(t *testing.T) {
+	s, _ := auditService(t)
+	ctx := platform.WithAdmin(context.Background(), platform.Admin{ID: uuid.NewString(), Role: "admin", BathIDs: []int32{1}})
+	o, _ := auditCreate(t, s, auditSelection(t, s, "b1-male-general"))
+	require.NotEmpty(t, o.Buyer.Phone)
+	// Contact expiry must work even when cleanup has not run yet.
+	_, err := s.DB.Exec(ctx, "UPDATE orders SET contact_purge_at=clock_timestamp()-interval '1 second' WHERE id=$1", o.ID)
+	require.NoError(t, err)
+	view, err := getOrder(ctx, s.DB, o.ID, false)
+	require.NoError(t, err)
+	require.True(t, view.ServerTime.Before(view.AccessExpiresAt))
+	require.Empty(t, view.Buyer)
+	// Simulate a draft changing bath between search and the payment summary.
+	sel := auditSelection(t, s, "b2-male-general")
+	_, err = s.DB.Exec(ctx, "UPDATE orders SET department_id=$2,selection=$3,version=version+1 WHERE id=$1", o.ID, sel.DepartmentID, bytesJSON(sel))
+	require.NoError(t, err)
+	tx, _, _, err := s.lockedOrder(ctx, o.ID, "", true)
+	require.Nil(t, tx)
+	var api *platform.APIError
+	require.ErrorAs(t, err, &api)
+	require.Equal(t, 404, api.Status)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		platform.JSON(w, 200, map[string]any{"items": map[string]any{}})
+	}))
+	defer upstream.Close()
+	s.Config.PaymentURL = upstream.URL
+	req := httptest.NewRequest("GET", "/", nil).WithContext(ctx)
+	orders := []Order{{ID: o.ID}}
+	err = s.paymentSummaries(req, orders)
+	require.ErrorAs(t, err, &api)
+	require.Equal(t, 404, api.Status)
+	require.Empty(t, orders[0].DepartmentID)
+}

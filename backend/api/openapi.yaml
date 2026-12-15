@@ -6281,7 +6281,7 @@ paths:
       description: 'Admin/owner. Период отбирает starts_at в [from, until). Все фильтры соединяются AND. Сортировка
         created_at DESC,id DESC, до 100 заказов. Read-only POST: UUIDv4 обязателен, ответ вычисляется заново при
         каждом повторе, receipt с контактами не сохраняется. При недоступности Payment заказы возвращаются с ограниченной
-        платёжной сводкой.'
+        платёжной сводкой. В поиске buyer пуст, ticket_url отсутствует. Для просмотра откройте карточку заказа.'
       responses:
         '400':
           description: Ошибка ввода
@@ -7319,7 +7319,7 @@ paths:
     get:
       x-staff-roles: [owner, admin, cashier]
       operationId: get__api_v1_admin_cashier_holds
-      summary: Мои активные кассовые удержания
+      summary: Мои активные кассовые удержания без контактов покупателей
       tags: [Администрирование]
       security:
       - adminBearer: []

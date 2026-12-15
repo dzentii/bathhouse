@@ -284,8 +284,8 @@ func TestCheckoutGraceAndRefund(t *testing.T) {
 	s.call("GET", path, c.Token, "", nil, 200, &o)
 	ticket, err := url.Parse(o.TicketURL)
 	require.NoError(t, err)
-	var oldPDF []byte
-	s.call("GET", ticket.Path+"/pdf", "", "", nil, 200, &oldPDF)
+
+	oldPDF := s.callBytes("GET", ticket.Path+"/pdf", "", "", nil, 200)
 	var original struct {
 		Code  string `json:"verification_code"`
 		Seats []struct {
@@ -321,8 +321,8 @@ func TestCheckoutGraceAndRefund(t *testing.T) {
 			s.call("GET", ticket.Path, "", "", nil, 200, &current)
 			require.Len(t, current.Seats, 1)
 			require.Equal(t, preview.Amount, current.Refunded)
-			var pdf []byte
-			s.call("GET", ticket.Path+"/pdf", "", "", nil, 200, &pdf)
+
+			pdf := s.callBytes("GET", ticket.Path+"/pdf", "", "", nil, 200)
 			require.True(t, len(pdf) > 0 && !bytes.Equal(oldPDF, pdf))
 			for code, status := range map[string]int{original.Code: 404, original.Seats[0].Code: 404, original.Seats[1].Code: 200} {
 				s.call("POST", "/api/v1/admin/tickets/verify", s.admin, "", map[string]string{"code": code}, status, nil)

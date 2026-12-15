@@ -39,12 +39,17 @@ type selection struct {
 	Guests       []map[string]any `json:"guests"`
 }
 type quote struct {
+	Deposit   int64            `json:"deposit_kopecks"`
 	Amount    int64            `json:"amount_kopecks"`
 	Hash      string           `json:"price_hash"`
 	Resources []resource       `json:"resources"`
 	Guests    []map[string]any `json:"guests"`
 }
 type order struct {
+	Due       int64      `json:"balance_due_kopecks"`
+	Deposit   int64      `json:"deposit_paid_kopecks"`
+	BalanceAt *time.Time `json:"balance_paid_at"`
+	Confirmed *time.Time `json:"confirmed_at"`
 	ID        string     `json:"id"`
 	Status    string     `json:"status"`
 	Selection selection  `json:"selection"`

@@ -44,9 +44,9 @@ func TestReissueAndAttendance(t *testing.T) {
 		Seats []pass `json:"seat_passes"`
 	}
 	var first, second ticket
-	var before, after []byte
+
 	s.call("GET", old.Path, "", "", nil, 200, &first)
-	s.call("GET", old.Path+"/pdf", "", "", nil, 200, &before)
+	before := s.callBytes("GET", old.Path+"/pdf", "", "", nil, 200)
 	require.Len(t, first.Seats, 2)
 	req := map[string]any{"version": o.Version}
 	s.call("POST", reissue, strings.Repeat("0", 64), "", req, 404, nil)
@@ -84,7 +84,7 @@ func TestReissueAndAttendance(t *testing.T) {
 	s.call("GET", old.Path, "", "", nil, 404, nil)
 	s.call("GET", old.Path+"/pdf", "", "", nil, 404, nil)
 	s.call("GET", u.Path, "", "", nil, 200, &second)
-	s.call("GET", u.Path+"/pdf", "", "", nil, 200, &after)
+	after := s.callBytes("GET", u.Path+"/pdf", "", "", nil, 200)
 	require.False(t, bytes.Equal(before, after))
 	require.Len(t, second.Seats, 2)
 	scan := map[string]any{"bath_id": d.BathID, "department_id": d.ID}
