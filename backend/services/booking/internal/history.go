@@ -79,7 +79,7 @@ func (s *Service) orderHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range attempts.Items {
-		items = append(items, platform.HistoryEntry{ID: "payment:" + a.ID, Source: "payment", Action: "payment.created", EntityID: id, CreatedAt: a.CreatedAt, Details: bytesJSON(map[string]any{"payment_id": a.ID, "amount_kopecks": a.Amount, "currency": a.Currency, "outcome": a.Outcome})})
+		items = append(items, platform.HistoryEntry{ID: "payment:" + a.ID, Source: "payment", Action: "payment.created", EntityID: id, CreatedAt: a.CreatedAt, Details: bytesJSON(map[string]any{"payment_id": a.ID, "part": a.Part, "amount_kopecks": a.Amount, "currency": a.Currency, "outcome": a.Outcome})})
 	}
 	platform.HistoryResponse(w, items, window.Limit)
 }

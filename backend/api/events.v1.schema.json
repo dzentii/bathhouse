@@ -37,6 +37,17 @@
   },
   "allOf": [
     {
+      "if": {"properties": {"type": {"const": "booking.web_refund"}}},
+      "then": {"properties": {"data": {
+        "required": ["payment_id", "order_id", "total_kopecks"],
+        "properties": {
+          "payment_id": {"type": "string", "format": "uuid"},
+          "order_id": {"type": "string", "format": "uuid"},
+          "total_kopecks": {"type": "integer", "minimum": 1}
+        }
+      }}}
+    },
+    {
       "if": {
         "properties": {
           "type": {
@@ -78,6 +89,10 @@
           "type": {
             "enum": [
               "order.cashier_held",
+              "order.cashier_offered",
+              "order.cashier_withdrawn",
+              "order.cashier_accepted",
+              "order.tender_corrected",
               "order.cashier_released",
               "order.cashier_confirmed"
             ]
@@ -227,6 +242,8 @@
               "currency": {
                 "const": "RUB"
               },
+              "part": {"enum":["full","deposit","balance"]},
+              "deposited_at": {"type": "string", "format": "date-time"},
               "outcome": {
                 "enum": [
                   "success",

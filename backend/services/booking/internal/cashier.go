@@ -40,6 +40,7 @@ func (s *Service) cashHolds(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	removeListSecrets(items)
 	platform.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset})
 }
 func (s *Service) cashHold(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +137,7 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm, ma
 			o.BookingSource = "cashier"
 		}
 		ticket := capability(o.ID, s.Config.TicketKey, "ticket")
-		tag, e := tx.Exec(ctx, `UPDATE orders SET status='confirmed',booking_source='cashier',staff_actor_id=$6,version=version+1,confirmed_at=clock_timestamp(),test_tender=$2,ticket_hash=$3,shift_id=$4,
+		tag, e := tx.Exec(ctx, `UPDATE orders SET handoff_shift_id=NULL,status='confirmed',booking_source='cashier',staff_actor_id=$6,version=version+1,confirmed_at=clock_timestamp(),test_tender=$2,ticket_hash=$3,shift_id=$4,
  ticket_expires_at=ends_at+interval '30 days',access_expires_at=ends_at+interval '30 days',contact_purge_at=ends_at+interval '30 days'
  WHERE id=$1 AND ((NOT $5::boolean AND status='held' AND expires_at>clock_timestamp())
  OR ($5 AND status='confirmed' AND booking_source IN ('phone','front_desk') AND starts_at>clock_timestamp()))`, o.ID, in.Tender, platform.Hash(ticket), in.Shift, manual, a.ID)
@@ -149,7 +150,7 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm, ma
 			return
 		}
 	} else {
-		_, err = tx.Exec(ctx, "UPDATE orders SET status='released',version=version+1 WHERE id=$1", o.ID)
+		_, err = tx.Exec(ctx, "UPDATE orders SET handoff_shift_id=NULL,status='released',version=version+1 WHERE id=$1", o.ID)
 		if err == nil {
 			_, err = tx.Exec(ctx, "UPDATE allocations SET active=false WHERE order_id=$1 AND active", o.ID)
 		}

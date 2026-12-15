@@ -91,6 +91,19 @@ func (s *Service) startStaffOrder(w http.ResponseWriter, r *http.Request, kind s
 		platform.Fail(w, err)
 		return
 	}
+	// An old create receipt must not expose a transferred hold or its eventual ticket.
+	if kind == cashierHold {
+		var transferred bool
+		err = tx.QueryRow(ctx, "SELECT COALESCE((SELECT staff_actor_id IS DISTINCT FROM $2::uuid FROM orders WHERE idempotency_hash=$1 FOR SHARE),false)", key, actor.ID).Scan(&transferred)
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		if transferred {
+			platform.Fail(w, platform.Conflict("hold_transferred", "Оформление передано другому кассиру"))
+			return
+		}
+	}
 	if op.Replay(w, r) {
 		return
 	}
@@ -130,7 +143,7 @@ func (s *Service) startStaffOrder(w http.ResponseWriter, r *http.Request, kind s
 		platform.Fail(w, platform.Conflict("price_changed", "Цена изменилась; обновите расчёт перед созданием брони"))
 		return
 	}
-	if err = requireAvailable(ctx, tx, d, in.Selection); err != nil {
+	if err = s.requireAvailable(ctx, tx, d, in.Selection); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -246,7 +259,7 @@ func (s *Service) changeStaffBooking(w http.ResponseWriter, r *http.Request, mov
 	action := "order.staff_cancelled"
 	details := map[string]any{"reason": in.Reason}
 	if move {
-		err = moveStaffBooking(ctx, tx, d, o, in)
+		err = s.moveStaffBooking(ctx, tx, d, o, in)
 		action = "order.staff_rescheduled"
 		details["from"] = o.Selection.StartsAt
 		details["to"] = in.Placement.StartsAt
@@ -266,7 +279,7 @@ func (s *Service) changeStaffBooking(w http.ResponseWriter, r *http.Request, mov
 	s.finishStaffBooking(w, r, op, o.ID, http.StatusOK)
 }
 
-func moveStaffBooking(ctx context.Context, tx pgx.Tx, d Department, o Order, in staffBookingChange) error {
+func (s *Service) moveStaffBooking(ctx context.Context, tx pgx.Tx, d Department, o Order, in staffBookingChange) error {
 	sel := o.Selection
 	sel.ResourceIDs = in.Placement.ResourceIDs
 	sel.StartsAt, sel.EndsAt = in.Placement.StartsAt.UTC(), in.Placement.EndsAt.UTC()
@@ -277,7 +290,7 @@ func moveStaffBooking(ctx context.Context, tx pgx.Tx, d Department, o Order, in 
 	if q.Amount != in.Placement.ExpectedAmount {
 		return platform.Conflict("price_changed", "Цена изменилась; обновите расчёт перед переносом")
 	}
-	if err = requireAvailable(ctx, tx, d, sel); err != nil {
+	if err = s.requireAvailable(ctx, tx, d, sel); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE orders SET version=version+1,selection=$2,quote=$3,amount_kopecks=$4,starts_at=$5,ends_at=$6,

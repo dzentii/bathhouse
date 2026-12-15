@@ -37,3 +37,20 @@ type CatalogApplied struct {
 	Version      int64  `json:"version"`
 	Error        string `json:"error,omitempty"`
 }
+
+// BathSales is the uncached catalog view used by Booking. Active flags are
+// independent so restoring a bath cannot reactivate an archived department.
+type BathSales struct {
+	ID      int               `json:"bath_id"`
+	Active  bool              `json:"active"`
+	Version int64             `json:"version"`
+	Items   []SalesDepartment `json:"items"`
+}
+type SalesDepartment struct {
+	ID      string `json:"department_id"`
+	Name    string `json:"name"`
+	Mode    string `json:"mode"`
+	Active  bool   `json:"active"`
+	Sync    string `json:"sync_status"`
+	Version int64  `json:"version"`
+}

@@ -1,6 +1,8 @@
 package booking
 
 import (
+	"context"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 
 	"banya.local/backend/internal/platform"
@@ -39,43 +41,19 @@ func (s *Service) previewSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Schedule = in.Schedule
-	rows, err := tx.Query(r.Context(), "SELECT id::text,starts_at,ends_at,COALESCE(quote->>'gender','') FROM orders WHERE department_id=$1 AND ends_at>clock_timestamp() AND (status='confirmed' OR status='held' AND expires_at>clock_timestamp()) ORDER BY starts_at,id", d.ID)
+	check, err := reviewOrders(r.Context(), tx, d)
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	conflicts := []map[string]string{}
-	conflictCount := 0
-	for rows.Next() {
-		var id string
-		var sel Selection
-		var originalGender string
-		if err = rows.Scan(&id, &sel.StartsAt, &sel.EndsAt, &originalGender); err != nil {
-			rows.Close()
-			platform.Fail(w, err)
-			return
-		}
-		gender, err := allowedSlot(d, sel)
-		if err != nil || gender != originalGender {
-			conflictCount++
-			// Stream all rows to determine the result, retaining only a bounded sample.
-			if len(conflicts) < 100 {
-				conflicts = append(conflicts, map[string]string{"order_id": id, "reason": "Изменение нарушает время или назначение действующего заказа"})
-			}
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		platform.Fail(w, err)
-		return
-	}
+	conflictCount, conflicts := check.Conflicts, check.Sample
 	op.Commit(w, r, 200, map[string]any{"can_publish": conflictCount == 0, "current_version": d.ScheduleVersion, "conflicts": conflicts, "conflict_count": conflictCount, "conflicts_truncated": conflictCount > len(conflicts), "schedule": in.Schedule})
 }
 func (s *Service) previewTariffs(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Tariffs   Tariffs    `json:"tariffs" validate:"required"`
-		Selection *Selection `json:"selection"`
+		AgeSchedule *[]AgeChange `json:"age_schedule" validate:"omitempty,max=32,dive"`
+		Tariffs     Tariffs      `json:"tariffs" validate:"required"`
+		Selection   *Selection   `json:"selection"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
@@ -104,7 +82,20 @@ func (s *Service) previewTariffs(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	result := map[string]any{"can_publish": true, "current_version": d.TariffVersion, "tariffs": in.Tariffs, "held_prices_unchanged": true}
+	candidate := d
+	if in.AgeSchedule != nil {
+		if d.Mode != "session" {
+			platform.Fail(w, platform.Bad("Возрастное расписание только для сеансов"))
+			return
+		}
+		if err = validateAgeSchedule(*in.AgeSchedule, d.ServerTime); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		candidate.AdmissionPolicy = d.rulesAt(d.ServerTime)
+		candidate.AgeSchedule = *in.AgeSchedule
+	}
+	result := map[string]any{"policy_version": d.PolicyVersion, "can_publish": true, "current_version": d.TariffVersion, "tariffs": in.Tariffs, "held_prices_unchanged": true}
 	if in.Selection != nil {
 		if in.Selection.DepartmentID != d.ID {
 			platform.Fail(w, platform.Bad("Выбор относится к другому отделению"))
@@ -116,16 +107,25 @@ func (s *Service) previewTariffs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.Archived = false
-		if err = ValidateSelection(d, *in.Selection, now, true); err != nil {
-			platform.Fail(w, err)
-			return
-		}
 		old, oldErr := buildQuote(r.Context(), tx, d, *in.Selection, now)
 		if oldErr == nil {
 			result["current_quote"] = old
 		}
-		d.Tariffs = in.Tariffs
-		proposed, err := buildQuote(r.Context(), tx, d, *in.Selection, now)
+		candidate.Archived = false
+		candidate.Tariffs = in.Tariffs
+		if d.Mode == "session" {
+			rules := candidate.rulesAt(in.Selection.StartsAt).AgePolicy
+			counts := rules.count(in.Selection.Guests)
+			result["proposed_age_policy"] = rules
+			result["required_seats"] = counts.full
+			if oldErr == nil && (counts.full != len(in.Selection.ResourceIDs) || !rules.accompanied(counts)) {
+				result["selection_compatible"] = false
+				op.Commit(w, r, 200, result)
+				return
+			}
+			result["selection_compatible"] = true
+		}
+		proposed, err := buildQuote(r.Context(), tx, candidate, *in.Selection, now)
 		if err != nil {
 			platform.Fail(w, err)
 			return
@@ -136,4 +136,39 @@ func (s *Service) previewTariffs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	op.Commit(w, r, 200, result)
+}
+
+type scheduleReview struct {
+	Active    int                 `json:"active_orders"`
+	Conflicts int                 `json:"conflict_count"`
+	Sample    []map[string]string `json:"conflicts"`
+}
+
+// Confirmed orders keep their status after a full refund. Only outstanding
+// admissions or valid holds constrain future schedules.
+func reviewOrders(ctx context.Context, tx pgx.Tx, d Department) (scheduleReview, error) {
+	check := scheduleReview{Sample: []map[string]string{}}
+	rows, err := tx.Query(ctx, `SELECT id::text,starts_at,ends_at,COALESCE(quote->>'gender','') FROM orders
+ WHERE department_id=$1 AND ends_at>transaction_timestamp()
+ AND (status='confirmed' AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources'))
+ OR status='held' AND expires_at>transaction_timestamp()) ORDER BY starts_at,id`, d.ID)
+	if err != nil {
+		return check, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, original string
+		var sel Selection
+		if err = rows.Scan(&id, &sel.StartsAt, &sel.EndsAt, &original); err != nil {
+			return check, err
+		}
+		check.Active++
+		if g, e := allowedSlot(d, sel); e != nil || g != original {
+			check.Conflicts++
+			if len(check.Sample) < 100 {
+				check.Sample = append(check.Sample, map[string]string{"order_id": id, "reason": "Изменение нарушает время или назначение действующего заказа"})
+			}
+		}
+	}
+	return check, rows.Err()
 }

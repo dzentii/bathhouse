@@ -71,6 +71,7 @@ func (s *Service) Routes(r chi.Router) {
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(platform.Internal(s.Config.InternalKey))
+		r.Get("/internal/baths/{bathID}/sales", s.bathSales)
 		r.Get("/internal/walkins/{departmentID}", s.walkinDepartment)
 		r.Get("/internal/departments/{departmentID}/history", s.internalHistory)
 		r.Post("/internal/baths/validate-assignments", s.validateBathAssignments)

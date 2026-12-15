@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 
+	"banya.local/backend/internal/acquiring"
 	"banya.local/backend/internal/platform"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -19,19 +21,30 @@ import (
 )
 
 type Service struct {
-	DB     *pgxpool.Pool
-	Config platform.Config
-	Redis  *redis.Client
+	Accounts acquiring.Accounts
+	DB       *pgxpool.Pool
+	Config   platform.Config
+	Redis    *redis.Client
 }
 type OrderContext struct {
-	ID        string     `json:"id"`
-	Status    string     `json:"status"`
-	Amount    int64      `json:"amount_kopecks"`
-	Currency  string     `json:"currency"`
-	PriceHash string     `json:"price_hash"`
-	ExpiresAt *time.Time `json:"expires_at"`
+	Deposit   int64           `json:"deposit_kopecks"`
+	Due       int64           `json:"balance_due_kopecks"`
+	StartsAt  time.Time       `json:"starts_at"`
+	Bath      int             `json:"bath_id"`
+	Lines     json.RawMessage `json:"lines"`
+	ID        string          `json:"id"`
+	Status    string          `json:"status"`
+	Amount    int64           `json:"amount_kopecks"`
+	Currency  string          `json:"currency"`
+	PriceHash string          `json:"price_hash"`
+	ExpiresAt *time.Time      `json:"expires_at"`
 }
 type Attempt struct {
+	Part        string    `json:"part,omitempty"`
+	Provider    string    `json:"provider"`
+	FormURL     string    `json:"payment_url,omitempty"`
+	Refunded    int64     `json:"bank_refunded_kopecks,omitempty"`
+	Target      int64     `json:"refund_target_kopecks,omitempty"`
 	ID          string    `json:"id"`
 	OrderID     string    `json:"order_id"`
 	Amount      int64     `json:"amount_kopecks"`
@@ -44,11 +57,11 @@ type Attempt struct {
 	RequestHash string    `json:"-"`
 }
 
-const columns = "id::text,order_id::text,amount_kopecks,currency,outcome,status,reason,created_at,updated_at,request_hash"
+const columns = "id::text,order_id::text,amount_kopecks,currency,outcome,status,reason,created_at,updated_at,request_hash,provider,coalesce(case when status='pending' and outcome='unknown' and deadline>clock_timestamp() then form_url end,''),bank_refunded,refund_target,part"
 
 func scan(row pgx.Row) (Attempt, error) {
 	var a Attempt
-	e := row.Scan(&a.ID, &a.OrderID, &a.Amount, &a.Currency, &a.Outcome, &a.Status, &a.Reason, &a.CreatedAt, &a.UpdatedAt, &a.RequestHash)
+	e := row.Scan(&a.ID, &a.OrderID, &a.Amount, &a.Currency, &a.Outcome, &a.Status, &a.Reason, &a.CreatedAt, &a.UpdatedAt, &a.RequestHash, &a.Provider, &a.FormURL, &a.Refunded, &a.Target, &a.Part)
 	return a, e
 }
 func (s *Service) order(r *http.Request) (OrderContext, error) {
@@ -82,9 +95,12 @@ func (s *Service) order(r *http.Request) (OrderContext, error) {
 	return o, e
 }
 func (s *Service) Routes(r chi.Router) {
+	r.Get("/api/v1/acquiring/callback", s.callback)
+	r.With(platform.AdminOnly(s.Config)).Get("/api/v1/admin/reports/acquiring", s.reconciliation)
 	r.Group(func(r chi.Router) {
 		r.Use(platform.Internal(s.Config.InternalKey))
 		r.Post("/internal/order-payment-summaries", s.summaries)
+		r.Post("/internal/payment-ledger", s.ledger)
 		r.Post("/internal/payment-history", s.internalHistory)
 	})
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/orders/{orderID}/payments", s.create)
@@ -98,7 +114,8 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		Amount    int64  `json:"amount_kopecks" validate:"required,gt=0"`
 		Currency  string `json:"currency" validate:"required,eq=RUB"`
 		PriceHash string `json:"price_hash" validate:"required,len=64"`
-		Outcome   string `json:"outcome" validate:"required,oneof=success declined"`
+		Part      string `json:"part,omitempty" validate:"omitempty,oneof=full deposit balance"`
+		Outcome   string `json:"outcome" validate:"omitempty,oneof=success declined"`
 	}
 	if e := platform.Decode(w, r, &in); e != nil {
 		platform.Fail(w, e)
@@ -130,12 +147,27 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	if o.Status != "held" || o.ExpiresAt == nil || !time.Now().Before(*o.ExpiresAt) {
-		platform.Fail(w, platform.Conflict("order_inactive", "Для оплаты нужно действующее удержание"))
+	expected, active := o.Amount, o.Status == "held"
+	switch in.Part {
+	case "":
+		in.Part = "full"
+	case "deposit":
+		expected = o.Deposit
+	case "balance":
+		expected, active = o.Due, o.Status == "confirmed" && o.Due > 0
+		// Do not lock retries for the entire time until the visit.
+		deadline := time.Now().Add(10 * time.Minute)
+		if o.StartsAt.Before(deadline) {
+			deadline = o.StartsAt
+		}
+		o.ExpiresAt = &deadline
+	}
+	if !active || o.ExpiresAt == nil || !time.Now().Before(*o.ExpiresAt) {
+		platform.Fail(w, platform.Conflict("order_inactive", "Этот этап оплаты недоступен или срок истёк"))
 		return
 	}
-	if in.Amount != o.Amount || in.Currency != o.Currency || in.PriceHash != o.PriceHash {
-		platform.Fail(w, platform.Conflict("price_confirmation_required", "Подтвердите актуальную полную стоимость и price_hash удержанного заказа"))
+	if in.Amount != expected || in.Currency != o.Currency || in.PriceHash != o.PriceHash {
+		platform.Fail(w, platform.Conflict("price_confirmation_required", "Подтвердите сумму выбранного платежа и price_hash заказа"))
 		return
 	}
 	tx, e := s.DB.Begin(r.Context())
@@ -145,7 +177,48 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
 	id := uuid.NewString()
-	result, e := tx.Exec(r.Context(), "INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status) SELECT $1,$2,$3,$4,$5,$6,$7,'pending' WHERE clock_timestamp()<$8::timestamptz ON CONFLICT(order_id,idempotency_hash) DO NOTHING", id, o.ID, key, hash, in.Amount, in.Currency, in.Outcome, o.ExpiresAt)
+	account, bank := s.Accounts[o.Bath]
+	if o.Bath <= 0 {
+		platform.Fail(w, platform.Err(503, "missing_bath", "Не определена баня заказа"))
+		return
+	}
+	mode, outcome := "mock", in.Outcome
+	if bank {
+		mode = account.Mode
+		outcome = "unknown"
+		if in.Outcome != "" {
+			platform.Fail(w, platform.Bad("Для банковской оплаты исключите outcome"))
+			return
+		}
+	} else {
+		var provider acquiring.Provider = acquiring.Mock{}
+		reg, err := provider.Register(r.Context(), acquiring.Request{Outcome: in.Outcome})
+		if err != nil {
+			platform.Fail(w, platform.Bad("Укажите outcome для mock"))
+			return
+		}
+		outcome = reg.Outcome
+	}
+	if _, e = tx.Exec(r.Context(), "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", o.ID); e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	items := o.Lines
+	if in.Part != "full" {
+		// The original price lines describe the entire service, not either receipt.
+		items, e = json.Marshal([]map[string]any{{"part": in.Part, "quantity": 1, "amount_kopecks": in.Amount}})
+		if e != nil {
+			platform.Fail(w, e)
+			return
+		}
+	}
+	result, e := tx.Exec(r.Context(), `INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status,provider,bath_id,merchant,deadline,next_check,fiscal_items,part)
+ SELECT $1,$2::uuid,$3,$4,$5,$6,$7,'pending',$9,$10,$11,$8::timestamptz,case when $9<>'mock' then now() end,$12,$13
+ WHERE clock_timestamp()<$8 AND NOT EXISTS(SELECT FROM attempts WHERE order_id=$2 AND status IN ('pending','accepted') AND (provider<>'mock' OR $9<>'mock' OR part<>'full' OR $13<>'full')
+ AND NOT ($13='balance' AND part='deposit' AND status='accepted'))
+ AND ($13<>'balance' OR EXISTS(SELECT FROM attempts WHERE order_id=$2 AND part='deposit' AND status='accepted'
+ AND provider=$9 AND merchant=$11 AND bath_id=$10 AND refund_target=0 AND amount_kopecks=$14))
+ ON CONFLICT(order_id,idempotency_hash) DO NOTHING`, id, o.ID, key, hash, in.Amount, in.Currency, outcome, o.ExpiresAt, mode, o.Bath, account.User, items, in.Part, o.Deposit)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -153,7 +226,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	status := 202
 	var a Attempt
 	if result.RowsAffected() == 1 {
-		e = platform.Emit(r.Context(), tx, "payment.result", o.ID, platform.PaymentResult{PaymentID: id, OrderID: o.ID, Amount: in.Amount, Currency: in.Currency, Outcome: in.Outcome})
+		if !bank {
+			e = platform.Emit(r.Context(), tx, "payment.result", o.ID, platform.PaymentResult{Part: in.Part, PaymentID: id, OrderID: o.ID, Amount: in.Amount, Currency: in.Currency, Outcome: outcome})
+		}
 		if e == nil {
 			a, e = scan(tx.QueryRow(r.Context(), "SELECT "+columns+" FROM attempts WHERE id=$1", id))
 		}
@@ -161,7 +236,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		a, e = scan(tx.QueryRow(r.Context(), "SELECT "+columns+" FROM attempts WHERE order_id=$1 AND idempotency_hash=$2", o.ID, key))
 		status = 200
 		if errors.Is(e, pgx.ErrNoRows) {
-			e = platform.Conflict("order_inactive", "Время оплаты истекло")
+			e = platform.Conflict("payment_in_progress", "Уже есть активная оплата или истекло время заказа")
 		}
 		if e == nil && a.RequestHash != hash {
 			e = platform.Conflict("idempotency_conflict", "Ключ уже использован с другим запросом")
@@ -200,6 +275,9 @@ func (s *Service) read(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 200, a)
 }
 func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
+	if e.Type == "booking.web_refund" {
+		return s.refundEvent(ctx, e)
+	}
 	if e.Type != "booking.payment_processed" {
 		return nil
 	}
@@ -222,7 +300,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	if !fresh {
 		return tx.Commit(ctx)
 	}
-	res, err := tx.Exec(ctx, "UPDATE attempts SET status=$2,reason=$3,updated_at=clock_timestamp() WHERE id=$1 AND order_id=$4 AND status='pending'", d.PaymentID, d.Status, d.Reason, d.OrderID)
+	res, err := tx.Exec(ctx, "UPDATE attempts SET status=$2,reason=$3,updated_at=clock_timestamp(),refund_target=CASE WHEN $2='rejected' AND provider<>'mock' AND outcome='success' THEN amount_kopecks ELSE refund_target END,next_check=CASE WHEN $2='rejected' AND provider<>'mock' AND outcome='success' THEN now() ELSE next_check END WHERE id=$1 AND order_id=$4 AND status='pending' AND outcome<>'unknown' AND ($2<>'accepted' OR outcome='success')", d.PaymentID, d.Status, d.Reason, d.OrderID)
 	if err != nil {
 		return err
 	}
@@ -252,11 +330,19 @@ func Start(ctx context.Context) error {
 		return e
 	}
 	defer func() { _ = rc.Close() }()
-	s := &Service{DB: db, Config: c, Redis: rc}
+	accounts, e := acquiring.Load(os.Getenv("ACQUIRING_FILE"), false)
+	if e != nil {
+		return e
+	}
+	s := &Service{Accounts: accounts, DB: db, Config: c, Redis: rc}
 	work, stop := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer func() { stop(); wg.Wait() }()
 	wg.Add(3)
+	if len(accounts) > 0 {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.worker(work) }()
+	}
 	go func() { defer wg.Done(); platform.RunPublisher(work, db, c) }()
 	go func() { defer wg.Done(); platform.RunConsumer(work, c, "payment.v1", s.HandleEvent) }()
 	go func() { defer wg.Done(); platform.RunDeliveryCleanup(work, db, c) }()

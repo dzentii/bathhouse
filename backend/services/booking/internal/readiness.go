@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -29,6 +30,25 @@ func (s *Service) readiness(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	result, err := inspectReadiness(ctx, d, seats, nil)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	platform.JSON(w, 200, result)
+}
+
+type readinessReport struct {
+	Ready     bool       `json:"ready"`
+	Enabled   bool       `json:"sales_enabled"`
+	Issues    []string   `json:"issues"`
+	Resources int        `json:"active_resources"`
+	Checked   int        `json:"checked_intervals"`
+	Priced    int        `json:"priced_intervals"`
+	Missing   *time.Time `json:"first_unpriced_at"`
+}
+
+func inspectReadiness(ctx context.Context, d Department, seats []Resource, onPriced func(Selection)) (readinessReport, error) {
 	issues := []string{}
 	if d.Archived {
 		issues = append(issues, "archived")
@@ -52,17 +72,19 @@ func (s *Service) readiness(w http.ResponseWriter, r *http.Request) {
 	if len(seats) > 0 {
 		for n := 0; n <= 7; n++ {
 			day := dayStart(d.ServerTime).AddDate(0, 0, n)
-			err = scheduledCandidates(ctx, d, day, d.MinDurationMinutes, d.ServerTime, seats[0].ID, func(sel Selection, _ string) {
+			err := scheduledCandidates(ctx, d, day, d.MinDurationMinutes, d.ServerTime, seats[0].ID, func(sel Selection, _ string) {
 				count++
 				if sellable(d, sel) {
 					priced++
+					if onPriced != nil {
+						onPriced(sel)
+					}
 				} else if firstMissing == nil {
 					firstMissing = &sel.StartsAt
 				}
 			})
 			if err != nil {
-				platform.Fail(w, err)
-				return
+				return readinessReport{}, err
 			}
 		}
 		if count == 0 {
@@ -72,5 +94,5 @@ func (s *Service) readiness(w http.ResponseWriter, r *http.Request) {
 			issues = append(issues, "missing_price")
 		}
 	}
-	platform.JSON(w, 200, map[string]any{"ready": len(issues) == 0, "sales_enabled": enabled, "issues": issues, "active_resources": len(seats), "checked_intervals": count, "priced_intervals": priced, "first_unpriced_at": firstMissing})
+	return readinessReport{len(issues) == 0, enabled, issues, len(seats), count, priced, firstMissing}, nil
 }

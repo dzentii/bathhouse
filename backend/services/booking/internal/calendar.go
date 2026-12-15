@@ -12,6 +12,7 @@ import (
 )
 
 type AvailabilityItem struct {
+	Remaining *int       `json:"remaining_guests,omitempty"`
 	StartsAt  time.Time  `json:"starts_at"`
 	EndsAt    time.Time  `json:"ends_at"`
 	Gender    string     `json:"gender"`
@@ -44,14 +45,19 @@ func (s *Service) availabilityItems(ctx context.Context, d Department, date time
 			limited = true
 			return
 		}
+		var remaining *int
+		if d.Mode == "session" {
+			n := max(0, d.MaxGuests-snap.occupied[sel.StartsAt.Unix()])
+			remaining = &n
+		}
 		states := snap.states(sel.StartsAt, spanEnd(d, sel))
 		reserved := d.counterReserve(sel.StartsAt, now)
 		for i, r := range states {
-			if r.State == "free" && (reserved[r.ID] || d.pendingSeat(r.ID, spanEnd(d, sel))) {
+			if r.State == "free" && ((remaining != nil && *remaining == 0) || reserved[r.ID] || d.pendingSeat(r.ID, spanEnd(d, sel))) {
 				states[i].State = "blocked"
 			}
 		}
-		items = append(items, AvailabilityItem{sel.StartsAt, sel.EndsAt, gender, states})
+		items = append(items, AvailabilityItem{Remaining: remaining, StartsAt: sel.StartsAt, EndsAt: sel.EndsAt, Gender: gender, Resources: states})
 	})
 	if limited {
 		return nil, platform.Err(503, "availability_limit", "Увеличьте длительность интервала для подробной доступности")
@@ -127,6 +133,9 @@ func (s *Service) calendar(w http.ResponseWriter, r *http.Request) {
 				err = visitCandidates(r.Context(), d, date, duration, now, snap.resources[0].ID, func(sel Selection, gender string) {
 					candidates++
 					genders[gender] = true
+					if d.Mode == "session" && snap.occupied[sel.StartsAt.Unix()] >= d.MaxGuests {
+						return
+					}
 					hasFree := false
 					reserved := d.counterReserve(sel.StartsAt, now)
 					for _, resource := range snap.resources {

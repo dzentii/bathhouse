@@ -14,6 +14,7 @@ import (
 // Index zero is the existing whole-order pass. Positive indexes refer only
 // to the immutable resource order in the paid quote, never the current map.
 type SeatPass struct {
+	Manual   string `json:"manual_code,omitempty"`
 	Index    int    `json:"seat_index"`
 	Resource string `json:"resource_id"`
 	Label    string `json:"label"`
@@ -47,10 +48,10 @@ func (s *Service) addPasses(t *Ticket) {
 		return
 	}
 	for i, r := range t.Visit.Resources {
-		if slices.Contains(t.Returned, i+1) {
+		if (len(t.Visit.Groups) > 0 && i >= len(t.Visit.Groups)) || slices.Contains(t.Returned, i+1) {
 			continue
 		}
-		t.Passes = append(t.Passes, SeatPass{i + 1, r.ID, r.Label, s.seatCode(t.OrderID, i+1)})
+		t.Passes = append(t.Passes, SeatPass{Index: i + 1, Resource: r.ID, Label: r.Label, Code: s.passCode(t.OrderID, i+1, t.Generation), Manual: s.manualCode(t.OrderID, i+1, t.Generation)})
 	}
 }
 

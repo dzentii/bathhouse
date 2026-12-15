@@ -1,6 +1,8 @@
 package booking
 
 import (
+	"context"
+	"github.com/jackc/pgx/v5"
 	"net/http"
 	"time"
 
@@ -53,30 +55,34 @@ func (s *Service) getPolicy(w http.ResponseWriter, r *http.Request) {
 func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		salesPatch
-		DepositPercent   *int      `json:"sauna_deposit_percent" validate:"omitempty,oneof=0 50"`
-		CounterIDs       *[]string `json:"counter_resource_ids" validate:"omitempty,max=1000,unique,dive,required,max=100"`
-		ReleaseBefore    *int      `json:"release_before_minutes" validate:"omitempty,min=0,max=1440"`
-		ExtraFromAge     *int      `json:"sauna_extra_from_age" validate:"omitempty,min=0,max=18"`
-		Minutes          *int      `json:"overtime_minutes" validate:"omitempty,min=1,max=1440"`
-		Rate             *int      `json:"overtime_kopecks" validate:"omitempty,min=0,max=100000000"`
-		WebHoldMinutes   *int      `json:"web_hold_minutes" validate:"omitempty,min=1,max=30"`
-		CashHoldMinutes  *int      `json:"cash_hold_minutes" validate:"omitempty,min=1,max=30"`
-		EntryLeadMinutes *int      `json:"entry_lead_minutes" validate:"omitempty,min=0,max=60"`
-		AdvanceDays      *int      `json:"advance_days" validate:"omitempty,min=1,max=31"`
-		MaxOrderSeats    *int      `json:"max_order_seats" validate:"omitempty,min=1,max=100"`
-		Version          int64     `json:"version" validate:"required,min=1"`
-		BaseGuests       *int      `json:"base_guests"`
-		MaxGuests        *int      `json:"max_guests"`
-		MinDuration      *int      `json:"min_duration_minutes"`
-		DurationStep     *int      `json:"duration_step_minutes"`
-		StartStep        *int      `json:"start_step_minutes"`
-		Buffer           *int      `json:"buffer_minutes"`
+		AgeSchedule      *[]AgeChange `json:"age_schedule" validate:"omitempty,max=32,dive"`
+		MaxMinors        *int         `json:"max_minors_per_adult" validate:"omitempty,min=0,max=1000"`
+		ChildFrom        *int         `json:"child_from_age" validate:"omitempty,min=1,max=17"`
+		FullFrom         *int         `json:"full_from_age" validate:"omitempty,min=2,max=18"`
+		DepositPercent   *int         `json:"sauna_deposit_percent" validate:"omitempty,oneof=0 50"`
+		CounterIDs       *[]string    `json:"counter_resource_ids" validate:"omitempty,max=1000,unique,dive,required,max=100"`
+		ReleaseBefore    *int         `json:"release_before_minutes" validate:"omitempty,min=0,max=1440"`
+		ExtraFromAge     *int         `json:"sauna_extra_from_age" validate:"omitempty,min=0,max=18"`
+		Minutes          *int         `json:"overtime_minutes" validate:"omitempty,min=1,max=1440"`
+		Rate             *int         `json:"overtime_kopecks" validate:"omitempty,min=0,max=100000000"`
+		WebHoldMinutes   *int         `json:"web_hold_minutes" validate:"omitempty,min=1,max=30"`
+		CashHoldMinutes  *int         `json:"cash_hold_minutes" validate:"omitempty,min=1,max=30"`
+		EntryLeadMinutes *int         `json:"entry_lead_minutes" validate:"omitempty,min=0,max=60"`
+		AdvanceDays      *int         `json:"advance_days" validate:"omitempty,min=1,max=31"`
+		MaxOrderSeats    *int         `json:"max_order_seats" validate:"omitempty,min=1,max=100"`
+		Version          int64        `json:"version" validate:"required,min=1"`
+		BaseGuests       *int         `json:"base_guests"`
+		MaxGuests        *int         `json:"max_guests"`
+		MinDuration      *int         `json:"min_duration_minutes"`
+		DurationStep     *int         `json:"duration_step_minutes"`
+		StartStep        *int         `json:"start_step_minutes"`
+		Buffer           *int         `json:"buffer_minutes"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	if in.BaseGuests == nil && in.MaxGuests == nil && in.MinDuration == nil && in.DurationStep == nil && in.StartStep == nil && in.Buffer == nil && in.WebHoldMinutes == nil && in.CashHoldMinutes == nil && in.EntryLeadMinutes == nil && in.AdvanceDays == nil && in.MaxOrderSeats == nil && in.Minutes == nil && in.Rate == nil && in.CounterIDs == nil && in.ReleaseBefore == nil && in.ExtraFromAge == nil && in.DepositPercent == nil && !in.present() {
+	if in.AgeSchedule == nil && in.MaxMinors == nil && in.ChildFrom == nil && in.FullFrom == nil && in.BaseGuests == nil && in.MaxGuests == nil && in.MinDuration == nil && in.DurationStep == nil && in.StartStep == nil && in.Buffer == nil && in.WebHoldMinutes == nil && in.CashHoldMinutes == nil && in.EntryLeadMinutes == nil && in.AdvanceDays == nil && in.MaxOrderSeats == nil && in.Minutes == nil && in.Rate == nil && in.CounterIDs == nil && in.ReleaseBefore == nil && in.ExtraFromAge == nil && in.DepositPercent == nil && !in.present() {
 		platform.Fail(w, platform.Bad("Не заданы изменения"))
 		return
 	}
@@ -118,6 +124,17 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	if d.Mode != "session" && (in.AgeSchedule != nil || in.MaxMinors != nil || in.ChildFrom != nil || in.FullFrom != nil) {
+		platform.Fail(w, platform.Bad("Настройка детского тарифа доступна для сеансов"))
+		return
+	}
+	if in.AgeSchedule != nil {
+		if err = validateAgeSchedule(*in.AgeSchedule, d.ServerTime); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		proposed.AgeSchedule = *in.AgeSchedule
+	}
 	if in.DepositPercent != nil {
 		if d.Mode != "sauna" && *in.DepositPercent != 0 {
 			platform.Fail(w, platform.Bad("Предоплата доступна только для саун"))
@@ -147,17 +164,36 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 	for _, field := range []struct {
 		value  *int
 		target *int
-	}{{in.ReleaseBefore, &proposed.ReleaseBefore}, {in.Minutes, &proposed.Minutes}, {in.Rate, &proposed.Rate}, {in.WebHoldMinutes, &proposed.WebHoldMinutes}, {in.CashHoldMinutes, &proposed.CashHoldMinutes}, {in.EntryLeadMinutes, &proposed.EntryLeadMinutes}, {in.AdvanceDays, &proposed.AdvanceDays}, {in.MaxOrderSeats, &proposed.MaxOrderSeats}, {in.BaseGuests, &proposed.BaseGuests}, {in.MaxGuests, &proposed.MaxGuests}, {in.MinDuration, &proposed.MinDurationMinutes}, {in.DurationStep, &proposed.DurationStepMinutes}, {in.StartStep, &proposed.StartStepMinutes}, {in.Buffer, &proposed.BufferMinutes}} {
+	}{{in.MaxMinors, &proposed.MaxMinors}, {in.ChildFrom, &proposed.ChildFrom}, {in.FullFrom, &proposed.FullFrom}, {in.ReleaseBefore, &proposed.ReleaseBefore}, {in.Minutes, &proposed.Minutes}, {in.Rate, &proposed.Rate}, {in.WebHoldMinutes, &proposed.WebHoldMinutes}, {in.CashHoldMinutes, &proposed.CashHoldMinutes}, {in.EntryLeadMinutes, &proposed.EntryLeadMinutes}, {in.AdvanceDays, &proposed.AdvanceDays}, {in.MaxOrderSeats, &proposed.MaxOrderSeats}, {in.BaseGuests, &proposed.BaseGuests}, {in.MaxGuests, &proposed.MaxGuests}, {in.MinDuration, &proposed.MinDurationMinutes}, {in.DurationStep, &proposed.DurationStepMinutes}, {in.StartStep, &proposed.StartStepMinutes}, {in.Buffer, &proposed.BufferMinutes}} {
 		if field.value != nil {
 			*field.target = *field.value
 		}
+	}
+	if err = proposed.AgePolicy.validate(); err != nil {
+		platform.Fail(w, err)
+		return
 	}
 	if err = validatePolicy(proposed); err != nil {
 		platform.Fail(w, err)
 		return
 	}
+	if d.Mode == "session" && proposed.MaxGuests < d.MaxGuests {
+		var exceeds bool
+		err = tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT FROM orders o WHERE o.department_id=$1
+ AND o.ends_at>clock_timestamp() AND o.status IN ('held','confirmed')
+ AND EXISTS(SELECT FROM allocations a WHERE a.order_id=o.id AND a.active)
+ GROUP BY o.starts_at HAVING sum(`+activeGuestsSQL+`)>$2)`, d.ID, proposed.MaxGuests).Scan(&exceeds)
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		if exceeds {
+			platform.Fail(w, platform.Conflict("existing_order_conflict", "Вместимость меньше числа гостей уже занятого сеанса"))
+			return
+		}
+	}
 	if proposed.BaseGuests != d.BaseGuests || proposed.MaxGuests != d.MaxGuests || proposed.MinDurationMinutes != d.MinDurationMinutes || proposed.DurationStepMinutes != d.DurationStepMinutes || proposed.StartStepMinutes != d.StartStepMinutes || proposed.BufferMinutes != d.BufferMinutes {
-		rows, err := tx.Query(r.Context(), "SELECT selection FROM orders WHERE department_id=$1 AND status IN ('held','confirmed') AND ends_at>clock_timestamp()", d.ID)
+		rows, err := tx.Query(r.Context(), "SELECT selection,quote->'age_policy' FROM orders o WHERE department_id=$1 AND status IN ('held','confirmed') AND ends_at>clock_timestamp() AND EXISTS(SELECT FROM allocations a WHERE a.order_id=o.id AND a.active)", d.ID)
 		if err != nil {
 			platform.Fail(w, err)
 			return
@@ -166,10 +202,16 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 		validation.Archived = false
 		for rows.Next() {
 			var sel Selection
-			if err = rows.Scan(&sel); err != nil {
+			var saved *AgePolicy
+			if err = rows.Scan(&sel, &saved); err != nil {
 				rows.Close()
 				platform.Fail(w, err)
 				return
+			}
+			validation.AgeSchedule = nil
+			validation.AgePolicy = AgePolicy{ChildFrom: 3, FullFrom: 8}
+			if saved != nil {
+				validation.AgePolicy = *saved
 			}
 			if proposed.BufferMinutes != d.BufferMinutes || ValidateSelection(validation, sel, sel.StartsAt, false) != nil {
 				rows.Close()
@@ -184,7 +226,7 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	_, err = tx.Exec(r.Context(), "UPDATE departments SET base_guests=$2,max_guests=$3,min_duration_minutes=$4,duration_step_minutes=$5,start_step_minutes=$6,buffer_minutes=$7,online_sales_enabled=$8,sales_paused_until=$9,sales_pause_reason=$10,web_hold_minutes=$11,cash_hold_minutes=$12,entry_lead_minutes=$13,advance_days=$14,max_order_seats=$15,overtime_minutes=$16,overtime_kopecks=$17,counter_resource_ids=$18,release_before_minutes=$19,sauna_extra_from_age=$20,sauna_deposit_percent=$21,policy_version=policy_version+1 WHERE id=$1", d.ID, proposed.BaseGuests, proposed.MaxGuests, proposed.MinDurationMinutes, proposed.DurationStepMinutes, proposed.StartStepMinutes, proposed.BufferMinutes, proposed.OnlineSalesEnabled, proposed.SalesPausedUntil, proposed.SalesPauseReason, proposed.WebHoldMinutes, proposed.CashHoldMinutes, proposed.EntryLeadMinutes, proposed.AdvanceDays, proposed.MaxOrderSeats, proposed.Minutes, proposed.Rate, proposed.CounterIDs, proposed.ReleaseBefore, proposed.ExtraFromAge, proposed.DepositPercent)
+	err = persistPolicy(r.Context(), tx, proposed)
 	if err != nil {
 		platform.Fail(w, err)
 		return
@@ -201,4 +243,9 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	op.AfterCommit = func() { s.invalidate(r.Context(), d.ID) }
 	op.Commit(w, r, 200, after)
+}
+
+func persistPolicy(ctx context.Context, tx pgx.Tx, proposed Department) error {
+	_, err := tx.Exec(ctx, "UPDATE departments SET base_guests=$2,max_guests=$3,min_duration_minutes=$4,duration_step_minutes=$5,start_step_minutes=$6,buffer_minutes=$7,online_sales_enabled=$8,sales_paused_until=$9,sales_pause_reason=$10,web_hold_minutes=$11,cash_hold_minutes=$12,entry_lead_minutes=$13,advance_days=$14,max_order_seats=$15,overtime_minutes=$16,overtime_kopecks=$17,counter_resource_ids=$18,release_before_minutes=$19,sauna_extra_from_age=$20,sauna_deposit_percent=$21,child_from_age=$22,full_from_age=$23,max_minors_per_adult=$24,age_schedule=$25,policy_version=policy_version+1 WHERE id=$1", proposed.ID, proposed.BaseGuests, proposed.MaxGuests, proposed.MinDurationMinutes, proposed.DurationStepMinutes, proposed.StartStepMinutes, proposed.BufferMinutes, proposed.OnlineSalesEnabled, proposed.SalesPausedUntil, proposed.SalesPauseReason, proposed.WebHoldMinutes, proposed.CashHoldMinutes, proposed.EntryLeadMinutes, proposed.AdvanceDays, proposed.MaxOrderSeats, proposed.Minutes, proposed.Rate, proposed.CounterIDs, proposed.ReleaseBefore, proposed.ExtraFromAge, proposed.DepositPercent, proposed.ChildFrom, proposed.FullFrom, proposed.MaxMinors, proposed.AgeSchedule)
+	return err
 }

@@ -92,7 +92,7 @@ func AdminOnly(c Config) func(http.Handler) http.Handler {
 				Fail(w, e)
 				return
 			}
-			if !checkOperation(w, r, a) {
+			if !CheckOperation(w, r, a) {
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), adminKey{}, a)))

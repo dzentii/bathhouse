@@ -13,6 +13,7 @@ func salesEnabled(d Department, now time.Time) bool {
 	return d.OnlineSalesEnabled || d.SalesPausedUntil != nil && !now.Before(*d.SalesPausedUntil)
 }
 func salesView(d Department, now time.Time) Department {
+	d.AdmissionPolicy = d.rulesAt(now)
 	if salesEnabled(d, now) {
 		d.OnlineSalesEnabled = true
 		d.SalesPausedUntil = nil

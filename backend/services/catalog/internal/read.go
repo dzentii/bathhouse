@@ -260,3 +260,24 @@ func (s *Service) walkinDepartment(w http.ResponseWriter, r *http.Request) {
 	}
 	platform.JSON(w, 200, d)
 }
+
+func (s *Service) bathSales(w http.ResponseWriter, r *http.Request) {
+	id, err := bathID(r)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	var out platform.BathSales
+	err = s.DB.QueryRow(r.Context(), `SELECT b.id,b.active,b.version,coalesce((
+ SELECT jsonb_agg(jsonb_build_object('department_id',d.id,'name',d.name,'mode',d.mode,'active',d.active,'sync_status',d.sync_status,'version',d.version) ORDER BY d.id)
+ FROM departments d WHERE d.bath_id=b.id AND ($2='' OR d.id=$2)), '[]'::jsonb)
+ FROM baths b WHERE b.id=$1`, id, r.URL.Query().Get("department_id")).Scan(&out.ID, &out.Active, &out.Version, &out.Items)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = platform.Err(404, "not_found", "Баня не найдена")
+	}
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	platform.JSON(w, 200, out)
+}

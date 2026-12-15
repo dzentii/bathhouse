@@ -116,24 +116,24 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 		if e != nil {
 			return q, e
 		}
-		adults, children, free := 0, 0, 0
-		for _, g := range s.Guests {
-			switch {
-			case g.Age >= 8:
-				adults += g.Count
-			case g.Age >= 3:
-				children += g.Count
-			default:
-				free += g.Count
-			}
+		ages := d.rulesAt(s.StartsAt).AgePolicy.effective()
+		q.Ages = &ages
+		q.Groups, e = admissionGroups(s, ages, r)
+		if e != nil {
+			return Quote{}, e
 		}
-		add("Билет с отдельным местом", r, 60, adults, r.Adult)
-		add("Ребёнок 3–7 лет без места", r, 60, children, r.Child)
-		add("Ребёнок до 3 лет без места", r, 60, free, 0)
+		c := ages.count(s.Guests)
+		child, free := ages.labels()
+		add("Билет с отдельным местом", r, 60, c.full, r.Adult)
+		add(child+" без места", r, 60, c.child, r.Child)
+		add(free+" без места", r, 60, c.free, 0)
 	}
 	q.Amount = (numerator + 30) / 60
 	if q.Amount <= 0 {
 		return q, platform.Conflict("tariff_unavailable", "Цена заказа должна быть положительной")
+	}
+	if d.Mode == "sauna" && d.DepositPercent == 50 && q.Amount > 1 {
+		q.Deposit = (q.Amount + 1) / 2
 	}
 	q.PriceHash = platform.Hash(string(bytesJSON(q)))
 	return q, nil

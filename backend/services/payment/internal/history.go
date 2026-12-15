@@ -24,12 +24,14 @@ func (s *Service) attempts(ctx context.Context, id string, limit, offset int) ([
 		if err != nil {
 			return nil, err
 		}
+		a.FormURL = ""
 		items = append(items, a)
 	}
 	return items, rows.Err()
 }
 func (s *Service) listAttempts(w http.ResponseWriter, r *http.Request, admin bool) {
 	id := chi.URLParam(r, "orderID")
+	provider := ""
 	if admin {
 		parsed, err := uuid.Parse(id)
 		if err != nil {
@@ -48,6 +50,10 @@ func (s *Service) listAttempts(w http.ResponseWriter, r *http.Request, admin boo
 			return
 		}
 		id = order.ID
+		provider = "mock"
+		if account, ok := s.Accounts[order.Bath]; ok {
+			provider = account.Mode
+		}
 	}
 	limit, offset, err := platform.Page(r)
 	if err != nil {
@@ -59,7 +65,11 @@ func (s *Service) listAttempts(w http.ResponseWriter, r *http.Request, admin boo
 		platform.Fail(w, err)
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset, "test_mode": true})
+	response := map[string]any{"items": items, "limit": limit, "offset": offset, "test_mode": true}
+	if !admin {
+		response["provider"] = provider
+	}
+	platform.JSON(w, 200, response)
 }
 
 func (s *Service) checkOrderBath(ctx context.Context, id string) error {
@@ -117,6 +127,7 @@ func (s *Service) internalHistory(w http.ResponseWriter, r *http.Request) {
 			platform.Fail(w, err)
 			return
 		}
+		a.FormURL = ""
 		items = append(items, a)
 	}
 	if err = rows.Err(); err != nil {

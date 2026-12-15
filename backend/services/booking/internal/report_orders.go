@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"time"
@@ -10,16 +11,17 @@ import (
 )
 
 type reportOrder struct {
-	TestTender   string    `json:"test_tender,omitempty"`
-	ID           string    `json:"order_id"`
-	BathID       int32     `json:"bath_id"`
-	DepartmentID string    `json:"department_id"`
-	StartsAt     time.Time `json:"starts_at"`
-	EndsAt       time.Time `json:"ends_at"`
-	Source       string    `json:"booking_source"`
-	Status       string    `json:"status"`
-	QuotedAmount int64     `json:"quoted_kopecks"`
-	TestPaid     int64     `json:"test_paid_kopecks"`
+	Attendance   json.RawMessage `json:"attendance,omitempty"`
+	TestTender   string          `json:"test_tender,omitempty"`
+	ID           string          `json:"order_id"`
+	BathID       int32           `json:"bath_id"`
+	DepartmentID string          `json:"department_id"`
+	StartsAt     time.Time       `json:"starts_at"`
+	EndsAt       time.Time       `json:"ends_at"`
+	Source       string          `json:"booking_source"`
+	Status       string          `json:"status"`
+	QuotedAmount int64           `json:"quoted_kopecks"`
+	TestPaid     int64           `json:"test_paid_kopecks"`
 }
 
 type reportOrderCursor struct {
@@ -28,11 +30,13 @@ type reportOrderCursor struct {
 }
 
 const reportOrderDetailsQuery = `WITH ` + reportDepartments + `, ` + reportOrders + `
-SELECT id::text,bath_id,department_id,starts_at,ends_at,booking_source,report_status,amount_kopecks,test_paid,test_tender
-FROM report_orders
+ ,page AS MATERIALIZED (SELECT * FROM report_orders
 WHERE ($7='' OR report_status=$7) AND ($8='' OR booking_source=$8)
   AND ($9::timestamptz IS NULL OR (starts_at,id)>($9,$10::uuid))
-ORDER BY starts_at,id LIMIT $11`
+ORDER BY starts_at,id LIMIT $11)
+ SELECT p.id::text,p.bath_id,p.department_id,p.starts_at,p.ends_at,p.booking_source,p.report_status,p.amount_kopecks,p.test_paid,p.test_tender,
+ CASE WHEN ` + eligibleTicketSQL + ` THEN ` + attendanceSQL + ` END
+ FROM page p JOIN orders o ON o.id=p.id ORDER BY p.starts_at,p.id`
 
 func (s *Service) reportOrderDetails(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
@@ -93,7 +97,7 @@ func (s *Service) reportOrderDetails(w http.ResponseWriter, r *http.Request) {
 	items := make([]reportOrder, 0, limit+1)
 	for rows.Next() {
 		var o reportOrder
-		if err = rows.Scan(&o.ID, &o.BathID, &o.DepartmentID, &o.StartsAt, &o.EndsAt, &o.Source, &o.Status, &o.QuotedAmount, &o.TestPaid, &o.TestTender); err != nil {
+		if err = rows.Scan(&o.ID, &o.BathID, &o.DepartmentID, &o.StartsAt, &o.EndsAt, &o.Source, &o.Status, &o.QuotedAmount, &o.TestPaid, &o.TestTender, &o.Attendance); err != nil {
 			platform.Fail(w, err)
 			return
 		}

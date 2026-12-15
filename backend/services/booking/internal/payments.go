@@ -14,6 +14,7 @@ import (
 )
 
 type PaymentAttempt struct {
+	Part      string    `json:"part,omitempty"`
 	ID        string    `json:"id"`
 	OrderID   string    `json:"order_id"`
 	Amount    int64     `json:"amount_kopecks"`
@@ -105,7 +106,9 @@ func (s *Service) paymentSummaries(r *http.Request, orders []Order) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
-	rows, err := tx.Query(r.Context(), "SELECT "+orderColumns+" FROM orders WHERE id=ANY($1::uuid[])", ids)
+	// A draft may have moved to another bath since the initial ID lookup.
+	actor := platform.CurrentAdmin(r.Context())
+	rows, err := tx.Query(r.Context(), "SELECT "+orderColumns+" FROM orders WHERE id=ANY($1::uuid[]) AND (NOT $2::boolean OR department_id IN (SELECT id FROM departments WHERE bath_id=ANY($3::integer[])))", ids, actor.RestrictedBaths(), actor.BathIDs)
 	if err != nil {
 		return err
 	}
@@ -189,7 +192,10 @@ func (s *Service) paymentSummaries(r *http.Request, orders []Order) error {
 		}
 		if o.Status == "confirmed" {
 			summary.Status = "accepted"
-			summary.Paid = o.Amount
+			summary.Paid = o.received()
+			if o.due() > 0 {
+				summary.Status = "partially_paid"
+			}
 		}
 		o.Payment = summary
 	}

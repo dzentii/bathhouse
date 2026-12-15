@@ -23,7 +23,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 		if err := json.Unmarshal(e.Data, &v); err != nil {
 			return err
 		}
-		_ = s.Redis.Del(ctx, "booking:config:v5:"+v.DepartmentID).Err()
+		_ = s.Redis.Del(ctx, "booking:config:v7:"+v.DepartmentID).Err()
 		return nil
 	}
 	if e.Type != "payment.result" {
@@ -63,7 +63,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	var decision platform.PaymentProcessed
 	decision.PaymentID = result.PaymentID
 	decision.OrderID = result.OrderID
-	err = tx.QueryRow(ctx, "SELECT status,reason FROM payment_decisions WHERE payment_id=$1", result.PaymentID).Scan(&decision.Status, &decision.Reason)
+	err = tx.QueryRow(ctx, "SELECT status,reason FROM payment_decisions WHERE payment_id=$1 AND order_id=$2", result.PaymentID, result.OrderID).Scan(&decision.Status, &decision.Reason)
 	if err == nil {
 		if err = platform.Emit(ctx, tx, "booking.payment_processed", o.ID, decision); err != nil {
 			return err
@@ -84,37 +84,77 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	if err != nil {
 		return err
 	}
+	paidAt := e.OccurredAt
+	if result.DepositedAt != nil && !result.DepositedAt.After(e.OccurredAt) && !result.DepositedAt.Before(o.CreatedAt) {
+		paidAt = *result.DepositedAt
+	}
+	if result.Part == "" {
+		result.Part = "full"
+	}
+	expected := o.Amount
+	switch result.Part {
+	case "full":
+	case "deposit":
+		expected = o.Quote.Deposit
+	case "balance":
+		expected = o.due()
+	default:
+		return errors.New("invalid payment part")
+	}
+	balance := result.Part == "balance"
+	validDeposit := false
+	if balance && expected > 0 {
+		if err = tx.QueryRow(ctx, `SELECT `+ledgerMatches+` FROM orders o WHERE id=$1`, o.ID).Scan(&validDeposit); err != nil {
+			return err
+		}
+	}
 	decision.Status = "rejected"
 	switch {
 	case o.StaffActorID != nil:
 		decision.Reason = "staff_order"
-	case o.Status != "held":
+	case balance && (!validDeposit || o.Status != "confirmed" || expected <= 0 || !now.Before(o.Selection.StartsAt) || paidAt.IsZero() || !paidAt.Before(o.Selection.StartsAt)):
+		decision.Reason = "balance_unavailable"
+	case !balance && o.Status != "held":
 		decision.Reason = "order_" + o.Status
-	case o.ExpiresAt == nil || !now.Before(o.holdDeadline()) || (o.ProcessingUntil != nil && (e.OccurredAt.IsZero() || !e.OccurredAt.Before(*o.ExpiresAt))):
+	case !balance && (o.ExpiresAt == nil || !now.Before(o.holdDeadline()) || (o.ProcessingUntil != nil && (paidAt.IsZero() || !paidAt.Before(*o.ExpiresAt)))):
 		decision.Reason = "hold_expired"
 		if err = expireDepartment(ctx, tx, o.DepartmentID); err != nil {
 			return err
 		}
-	case result.Currency != "RUB" || result.Amount != o.Amount:
+	case result.Currency != "RUB" || expected <= 0 || result.Amount != expected:
 		decision.Reason = "amount_mismatch"
 	case result.Outcome == "declined":
 		decision.Status = "declined"
 		decision.Reason = "test_declined"
 	default:
 		decision.Status = "accepted"
-		ticket := capability(o.ID, s.Config.TicketKey, "ticket")
-		_, err = tx.Exec(ctx, "UPDATE orders SET version=version+1,status='confirmed',confirmed_at=clock_timestamp(),ticket_hash=$2,ticket_expires_at=ends_at+interval '30 days',access_expires_at=ends_at+interval '30 days',contact_purge_at=ends_at+interval '30 days' WHERE id=$1", o.ID, platform.Hash(ticket))
-		if err != nil {
-			return err
-		}
-		if err = emitOrder(ctx, tx, "order.confirmed", o.ID, map[string]string{"order_id": o.ID, "payment_id": result.PaymentID}); err != nil {
-			return err
+		if result.Part == "deposit" {
+			_, err = tx.Exec(ctx, `UPDATE orders SET version=version+1,status='confirmed',confirmed_at=clock_timestamp(),deposit_paid_kopecks=$2,
+ access_expires_at=ends_at+interval '30 days',contact_purge_at=ends_at+interval '30 days' WHERE id=$1`, o.ID, expected)
+			if err != nil {
+				return err
+			}
+		} else {
+			ticket := capability(o.ID, s.Config.TicketKey, "ticket")
+			_, err = tx.Exec(ctx, `UPDATE orders SET version=version+1,status='confirmed',confirmed_at=coalesce(confirmed_at,clock_timestamp()),
+ balance_paid_at=CASE WHEN deposit_paid_kopecks>0 THEN clock_timestamp() END,
+ ticket_hash=$2,ticket_expires_at=ends_at+interval '30 days',access_expires_at=ends_at+interval '30 days',contact_purge_at=ends_at+interval '30 days' WHERE id=$1`, o.ID, platform.Hash(ticket))
+			if err != nil {
+				return err
+			}
+			if err = emitOrder(ctx, tx, "order.confirmed", o.ID, map[string]string{"order_id": o.ID, "payment_id": result.PaymentID}); err != nil {
+				return err
+			}
 		}
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO payment_decisions(payment_id,order_id,status,reason) VALUES($1,$2,$3,$4)", result.PaymentID, o.ID, decision.Status, decision.Reason); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO payment_decisions(payment_id,order_id,status,reason,part,amount_kopecks) VALUES($1,$2,$3,$4,$5,$6)", result.PaymentID, o.ID, decision.Status, decision.Reason, result.Part, result.Amount); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO order_history(order_id,action,details) VALUES($1,$2,$3)", o.ID, "payment."+decision.Status, bytesJSON(decision)); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO order_history(order_id,action,details) VALUES($1,$2,$3)", o.ID, "payment."+decision.Status, bytesJSON(struct {
+		platform.PaymentProcessed
+		Part   string `json:"part"`
+		Amount int64  `json:"amount_kopecks"`
+	}{decision, result.Part, result.Amount})); err != nil {
 		return err
 	}
 	if err = platform.Emit(ctx, tx, "booking.payment_processed", o.ID, decision); err != nil {

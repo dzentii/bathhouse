@@ -18,3 +18,13 @@ func TestAuditStateContainsOnlyPermissions(t *testing.T) {
 	require.Nil(t, nullableUUID(""))
 	require.Equal(t, "id", nullableUUID("id"))
 }
+
+func TestTemporaryAudit(t *testing.T) {
+	var none *temporaryAccess
+	grant := &temporaryAccess{Baths: []int32{3}}
+	require.False(t, none.equal(grant))
+	require.True(t, none.equal(nil))
+	require.True(t, grant.equal(&temporaryAccess{Baths: []int32{3}}))
+	require.False(t, grant.equal(&temporaryAccess{Baths: []int32{4}}))
+	require.Equal(t, grant, auditState(Employee{Temporary: grant})["temporary_access"])
+}

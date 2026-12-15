@@ -21,12 +21,19 @@ type Event struct {
 	OccurredAt  time.Time       `json:"occurred_at"`
 	Data        json.RawMessage `json:"data"`
 }
-type PaymentResult struct {
+type WebRefund struct {
 	PaymentID string `json:"payment_id"`
 	OrderID   string `json:"order_id"`
-	Amount    int64  `json:"amount_kopecks"`
-	Currency  string `json:"currency"`
-	Outcome   string `json:"outcome"`
+	Total     int64  `json:"total_kopecks"`
+}
+type PaymentResult struct {
+	Part        string     `json:"part,omitempty"`
+	DepositedAt *time.Time `json:"deposited_at,omitempty"`
+	PaymentID   string     `json:"payment_id"`
+	OrderID     string     `json:"order_id"`
+	Amount      int64      `json:"amount_kopecks"`
+	Currency    string     `json:"currency"`
+	Outcome     string     `json:"outcome"`
 }
 type PaymentProcessed struct {
 	PaymentID string `json:"payment_id"`

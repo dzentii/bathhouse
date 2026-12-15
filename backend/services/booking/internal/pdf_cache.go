@@ -3,6 +3,7 @@ package booking
 import (
 	"container/list"
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -65,7 +66,7 @@ func (s *Service) cachedPDF(ctx context.Context, t Ticket) ([]byte, error) {
 	}
 	s.pdfOnce.Do(func() { s.pdfs = newPDFCache(s.Config.PDFCacheMiB, s.Config.PDFMaxConcurrent) })
 	cache := s.pdfs
-	cacheKey := t.OrderID + string(bytesJSON(t.Returned))
+	cacheKey := t.OrderID + ":" + strconv.Itoa(t.Generation) + ":" + string(bytesJSON(t.Returned)) + ":" + money(t.Refunded)
 	if data := cache.get(cacheKey, time.Now()); data != nil {
 		return data, nil
 	}

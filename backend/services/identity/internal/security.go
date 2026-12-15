@@ -25,7 +25,14 @@ func (s *Service) employeeCard(w http.ResponseWriter, r *http.Request) {
 	platform.JSON(w, 200, e)
 }
 func auditState(e Employee) map[string]any {
-	return map[string]any{"role": e.Role, "active": e.Active, "version": e.Version, "bath_ids": e.BathIDs}
+	state := map[string]any{"role": e.Role, "active": e.Active, "version": e.Version, "bath_ids": e.BathIDs}
+	if e.ResetUntil != nil {
+		state["password_reset_until"] = e.ResetUntil
+	}
+	if e.Temporary != nil {
+		state["temporary_access"] = e.Temporary
+	}
+	return state
 }
 func employeeAuditDetails(ctx context.Context, tx pgx.Tx, actor, id, action string, before, after any) error {
 	var b, a []byte
@@ -45,8 +52,14 @@ func employeeAuditDetails(ctx context.Context, tx pgx.Tx, actor, id, action stri
 	_, err = tx.Exec(ctx, "INSERT INTO employee_audit(actor_id,employee_id,action,before_value,after_value) VALUES($1,$2,$3,$4,$5)", actor, id, action, b, a)
 	return err
 }
-func auditEmployeePatch(ctx context.Context, tx pgx.Tx, actor string, before, after Employee, passwordReset, accessChanged bool) error {
+func auditEmployeePatch(ctx context.Context, tx pgx.Tx, actor string, before, after Employee, passwordReset, accessChanged, revoke bool) error {
 	actions := []string{}
+	if revoke {
+		actions = append(actions, "employee.sessions_revoked")
+	}
+	if !before.Temporary.equal(after.Temporary) {
+		actions = append(actions, "employee.temporary_access_changed")
+	}
 	if before.Role != after.Role {
 		actions = append(actions, "employee.role_changed")
 	}

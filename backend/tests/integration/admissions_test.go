@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/url"
@@ -72,6 +73,16 @@ func TestIndividualAdmission(t *testing.T) {
 	token := session.Token
 	s.call("GET", base, token, "", nil, 403, nil)
 	const visit = "/api/v1/admin/tickets/visit"
+	scope := map[string]any{"code": ticket.Code, "bath_id": d.BathID, "department_id": "wrong-department"}
+	s.call("POST", "/api/v1/admin/tickets/verify", token, "", scope, 404, nil)
+	scope["action"] = "enter"
+	s.call("POST", visit, token, "", scope, 404, nil)
+	delete(scope, "action")
+	scope["department_id"] = d.ID
+	scope["bath_id"] = d.BathID + 1
+	s.call("POST", "/api/v1/admin/tickets/verify", token, "", scope, 404, nil)
+	scope["bath_id"] = d.BathID
+	s.call("POST", "/api/v1/admin/tickets/verify", token, "", scope, 200, nil)
 	state := func(code, want string) {
 		var v struct {
 			State string `json:"admission_state"`
@@ -106,6 +117,38 @@ func TestIndividualAdmission(t *testing.T) {
 	require.NoError(t, b.err)
 	require.ElementsMatch(t, []int{200, 409}, []int{a.status, b.status})
 	state(first, "inside")
+	var current struct {
+		Items []struct {
+			Revision string `json:"visit_revision"`
+		}
+	}
+	s.call("GET", "/api/v1/admin/visits?department_id="+d.ID+"&status=inside", token, "", nil, 200, &current)
+	require.Len(t, current.Items, 1)
+	correct := "/api/v1/admin/orders/" + o.ID + "/visit-correction"
+	in := map[string]any{"action": "undo_enter", "visit_revision": current.Items[0].Revision, "bath_id": d.BathID, "department_id": d.ID, "seat_index": 1, "reason": "Ошибочно отсканирован билет"}
+	s.call("POST", correct, token, "", in, 403, nil)
+	in["reason"] = "   "
+	s.call("POST", correct, s.admin, "", in, 400, nil)
+	in["reason"] = "Ошибочно отсканирован билет"
+	in["seat_index"] = 2
+	s.call("POST", correct, s.admin, "", in, 404, nil)
+	in["seat_index"] = 1
+	for range 2 {
+		go func() {
+			code, _, err := s.raw("POST", correct, s.admin, uuid.NewString(), in)
+			results <- result{code, err}
+		}()
+	}
+	a, b = <-results, <-results
+	require.NoError(t, a.err)
+	require.NoError(t, b.err)
+	require.ElementsMatch(t, []int{200, 404}, []int{a.status, b.status})
+	state(first, "available")
+	s.call("POST", visit, token, "", scan, 200, nil)
+	s.call("POST", correct, s.admin, "", in, 409, nil)
+	var audited int
+	require.NoError(t, s.db.QueryRow(context.Background(), "SELECT count(*) FROM audit WHERE entity_id=$1 AND action='visit.undo_enter' AND after_value->'before'->>'entered_by' IS NOT NULL", o.ID).Scan(&audited))
+	require.Equal(t, 1, audited)
 	state(ticket.Code, "other_pass_used")
 	scan["code"] = ticket.Code
 	s.call("POST", visit, token, "", scan, 409, nil)
@@ -158,12 +201,27 @@ func TestWalkinChildAndOvertime(t *testing.T) {
 	require.NoError(t, err)
 	scan["action"] = "exit"
 	var v struct {
-		Fee  int64 `json:"overtime_kopecks"`
-		Paid bool  `json:"overtime_paid"`
+		Revision string `json:"visit_revision"`
+		Fee      int64  `json:"overtime_kopecks"`
+		Paid     bool   `json:"overtime_paid"`
 	}
 	s.call("POST", visit, s.admin, "", scan, 200, &v)
 	require.EqualValues(t, 35000, v.Fee)
 	require.False(t, v.Paid)
+	correct := "/api/v1/admin/orders/" + o.ID + "/visit-correction"
+	fix := map[string]any{"action": "undo_exit", "visit_revision": v.Revision, "bath_id": d.BathID, "department_id": info.ID, "seat_index": 0, "reason": "Выход отмечен по ошибке"}
+	setup["version"], setup["capacity"] = 2, 2
+	s.call("PUT", path, s.admin, "", setup, 200, nil)
+	s.call("POST", correct, s.admin, "", fix, 409, nil)
+	setup["version"], setup["capacity"] = 3, 3
+	s.call("PUT", path, s.admin, "", setup, 200, nil)
+	correctionKey := uuid.NewString()
+	s.call("POST", correct, s.admin, correctionKey, fix, 200, nil)
+	s.call("GET", public, "", "", nil, 200, &availability)
+	require.Zero(t, availability.Available)
+	s.call("POST", visit, s.admin, "", scan, 200, &v)
+	s.call("POST", correct, s.admin, correctionKey, fix, 200, nil)
+	s.call("POST", correct, s.admin, "", fix, 409, nil)
 	pay := "/api/v1/admin/orders/" + o.ID + "/overtime"
 	body := map[string]any{"shift_id": shift.ID, "test_tender": "card", "expected_amount_kopecks": 100}
 	s.call("POST", pay, s.admin, "", body, 409, nil)
@@ -171,11 +229,16 @@ func TestWalkinChildAndOvertime(t *testing.T) {
 	key := uuid.NewString()
 	s.call("POST", pay, s.admin, key, body, 200, &v)
 	require.True(t, v.Paid)
+	fix["visit_revision"] = v.Revision
+	s.call("POST", correct, s.admin, "", fix, 409, nil)
 	s.call("POST", pay, s.admin, key, body, 200, nil)
 	s.call("POST", pay, s.admin, "", body, 409, nil)
 	s.call("GET", shifts+"/"+shift.ID, s.admin, "", nil, 200, &shift)
 	require.EqualValues(t, 52000, shift.Expected)
 	require.EqualValues(t, 35000, shift.Card)
+	require.EqualValues(t, 35000, shift.CardOvertime)
+	require.EqualValues(t, 52000, shift.CashSales)
+	require.Zero(t, shift.CardSales)
 	s.call("GET", shifts+"/"+shift.ID+"/sales", s.admin, "", nil, 200, nil)
 	s.call("POST", shifts+"/"+shift.ID+"/close", s.admin, "", map[string]any{"version": shift.Version, "actual_kopecks": shift.Expected}, 200, nil)
 	s.call("GET", public, "", "", nil, 200, &availability)
@@ -221,6 +284,16 @@ func TestCheckoutGraceAndRefund(t *testing.T) {
 	s.call("GET", path, c.Token, "", nil, 200, &o)
 	ticket, err := url.Parse(o.TicketURL)
 	require.NoError(t, err)
+	var oldPDF []byte
+	s.call("GET", ticket.Path+"/pdf", "", "", nil, 200, &oldPDF)
+	var original struct {
+		Code  string `json:"verification_code"`
+		Seats []struct {
+			Code string `json:"verification_code"`
+		} `json:"seat_passes"`
+	}
+	s.call("GET", ticket.Path, "", "", nil, 200, &original)
+	require.Len(t, original.Seats, 2)
 	base := "/api/v1/admin/orders/" + o.ID + "/refund"
 	for _, i := range []int{1, 2} {
 		body := map[string]any{"version": o.Version, "seat_indices": []int{i}}
@@ -229,6 +302,10 @@ func TestCheckoutGraceAndRefund(t *testing.T) {
 		}
 		s.call("POST", base+"-preview", s.admin, "", body, 200, &preview)
 		require.Positive(t, preview.Amount)
+		body["reason"] = "staff_error"
+		body["expected_amount_kopecks"] = preview.Amount
+		s.call("POST", base, s.admin, "", body, 400, nil)
+		body["comment"] = "  Ошибка в числе гостей  "
 		body["expected_amount_kopecks"] = preview.Amount + 1
 		s.call("POST", base, s.admin, "", body, 409, nil)
 		body["expected_amount_kopecks"] = preview.Amount
@@ -238,13 +315,45 @@ func TestCheckoutGraceAndRefund(t *testing.T) {
 		s.call("POST", base, s.admin, "", body, 409, nil)
 		if i == 1 {
 			var current struct {
-				Seats []any `json:"seat_passes"`
+				Seats    []any `json:"seat_passes"`
+				Refunded int64 `json:"refunded_kopecks"`
 			}
 			s.call("GET", ticket.Path, "", "", nil, 200, &current)
 			require.Len(t, current.Seats, 1)
+			require.Equal(t, preview.Amount, current.Refunded)
+			var pdf []byte
+			s.call("GET", ticket.Path+"/pdf", "", "", nil, 200, &pdf)
+			require.True(t, len(pdf) > 0 && !bytes.Equal(oldPDF, pdf))
+			for code, status := range map[string]int{original.Code: 404, original.Seats[0].Code: 404, original.Seats[1].Code: 200} {
+				s.call("POST", "/api/v1/admin/tickets/verify", s.admin, "", map[string]string{"code": code}, status, nil)
+			}
 		}
 	}
 	s.call("GET", ticket.Path, "", "", nil, 404, nil)
+	s.call("GET", ticket.Path+"/pdf", "", "", nil, 404, nil)
+	zone, e := time.LoadLocation("Asia/Yekaterinburg")
+	require.NoError(t, e)
+	date := s.now.In(zone).Format(time.DateOnly)
+	report := "/api/v1/admin/reports/refunds?from=" + date + "&to=" + s.now.In(zone).AddDate(0, 0, 1).Format(time.DateOnly) + "&order_id=" + o.ID
+	var ledger struct {
+		Items  []struct{ Reason, Comment string }
+		Count  int
+		Amount int64 `json:"refund_kopecks"`
+	}
+	s.call("GET", report+"&limit=1", s.admin, "", nil, 200, &ledger)
+	require.Equal(t, 2, ledger.Count)
+	require.Len(t, ledger.Items, 1)
+	require.Equal(t, h.Order.Amount, ledger.Amount)
+	require.Equal(t, "staff_error", ledger.Items[0].Reason)
+	require.Equal(t, "Ошибка в числе гостей", ledger.Items[0].Comment)
+	s.call("GET", report+"&offset=2", s.admin, "", nil, 200, &ledger)
+	require.Empty(t, ledger.Items)
+	require.Equal(t, 2, ledger.Count)
+	var settlement struct {
+		Enabled bool `json:"refund_enabled"`
+	}
+	s.call("GET", "/api/v1/admin/orders/"+o.ID+"/settlement", s.admin, "", nil, 200, &settlement)
+	require.False(t, settlement.Enabled)
 	c = s.create(sel)
 	h = s.hold(c)
 	_, err = s.db.Exec(context.Background(), "UPDATE orders SET held_at=clock_timestamp()-interval '610 seconds',pay_until=clock_timestamp()-interval '10 seconds',expires_at=clock_timestamp()+interval '50 seconds' WHERE id=$1", c.Order.ID)

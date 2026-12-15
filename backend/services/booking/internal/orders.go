@@ -232,7 +232,7 @@ func (s *Service) hold(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	if e = requireAvailable(r.Context(), tx, d, o.Selection); e != nil {
+	if e = s.requireAvailable(r.Context(), tx, d, o.Selection); e != nil {
 		platform.Fail(w, e)
 		return
 	}
@@ -326,7 +326,7 @@ func (s *Service) paymentContext(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"id": o.ID, "status": o.Status, "amount_kopecks": o.Amount, "currency": "RUB", "price_hash": o.Quote.PriceHash, "expires_at": o.ExpiresAt})
+	platform.JSON(w, 200, map[string]any{"id": o.ID, "status": o.Status, "amount_kopecks": o.Amount, "currency": "RUB", "price_hash": o.Quote.PriceHash, "expires_at": o.ExpiresAt, "bath_id": o.Quote.BathID, "lines": o.Quote.Lines, "deposit_kopecks": o.Quote.Deposit, "balance_due_kopecks": o.BalanceDue, "starts_at": o.Selection.StartsAt})
 }
 func (s *Service) ticket(w http.ResponseWriter, r *http.Request) {
 	ticket, err := s.loadTicket(r.Context(), chi.URLParam(r, "token"))

@@ -139,8 +139,9 @@ func TestOperationalAdministration(t *testing.T) {
 	s.call("GET", adminPath+"/occupancy?from=invalid&until=invalid", s.admin, "", nil, 400, nil)
 	type searchResult struct {
 		Items []struct {
-			ID    string         `json:"id"`
-			Buyer map[string]any `json:"buyer"`
+			ID        string         `json:"id"`
+			Buyer     map[string]any `json:"buyer"`
+			TicketURL string         `json:"ticket_url"`
 		} `json:"items"`
 	}
 	var found searchResult
@@ -149,6 +150,22 @@ func TestOperationalAdministration(t *testing.T) {
 	s.call("POST", "/api/v1/admin/orders/search", s.admin, key, searchBody, 200, &found)
 	require.Len(t, found.Items, 1)
 	require.Equal(t, c.Order.ID, found.Items[0].ID)
+	require.Empty(t, found.Items[0].Buyer)
+	require.Empty(t, found.Items[0].TicketURL)
+	var list searchResult
+	s.call("GET", "/api/v1/admin/orders?department_id="+dep.ID, s.admin, "", nil, 200, &list)
+	require.NotEmpty(t, list.Items)
+	for _, item := range list.Items {
+		require.Empty(t, item.Buyer)
+		require.Empty(t, item.TicketURL)
+	}
+	var card struct {
+		Buyer     struct{ Phone string }
+		TicketURL string `json:"ticket_url"`
+	}
+	s.call("GET", "/api/v1/admin/orders/"+c.Order.ID, s.admin, "", nil, 200, &card)
+	require.Equal(t, "+79991234567", card.Buyer.Phone)
+	require.NotEmpty(t, card.TicketURL)
 	s.call("POST", "/api/v1/admin/orders/search", s.admin, key, searchBody, 200, &found)
 	var receipts int
 	require.NoError(t, s.db.QueryRow(context.Background(), "SELECT count(*) FROM api_requests WHERE key_hash=$1", platform.Hash(key)).Scan(&receipts))
@@ -249,7 +266,13 @@ func TestOperationalAdministration(t *testing.T) {
 	var ownerSession struct {
 		Token string `json:"access_token"`
 	}
-	s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": username, "password": resetPassword}, 201, &ownerSession)
+	s.call("GET", "/api/v1/admin/me", session.Token, "", nil, 401, nil)
+	s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": username, "password": resetPassword}, 403, nil)
+	s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": username, "password": resetPassword, "new_password": resetPassword}, 400, nil)
+	personal := uuid.NewString()
+	s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": username, "password": resetPassword, "new_password": personal}, 201, &ownerSession)
+	s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": username, "password": resetPassword}, 401, nil)
+	s.call("GET", "/api/v1/admin/employees/"+e.ID, s.admin, "", nil, 200, &e)
 	for _, alias := range []string{e.ID, strings.ToUpper(e.ID), "urn:uuid:" + e.ID, strings.ReplaceAll(e.ID, "-", "")} {
 		s.call("PATCH", "/api/v1/admin/employees/"+alias, ownerSession.Token, "", map[string]any{"version": e.Version, "password": resetPassword}, 400, nil)
 	}
@@ -273,6 +296,8 @@ func TestOperationalAdministration(t *testing.T) {
 			raw, err := json.Marshal(item)
 			require.NoError(t, err)
 			require.NotContains(t, string(raw), password)
+			require.NotContains(t, string(raw), resetPassword)
+			require.NotContains(t, string(raw), personal)
 			require.NotContains(t, string(raw), "private-employee-marker")
 			require.NotContains(t, string(raw), "$2a$")
 		}
@@ -281,9 +306,9 @@ func TestOperationalAdministration(t *testing.T) {
 		}
 		cursor = "&before=" + url.QueryEscape(page.Before) + "&before_id=" + url.QueryEscape(page.BeforeID)
 	}
-	for _, action := range []string{"employee.create", "employee.role_changed", "employee.password_reset", "employee.blocked"} {
+	for _, action := range []string{"employee.create", "employee.role_changed", "employee.password_reset", "employee.password_recovered", "employee.blocked"} {
 		require.True(t, actions[action], action)
 	}
-	require.Len(t, seen, 4, "replaying PATCH must not duplicate security events")
+	require.Len(t, seen, 5, "replaying PATCH must not duplicate security events")
 	s.call("GET", "/api/v1/admin/security-events?employee_id=invalid", s.admin, "", nil, 400, nil)
 }

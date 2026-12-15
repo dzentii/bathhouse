@@ -21,6 +21,9 @@ import (
 const ticketWarning = "Тестовый билет: не является чеком, подтверждением реальной оплаты или разрешением на фактический проход."
 
 type Ticket struct {
+	Generation       int        `json:"-"`
+	Manual           string     `json:"manual_code,omitempty"`
+	Refunded         int64      `json:"refunded_kopecks,omitempty"`
 	Returned         []int      `json:"returned_seats,omitempty"`
 	Passes           []SeatPass `json:"seat_passes,omitempty"`
 	SeatIndex        int        `json:"seat_index,omitempty"`
@@ -40,13 +43,14 @@ func (s *Service) loadTicket(ctx context.Context, token string) (Ticket, error) 
 	if len(token) != 64 {
 		return t, platform.Err(404, "not_found", "Билет не найден")
 	}
-	err := s.DB.QueryRow(ctx, "SELECT id::text,quote,confirmed_at,returned_seats FROM orders WHERE ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt, &t.Returned)
+	err := s.DB.QueryRow(ctx, "SELECT id::text,quote,coalesce(balance_paid_at,confirmed_at),returned_seats,refunded_kopecks,ticket_generation FROM orders o WHERE "+settledForEntry+" AND ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt, &t.Returned, &t.Refunded, &t.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Билет не найден")
 	}
 	if err == nil {
 		if len(t.Returned) == 0 {
-			t.VerificationCode = s.verificationCode(t.OrderID)
+			t.VerificationCode = s.passCode(t.OrderID, 0, t.Generation)
+			t.Manual = s.manualCode(t.OrderID, 0, t.Generation)
 		}
 		s.addPasses(&t)
 	}
@@ -59,31 +63,34 @@ func (s *Service) verificationCode(id string) string {
 }
 func (s *Service) verifyTicket(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Code string `json:"code" validate:"required,max=128"`
+		Bath       *int32  `json:"bath_id" validate:"omitempty,min=1"`
+		Department *string `json:"department_id" validate:"omitempty,min=1,max=80"`
+		Code       string  `json:"code" validate:"required,max=128"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
 		return
 	}
 	missing := platform.Err(404, "not_found", "Билет не найден")
-	id, index, ok := s.parsePass(in.Code)
-	if !ok {
-		platform.Fail(w, missing)
+	ref, resolveErr := s.resolvePass(r.Context(), in.Code, in.Bath, in.Department)
+	if resolveErr != nil {
+		platform.Fail(w, resolveErr)
 		return
 	}
+	id, index := ref.id, ref.index
 	var opens, now, end time.Time
 	var entered, exited, other bool
 	ctx := r.Context()
 	var bath int32
 	var visit Quote
 	var paid time.Time
-	err := s.DB.QueryRow(ctx, `SELECT d.bath_id,o.quote,o.confirmed_at,o.starts_at-d.entry_lead_minutes*interval '1 minute',statement_timestamp(),o.ends_at,
+	err := s.DB.QueryRow(ctx, `SELECT d.bath_id,o.quote,coalesce(o.balance_paid_at,o.confirmed_at),o.starts_at-d.entry_lead_minutes*interval '1 minute',statement_timestamp(),o.ends_at,
  EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3),
  EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3 AND exited_at IS NOT NULL),
  EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND (seat_index=0)<>($3::int=0))
  FROM orders o JOIN departments d ON d.id=o.department_id
- WHERE o.id=$1 AND o.status='confirmed' AND o.ticket_hash=$2 AND NOT ($3=ANY(o.returned_seats) OR ($3=0 AND cardinality(o.returned_seats)>0)) AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(capability(id, s.Config.TicketKey, "ticket")), index).Scan(&bath, &visit, &paid, &opens, &now, &end, &entered, &exited, &other)
-	if err == pgx.ErrNoRows || err == nil && (!platform.CurrentAdmin(ctx).CanAccessBath(bath) || index > len(visit.Resources)) {
+ WHERE o.id=$1 AND ($4::integer IS NULL OR d.bath_id=$4) AND ($5::text IS NULL OR d.id=$5) AND o.status='confirmed' AND `+settledForEntry+` AND o.ticket_hash=$2 AND (NOT ($3=ANY(o.returned_seats) OR ($3=0 AND cardinality(o.returned_seats)>0)) OR EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3 AND exited_at IS NULL)) AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(s.ticketToken(id, ref.generation)), index, in.Bath, in.Department).Scan(&bath, &visit, &paid, &opens, &now, &end, &entered, &exited, &other)
+	if err == pgx.ErrNoRows || err == nil && (!platform.CurrentAdmin(ctx).CanAccessBath(bath) || index > len(visit.Resources) || (len(visit.Groups) > 0 && index > len(visit.Groups))) {
 		err = missing
 	}
 	if err != nil {
@@ -271,6 +278,9 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	}
 	q := t.Visit
 	rows := []row{{"САНДУНОВСКИЕ БАНИ", 20, true}, {"ТЕСТОВЫЙ ЭЛЕКТРОННЫЙ БИЛЕТ", 14, true}, {"Заказ: " + t.OrderID, 10, false}, {"", 6, false}, {q.BathName, 14, true}, {q.BathAddress, 11, false}, {q.DepartmentName, 12, true}, {"Начало: " + q.StartsAt.In(Location).Format("02.01.2006 15:04") + " (Екатеринбург)", 11, false}, {"Окончание: " + q.EndsAt.In(Location).Format("02.01.2006 15:04"), 11, false}, {"", 6, false}}
+	if t.Manual != "" && len(t.Passes) == 0 {
+		rows = append(rows, row{"Код для ручного ввода " + printCode(t.Manual), 11, true})
+	}
 	labels := make([]string, 0, len(q.Resources))
 	for i, r := range q.Resources {
 		if slices.Contains(t.Returned, i+1) {
@@ -286,7 +296,10 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		resourceTitle = "Сауна целиком: "
 	}
 	if len(t.Returned) > 0 {
-		rows = append(rows, row{"Частичный возврат. Показаны действующие места. Состав и сумма ниже — исходный заказ.", 10, true})
+		rows = append(rows,
+			row{"Частичный возврат. Показаны действующие места.", 10, true},
+			row{fmt.Sprintf("Возвращено %s RUB. Осталось мест %d на сумму %s RUB.", money(t.Refunded), len(labels), money(q.Amount-t.Refunded)), 11, true},
+			row{"Ниже приведены состав гостей и расчёт исходного заказа.", 10, false})
 	}
 	rows = append(rows, row{resourceTitle + strings.Join(labels, ", "), 11, true}, row{"СОСТАВ ГОСТЕЙ", 12, true})
 	for _, g := range q.Guests {
@@ -323,11 +336,21 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		if err := drawCode(pass.Code); err != nil {
 			return nil, err
 		}
-		if err := p.write("БИЛЕТ НА ОДНО МЕСТО", 16, true); err != nil {
+		title, places := "БИЛЕТ НА ОДНО МЕСТО", "Место "+pass.Label
+		if len(q.Groups) > 0 {
+			group := q.Groups[pass.Index-1]
+			title = fmt.Sprintf("ВХОД ВМЕСТЕ · ГОСТЕЙ %d", group.Guests)
+			labels := []string{}
+			for _, seat := range group.Seats {
+				labels = append(labels, q.Resources[seat-1].Label)
+			}
+			places = "Места " + strings.Join(labels, ", ")
+		}
+		if err := p.write(title, 16, true); err != nil {
 			return nil, err
 		}
 		p.y = 165
-		for _, txt := range []string{"Место " + pass.Label, q.BathName, q.BathAddress, q.DepartmentName, q.StartsAt.In(Location).Format("02.01.2006 15:04") + " – " + q.EndsAt.In(Location).Format("15:04"), "Заказ " + t.OrderID, ticketWarning} {
+		for _, txt := range []string{places, "Код для ручного ввода " + printCode(pass.Manual), q.BathName, q.BathAddress, q.DepartmentName, q.StartsAt.In(Location).Format("02.01.2006 15:04") + " – " + q.EndsAt.In(Location).Format("15:04"), "Заказ " + t.OrderID, ticketWarning} {
 			if err := p.write(txt, 12, false); err != nil {
 				return nil, err
 			}
@@ -353,5 +376,7 @@ func (s *Service) downloadTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="ticket-`+t.OrderID+`.pdf"`)
-	http.ServeContent(w, r, "ticket.pdf", t.PaidAt, bytes.NewReader(data))
+	// PaidAt does not change on refunds. Do not validate an obsolete PDF
+	// against that timestamp, even if the client sends If-Modified-Since.
+	http.ServeContent(w, r, "ticket.pdf", time.Time{}, bytes.NewReader(data))
 }

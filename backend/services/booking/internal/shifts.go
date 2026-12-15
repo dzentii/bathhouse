@@ -13,34 +13,50 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const overnightSQL = `(s.closed_at IS NULL AND s.opened_at < (date_trunc('day',statement_timestamp() AT TIME ZONE 'Asia/Yekaterinburg') AT TIME ZONE 'Asia/Yekaterinburg'))`
+
 type cashShift struct {
-	ID         string     `json:"id"`
-	Bath       int32      `json:"bath_id"`
-	Actor      string     `json:"actor_id"`
-	Name       string     `json:"actor_name"`
-	Opened     time.Time  `json:"opened_at"`
-	Opening    int64      `json:"opening_kopecks"`
-	Closed     *time.Time `json:"closed_at"`
-	By         *string    `json:"closed_by"`
-	Actual     *int64     `json:"actual_kopecks"`
-	Comment    string     `json:"comment"`
-	Version    int64      `json:"version"`
-	Count      int64      `json:"count"`
-	Cash       int64      `json:"cash_kopecks"`
-	Card       int64      `json:"card_kopecks"`
-	Expected   int64      `json:"expected_kopecks"`
-	Difference *int64     `json:"difference_kopecks"`
-	Test       bool       `json:"test_mode"`
+	ID           string     `json:"id"`
+	Bath         int32      `json:"bath_id"`
+	Actor        string     `json:"actor_id"`
+	Name         string     `json:"actor_name"`
+	Opened       time.Time  `json:"opened_at"`
+	Opening      int64      `json:"opening_kopecks"`
+	Closed       *time.Time `json:"closed_at"`
+	By           *string    `json:"closed_by"`
+	Actual       *int64     `json:"actual_kopecks"`
+	Comment      string     `json:"comment"`
+	Version      int64      `json:"version"`
+	Count        int64      `json:"count"`
+	Cash         int64      `json:"cash_kopecks"`
+	Card         int64      `json:"card_kopecks"`
+	Expected     int64      `json:"expected_kopecks"`
+	Difference   *int64     `json:"difference_kopecks"`
+	Overnight    bool       `json:"open_since_previous_day"`
+	CashTickets  int64      `json:"cash_ticket_kopecks"`
+	CardTickets  int64      `json:"card_ticket_kopecks"`
+	CashOvertime int64      `json:"cash_overtime_kopecks"`
+	CardOvertime int64      `json:"card_overtime_kopecks"`
+	CashRefunds  int64      `json:"cash_refund_kopecks"`
+	CardRefunds  int64      `json:"card_refund_kopecks"`
+	Test         bool       `json:"test_mode"`
 }
 
 const shiftSQL = `SELECT s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
- t.n,t.cash,t.card,s.opening_kopecks+t.cash,s.actual_kopecks-s.opening_kopecks-t.cash,true
+ t.n,t.cash,t.card,s.opening_kopecks+t.cash,s.actual_kopecks-s.opening_kopecks-t.cash,` + overnightSQL + `,
+ t.cash_ticket,t.card_ticket,t.cash_overtime,t.card_overtime,t.cash_refund,t.card_refund,true
  FROM cash_shifts s CROSS JOIN LATERAL (
- SELECT count(*) n,coalesce(sum(amount_kopecks) FILTER(WHERE test_tender='cash'),0)::bigint cash,
- coalesce(sum(amount_kopecks) FILTER(WHERE test_tender='card'),0)::bigint card
- FROM (SELECT amount_kopecks,test_tender FROM orders WHERE shift_id=s.id AND status='confirmed'
- UNION ALL SELECT amount_kopecks,test_tender FROM overtime_sales WHERE shift_id=s.id
- UNION ALL SELECT -amount_kopecks,method FROM test_refunds WHERE shift_id=s.id) sales) t
+ SELECT count(*) n,coalesce(sum(CASE WHEN kind='refund' THEN -amount_kopecks ELSE amount_kopecks END) FILTER(WHERE test_tender='cash'),0)::bigint cash,
+ coalesce(sum(CASE WHEN kind='refund' THEN -amount_kopecks ELSE amount_kopecks END) FILTER(WHERE test_tender='card'),0)::bigint card,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='ticket' AND test_tender='cash'),0)::bigint cash_ticket,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='ticket' AND test_tender='card'),0)::bigint card_ticket,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='overtime' AND test_tender='cash'),0)::bigint cash_overtime,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='overtime' AND test_tender='card'),0)::bigint card_overtime,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='refund' AND test_tender='cash'),0)::bigint cash_refund,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='refund' AND test_tender='card'),0)::bigint card_refund
+ FROM (SELECT amount_kopecks,test_tender,'ticket' kind FROM orders WHERE shift_id=s.id AND status='confirmed'
+ UNION ALL SELECT amount_kopecks,test_tender,'overtime' FROM overtime_sales WHERE shift_id=s.id
+ UNION ALL SELECT amount_kopecks,method,'refund' FROM test_refunds WHERE shift_id=s.id) sales) t
  WHERE (NOT $1::boolean OR s.bath_id=ANY($2::integer[])) AND ($3::text='' OR s.actor_id=NULLIF($3,'')::uuid) `
 
 func shiftScope(a platform.Admin) []any {
@@ -82,13 +98,22 @@ func (s *Service) shifts(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	state := q.Get("status")
+	actor := q.Get("actor_id")
+	if actor != "" && uuid.Validate(actor) != nil {
+		platform.Fail(w, platform.Bad("Некорректный actor_id"))
+		return
+	}
 	bath, e := parseReportFilters(q)
-	if e != nil || (state != "" && state != "open" && state != "closed") {
+	if e != nil || (state != "" && state != "open" && state != "closed" && state != "overnight" && state != "discrepancy") {
 		platform.Fail(w, platform.Bad("Проверьте баню и статус смены"))
 		return
 	}
-	rows, e := s.DB.Query(ctx, shiftSQL+` AND ($4::int IS NULL OR bath_id=$4) AND ($5::text='' OR (closed_at IS NULL)=($5='open'))
- ORDER BY opened_at DESC,id LIMIT $6 OFFSET $7`, append(shiftScope(platform.CurrentAdmin(ctx)), bath.bathID, state, limit, offset)...)
+	rows, e := s.DB.Query(ctx, shiftSQL+` AND ($4::int IS NULL OR bath_id=$4) AND CASE $5::text
+ WHEN 'open' THEN s.closed_at IS NULL WHEN 'closed' THEN s.closed_at IS NOT NULL
+ WHEN 'overnight' THEN `+overnightSQL+`
+ WHEN 'discrepancy' THEN s.closed_at IS NOT NULL AND s.actual_kopecks<>s.opening_kopecks+t.cash
+ ELSE true END AND ($8::text='' OR s.actor_id=NULLIF($8,'')::uuid)
+ ORDER BY opened_at DESC,id LIMIT $6 OFFSET $7`, append(shiftScope(platform.CurrentAdmin(ctx)), bath.bathID, state, limit, offset, actor)...)
 	if e != nil {
 		platform.Fail(w, e)
 		return

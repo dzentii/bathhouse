@@ -34,25 +34,26 @@ func department(ctx context.Context, db queryer, id string, lock bool) (Departme
 }
 func loadDepartment(ctx context.Context, db queryer, id string, lock, allowInfo bool) (Department, error) {
 	var d Department
-	sql := "SELECT id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,schedule_version,tariff_version,min_duration_minutes,duration_step_minutes,start_step_minutes,buffer_minutes,archived,catalog_version,policy_version,scheme_version,online_sales_enabled,sales_paused_until,sales_pause_reason,web_hold_minutes,cash_hold_minutes,entry_lead_minutes,advance_days,max_order_seats,overtime_minutes,overtime_kopecks,counter_resource_ids,release_before_minutes,sauna_extra_from_age,sauna_deposit_percent,(SELECT publish_at FROM scheduled_layouts WHERE department_id=departments.id),(SELECT changed_ids FROM scheduled_layouts WHERE department_id=departments.id),clock_timestamp() FROM departments WHERE id=$1"
+	sql := "SELECT id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,schedule_version,tariff_version,min_duration_minutes,duration_step_minutes,start_step_minutes,buffer_minutes,archived,catalog_version,policy_version,scheme_version,online_sales_enabled,sales_paused_until,sales_pause_reason,web_hold_minutes,cash_hold_minutes,entry_lead_minutes,advance_days,max_order_seats,overtime_minutes,overtime_kopecks,counter_resource_ids,release_before_minutes,sauna_extra_from_age,sauna_deposit_percent,child_from_age,full_from_age,max_minors_per_adult,age_schedule,(SELECT publish_at FROM scheduled_layouts WHERE department_id=departments.id),(SELECT changed_ids FROM scheduled_layouts WHERE department_id=departments.id),clock_timestamp() FROM departments WHERE id=$1"
 	if !allowInfo {
 		sql += " AND mode<>'info'"
 	}
 	if lock {
 		sql += " FOR UPDATE"
 	}
-	err := db.QueryRow(ctx, sql, id).Scan(&d.ID, &d.BathID, &d.BathName, &d.BathAddress, &d.Name, &d.Mode, &d.BaseGuests, &d.MaxGuests, &d.Schedule, &d.Tariffs, &d.ScheduleVersion, &d.TariffVersion, &d.MinDurationMinutes, &d.DurationStepMinutes, &d.StartStepMinutes, &d.BufferMinutes, &d.Archived, &d.CatalogVersion, &d.PolicyVersion, &d.SchemeVersion, &d.OnlineSalesEnabled, &d.SalesPausedUntil, &d.SalesPauseReason, &d.WebHoldMinutes, &d.CashHoldMinutes, &d.EntryLeadMinutes, &d.AdvanceDays, &d.MaxOrderSeats, &d.Minutes, &d.Rate, &d.CounterIDs, &d.ReleaseBefore, &d.ExtraFromAge, &d.DepositPercent, &d.PublishAt, &d.PendingSeats, &d.ServerTime)
+	err := db.QueryRow(ctx, sql, id).Scan(&d.ID, &d.BathID, &d.BathName, &d.BathAddress, &d.Name, &d.Mode, &d.BaseGuests, &d.MaxGuests, &d.Schedule, &d.Tariffs, &d.ScheduleVersion, &d.TariffVersion, &d.MinDurationMinutes, &d.DurationStepMinutes, &d.StartStepMinutes, &d.BufferMinutes, &d.Archived, &d.CatalogVersion, &d.PolicyVersion, &d.SchemeVersion, &d.OnlineSalesEnabled, &d.SalesPausedUntil, &d.SalesPauseReason, &d.WebHoldMinutes, &d.CashHoldMinutes, &d.EntryLeadMinutes, &d.AdvanceDays, &d.MaxOrderSeats, &d.Minutes, &d.Rate, &d.CounterIDs, &d.ReleaseBefore, &d.ExtraFromAge, &d.DepositPercent, &d.ChildFrom, &d.FullFrom, &d.MaxMinors, &d.AgeSchedule, &d.PublishAt, &d.PendingSeats, &d.ServerTime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, platform.Err(404, "not_found", "Отделение не оформляется онлайн")
 	}
 	return d, err
 }
 
-const orderColumns = "id::text,department_id,status,selection,buyer,quote,amount_kopecks,created_at,held_at,least(pay_until,expires_at),CASE WHEN pay_until IS NOT NULL THEN expires_at END,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND least(orders.pay_until,orders.expires_at)>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),''),shift_id::text,returned_seats,refunded_kopecks"
+const orderColumns = "id::text,department_id,status,selection,CASE WHEN contacts_purged_at IS NULL AND contact_purge_at>clock_timestamp() THEN buyer ELSE '{}'::jsonb END,quote,amount_kopecks,created_at,held_at,least(pay_until,expires_at),CASE WHEN pay_until IS NOT NULL THEN expires_at END,confirmed_at,ticket_expires_at,access_hash,request_hash,access_expires_at,contacts_purged_at,version,clock_timestamp(),booking_source,staff_actor_id::text,test_tender,cancellation_requested_at,cancellation_reviewed_at,COALESCE((SELECT CASE WHEN l.revoked_at IS NOT NULL THEN 'revoked' WHEN l.claimed_at IS NOT NULL THEN 'claimed' WHEN orders.status='held' AND least(orders.pay_until,orders.expires_at)>statement_timestamp() THEN 'pending' ELSE 'expired' END FROM payment_links l WHERE l.order_id=orders.id),''),shift_id::text,returned_seats,refunded_kopecks,deposit_paid_kopecks,balance_paid_at,ticket_generation,CASE WHEN status='held' AND expires_at>statement_timestamp() THEN handoff_shift_id::text END,coalesce((SELECT sum(amount) FROM closure_items WHERE order_id=orders.id AND state='desk_due'),0),coalesce((SELECT c.public_reason FROM closure_items i JOIN closures c ON c.id=i.closure_id WHERE i.order_id=orders.id ORDER BY c.created_at DESC LIMIT 1),'')"
 
 func scanOrder(row pgx.Row) (Order, error) {
 	var o Order
-	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ProcessingUntil, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus, &o.ShiftID, &o.Returned, &o.Refunded)
+	err := row.Scan(&o.ID, &o.DepartmentID, &o.Status, &o.Selection, &o.Buyer, &o.Quote, &o.Amount, &o.CreatedAt, &o.HeldAt, &o.ExpiresAt, &o.ProcessingUntil, &o.ConfirmedAt, &o.TicketExpiresAt, &o.AccessHash, &o.RequestHash, &o.AccessExpiresAt, &o.ContactsPurgedAt, &o.Version, &o.ServerTime, &o.BookingSource, &o.StaffActorID, &o.TestTender, &o.CancellationRequested, &o.CancellationReviewed, &o.PaymentLinkStatus, &o.ShiftID, &o.Returned, &o.Refunded, &o.DepositPaid, &o.BalancePaidAt, &o.Generation, &o.HandoffShift, &o.ClosureDue, &o.ClosureReason)
+	o.BalanceDue = o.due()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return o, platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -72,8 +73,8 @@ func getOrder(ctx context.Context, db queryer, id string, lock bool) (Order, err
 	return scanOrder(db.QueryRow(ctx, q, id))
 }
 func (s *Service) decorate(o *Order) {
-	if o.Status == "confirmed" && (len(o.Returned) == 0 || len(o.Returned) < len(o.Quote.Resources)) && o.TicketExpiresAt != nil && o.ServerTime.Before(*o.TicketExpiresAt) {
-		o.TicketURL = s.Config.PublicURL + "/api/v1/tickets/" + capability(o.ID, s.Config.TicketKey, "ticket")
+	if o.Status == "confirmed" && o.due() == 0 && (len(o.Returned) == 0 || len(o.Returned) < len(o.Quote.Resources)) && o.TicketExpiresAt != nil && o.ServerTime.Before(*o.TicketExpiresAt) {
+		o.TicketURL = s.Config.PublicURL + "/api/v1/tickets/" + s.ticketToken(o.ID, o.Generation)
 	}
 }
 func authorize(o Order, token string) error {
@@ -182,6 +183,9 @@ func (s *Service) lockedOrder(ctx context.Context, id, token string, admin bool)
 	if e != nil {
 		return fail(e)
 	}
+	if admin && !platform.CurrentAdmin(ctx).CanAccessBath(int32(d.BathID)) {
+		return fail(platform.Err(404, "not_found", "Заказ не найден"))
+	}
 	if e = expireDepartment(ctx, tx, d.ID); e != nil {
 		return fail(e)
 	}
@@ -244,6 +248,9 @@ func buildQuote(ctx context.Context, db queryer, d Department, sel Selection, no
 			return Quote{}, platform.Conflict("layout_pending", "Для места готовится новая схема. Выберите другое место")
 		}
 	}
+	if e := checkClosure(ctx, db, d.ID, sel.StartsAt, spanEnd(d, sel), sel.ResourceIDs); e != nil {
+		return Quote{}, e
+	}
 	a, e := selectedResources(ctx, db, d, sel)
 	if e != nil {
 		return Quote{}, e
@@ -261,6 +268,9 @@ func availability(ctx context.Context, db queryer, d Department, start, end time
 }
 func availabilityExcept(ctx context.Context, db queryer, d Department, start, end time.Time, except string) ([]Resource, error) {
 	rows, e := db.Query(ctx, `SELECT r.id,r.label,r.x,r.y,CASE
+ WHEN EXISTS(SELECT FROM closures c JOIN departments d ON d.bath_id=c.bath_id
+ WHERE d.id=r.department_id AND (c.department_id IS NULL OR c.department_id=d.id) AND (c.resource_id IS NULL OR c.resource_id=r.id)
+ AND c.resumed_at IS NULL AND c.starts_at<$3 AND c.ends_at>$2) THEN 'blocked'
  WHEN EXISTS(SELECT 1 FROM resource_blocks b WHERE b.department_id=r.department_id AND b.active AND r.id=ANY(b.resource_ids) AND tstzrange(b.starts_at,b.ends_at,'[)') && tstzrange($2,$3,'[)')) THEN 'blocked'
  WHEN EXISTS(SELECT 1 FROM allocations a JOIN orders o ON o.id=a.order_id WHERE a.resource_id=r.id AND ($4::uuid IS NULL OR a.order_id<>$4) AND a.active AND a.span && tstzrange($2,$3,'[)') AND o.status='confirmed') THEN 'booked'
  WHEN EXISTS(SELECT 1 FROM allocations a JOIN orders o ON o.id=a.order_id WHERE a.resource_id=r.id AND ($4::uuid IS NULL OR a.order_id<>$4) AND a.active AND a.span && tstzrange($2,$3,'[)') AND o.status='held' AND o.expires_at>clock_timestamp()) THEN 'held'
@@ -280,8 +290,11 @@ func availabilityExcept(ctx context.Context, db queryer, d Department, start, en
 	return out, rows.Err()
 }
 
-func requireAvailable(ctx context.Context, tx pgx.Tx, d Department, sel Selection) error {
-	return requireAvailableExcept(ctx, tx, d, sel, "")
+func (s *Service) requireAvailable(ctx context.Context, tx pgx.Tx, d Department, sel Selection) error {
+	if err := requireAvailableExcept(ctx, tx, d, sel, ""); err != nil {
+		return err
+	}
+	return s.ensureCatalogSale(ctx, d)
 }
 func optionalOrderID(s string) any {
 	if s == "" {
@@ -315,7 +328,36 @@ func requireAvailableExcept(ctx context.Context, tx pgx.Tx, d Department, sel Se
 	return nil
 }
 
+const allGuestsSQL = `(SELECT sum((g->>'count')::int) FROM jsonb_array_elements(o.selection->'guests') g)`
+const activeGuestsSQL = `CASE WHEN o.quote ? 'admission_groups' THEN
+ (SELECT coalesce(sum((g->>'guests')::int),0) FROM jsonb_array_elements(o.quote->'admission_groups') g
+ WHERE NOT ((g->>'guardian_seat')::int=ANY(o.returned_seats)))
+ ELSE ` + allGuestsSQL + ` -cardinality(o.returned_seats) END`
+
+// Every allocation path locks the department first. Count guests without seats
+// once per order. Returned groups release their accompanying children as well.
+func checkCapacity(ctx context.Context, tx pgx.Tx, d Department, id string, sel Selection) error {
+	if d.Mode != "session" {
+		return nil
+	}
+	var used int
+	err := tx.QueryRow(ctx, `SELECT coalesce(sum(`+activeGuestsSQL+`),0)
+ FROM orders o WHERE o.department_id=$1 AND o.id<>$2 AND o.starts_at<$4 AND o.ends_at>$3
+ AND (o.status='confirmed' OR (o.status='held' AND o.expires_at>clock_timestamp()))
+ AND EXISTS(SELECT FROM allocations a WHERE a.order_id=o.id AND a.active)`, d.ID, id, sel.StartsAt, sel.EndsAt).Scan(&used)
+	if err != nil {
+		return err
+	}
+	if used+d.AgePolicy.effective().count(sel.Guests).total() > d.MaxGuests {
+		return platform.Conflict("session_capacity", "Недостаточно мест с учётом всех посетителей, включая детей")
+	}
+	return nil
+}
+
 func allocateOrder(ctx context.Context, tx pgx.Tx, d Department, id string, sel Selection) error {
+	if err := checkCapacity(ctx, tx, d, id, sel); err != nil {
+		return err
+	}
 	for _, resource := range sel.ResourceIDs {
 		_, err := tx.Exec(ctx, `INSERT INTO allocations(order_id,resource_id,span)
 			VALUES($1,$2,tstzrange($3,$4,'[)'))

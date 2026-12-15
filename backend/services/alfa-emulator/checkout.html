@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тестовая оплата · Бани</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#e8f0ed;color:#153b39;font:16px/1.45 system-ui;padding:16px}
+main{width:min(100%,440px);min-width:0;background:white;box-shadow:0 12px 45px #153b3915;border-radius:26px;overflow:hidden}
+header,section{padding:26px}header{background:#123d3b;color:white}header div{display:flex;justify-content:space-between;align-items:center}
+b{background:#ffd784;color:#3a3123;padding:6px 11px;border-radius:8px;font-size:12px;letter-spacing:1px}
+time{font-variant-numeric:tabular-nums}h1{font-size:21px;margin:22px 0 3px}strong{font-size:36px;font-weight:600}
+small{display:block;color:#b9d3cd;overflow-wrap:anywhere;margin-top:8px}
+label,button,a{display:block;border-radius:13px;padding:14px;margin:10px 0;border:1px solid #d5e0dc;cursor:pointer}
+label:has(:checked){background:#edf9f5;border-color:#207568}input{accent-color:#207568;margin-right:10px}
+button,a{width:100%;font:inherit;text-align:center;background:#176657;color:white;border:0;text-decoration:none;font-weight:600}
+button:hover,a:hover{background:#114c41}button[value=cancel]{color:#345954;background:#eff4f2;margin-bottom:0}
+p{font-size:14px;color:#516966;margin:0 0 18px}dialog{border:none;border-radius:20px;max-width:min(360px,92%);color:inherit;padding:24px}dialog::backdrop{background:#082c2aaa}
+</style>
+<main><header><div><b>ТЕСТОВЫЙ РЕЖИМ</b>{{if eq .State 0}}<time id="clock"></time>{{end}}</div>
+<h1>{{.Org}}</h1><strong>{{.Amount}} ₽</strong><small>Заказ {{.Number}}</small></header>
+<section>{{if eq .State 0}}
+<p>Деньги не списываются. Выберите синтетическую карту для проверки сценария.</p>
+<label><input name="scenario" type="radio" value="approve" checked>Карта А · Успешная оплата</label>
+<label><input name="scenario" type="radio" value="decline">Карта Б · Отказ в оплате</label>
+<button id="next">Оплатить {{.Amount}} ₽</button>
+<form method="post"><button name="card" value="cancel">Отменить и вернуться</button></form>
+<dialog><h2>Подтвердить тест?</h2><p id="choice"></p><form method="post"><button name="card" id="confirm">Подтвердить</button></form><button id="back" value="cancel">Назад</button></dialog>
+<script>
+const dialog=document.querySelector('dialog'),end=Date.now()+1000*{{.Seconds}};
+document.querySelector('#next').onclick=()=>{const card=document.querySelector('input:checked');document.querySelector('#choice').textContent=card.parentNode.textContent;document.querySelector('#confirm').value=card.value;dialog.showModal()};
+document.querySelector('#back').onclick=()=>dialog.close();
+function tick(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));document.querySelector('#clock').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');if(!s)setTimeout(()=>location.reload(),1100)}
+tick();setInterval(tick,1000);
+</script>
+{{else}}<p>{{if eq .State 2}}Тестовая оплата прошла. Проверьте подтверждение заказа на сайте.{{else if eq .State 4}}Выполнен тестовый возврат.{{else}}Оплата отменена, отклонена или время истекло.{{end}}</p><a href="{{.Return}}">Вернуться на сайт</a>{{end}}</section></main></html>

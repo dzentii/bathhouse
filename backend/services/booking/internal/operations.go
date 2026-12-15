@@ -21,7 +21,7 @@ func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var counts []string
-	for _, issue := range []string{"expired_hold", "allocation_mismatch", "payment_mismatch", "cancellation_requested"} {
+	for _, issue := range []string{"expired_hold", "allocation_mismatch", "payment_mismatch", "balance_due", "refund_overdue", "cancellation_requested"} {
 		predicate, _, err := searchFilter(orderSearch{Issue: issue})
 		if err != nil {
 			platform.Fail(w, err)
@@ -32,12 +32,16 @@ func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
 	// Each input above is a fixed server-side expression, never request text.
 	rows, e := s.DB.Query(ctx, `WITH scope AS (SELECT id,bath_id,entry_lead_minutes FROM departments WHERE (NOT $1 OR bath_id=ANY($2::integer[])) AND ($3::int IS NULL OR bath_id=$3)),
  summary AS (SELECT d.bath_id,`+strings.Join(counts, ",")+`,
- coalesce(sum(v.active),0)::bigint inside,
+ coalesce(sum(v.active),0)::bigint inside,coalesce(sum(v.people),0)::bigint inside_guests,
  coalesce(sum(v.active) FILTER(WHERE o.ends_at<statement_timestamp()),0)::bigint overdue,
  count(*) FILTER(WHERE o.status='confirmed' AND o.starts_at<=statement_timestamp()+d.entry_lead_minutes*interval '1 minute' AND o.ends_at>statement_timestamp() AND o.ticket_hash IS NOT NULL AND NOT coalesce(v.whole,false) AND coalesce(v.used,0)+cardinality(o.returned_seats)<greatest(1,jsonb_array_length(o.quote->'resources'))) awaiting_entry
- FROM scope d JOIN orders o ON o.department_id=d.id LEFT JOIN (SELECT order_id,count(*) used,bool_or(seat_index=0) whole,count(*) FILTER(WHERE exited_at IS NULL) active FROM ticket_visits GROUP BY order_id) v ON v.order_id=o.id GROUP BY d.bath_id)
- SELECT b.bath_id,coalesce(expired_hold,0) AS expired_hold,coalesce(allocation_mismatch,0) AS allocation_mismatch,coalesce(payment_mismatch,0) AS payment_mismatch,coalesce(cancellation_requested,0) AS cancellation_requested,
- coalesce(inside,0) AS inside,coalesce(overdue,0) AS overdue,coalesce(awaiting_entry,0) AS awaiting_entry,
+ FROM scope d JOIN orders o ON o.department_id=d.id LEFT JOIN (
+ SELECT v.order_id,sum(CASE WHEN v.seat_index=0 THEN 0 ELSE coalesce(jsonb_array_length(o.quote->'admission_groups'->(v.seat_index-1)->'seat_indices'),1) END) used,
+ bool_or(v.seat_index=0) whole,count(*) FILTER(WHERE v.exited_at IS NULL) active,
+ sum(`+visitGuestCount+`) FILTER(WHERE v.exited_at IS NULL) people
+ FROM ticket_visits v JOIN orders o ON o.id=v.order_id JOIN scope sc ON sc.id=o.department_id GROUP BY v.order_id) v ON v.order_id=o.id GROUP BY d.bath_id)
+ SELECT b.bath_id,coalesce(expired_hold,0) AS expired_hold,coalesce(allocation_mismatch,0) AS allocation_mismatch,coalesce(payment_mismatch,0) AS payment_mismatch,coalesce(balance_due,0) AS balance_due,coalesce(refund_overdue,0) AS refund_overdue,coalesce(cancellation_requested,0) AS cancellation_requested,
+ coalesce(inside,0) AS inside,coalesce(inside_guests,0) AS inside_guests,coalesce(overdue,0) AS overdue,coalesce(awaiting_entry,0) AS awaiting_entry,
  (SELECT count(*) FROM cash_shifts s WHERE s.bath_id=b.bath_id AND closed_at IS NULL) AS open_shifts
  FROM (SELECT DISTINCT bath_id FROM scope) b LEFT JOIN summary USING(bath_id) ORDER BY b.bath_id`, a.RestrictedBaths(), a.BathIDs, f.bathID)
 	if e != nil {
@@ -112,22 +116,27 @@ func (s *Service) recoverOrder(w http.ResponseWriter, r *http.Request) {
 	op.Commit(w, r, 200, map[string]string{"order_id": o.ID, "status": "expired"})
 }
 
-// No refund or deposit policy has been agreed. Keep pricing, recorded payments
-// and permission to move money separate, including for manual reservations.
+// Settlement is advisory. Commit rechecks visits, order version and the shift under locks.
 func (s *Service) settlement(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := chi.URLParam(r, "orderID")
-	if uuid.Validate(id) != nil {
+	parsed, parseErr := uuid.Parse(id)
+	if parseErr != nil {
 		platform.Fail(w, platform.Bad("Некорректный номер заказа"))
 		return
 	}
-	var refundable bool
-	var accepted int
+	id = parsed.String()
+	var matches bool
 	var o Order
-	e := s.DB.QueryRow(ctx, `SELECT version,amount_kopecks,status,booking_source,refunded_kopecks,
- starts_at>statement_timestamp() AND cardinality(returned_seats)<jsonb_array_length(quote->'resources') AND NOT EXISTS (SELECT FROM ticket_visits WHERE order_id=orders.id AND seat_index=0),
- (SELECT count(*) FROM payment_decisions WHERE order_id=orders.id AND status='accepted')
- FROM orders WHERE id=$1`, id).Scan(&o.Version, &o.Amount, &o.Status, &o.BookingSource, &o.Refunded, &refundable, &accepted)
+	var visited []int
+	tx, e := s.DB.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead})
+	if e != nil {
+		platform.Fail(w, e)
+		return
+	}
+	defer tx.Rollback(ctx)
+	e = tx.QueryRow(ctx, `SELECT version,amount_kopecks,status,booking_source,refunded_kopecks,quote,returned_seats,starts_at,statement_timestamp(),
+ ARRAY(SELECT seat_index FROM ticket_visits WHERE order_id=o.id),deposit_paid_kopecks,balance_paid_at,coalesce((SELECT sum(amount) FROM closure_items WHERE order_id=o.id AND state='desk_due'),0),`+ledgerMatches+` FROM orders o WHERE id=$1`, id).Scan(&o.Version, &o.Amount, &o.Status, &o.BookingSource, &o.Refunded, &o.Quote, &o.Returned, &o.Selection.StartsAt, &o.ServerTime, &visited, &o.DepositPaid, &o.BalancePaidAt, &o.ClosureDue, &matches)
 	if e == pgx.ErrNoRows {
 		e = platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -135,16 +144,38 @@ func (s *Service) settlement(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	view := map[string]any{"order_id": id, "version": o.Version, "quoted_kopecks": o.Amount, "currency": "RUB", "test_mode": true, "refund_enabled": false, "deposit_enabled": false}
+	view := map[string]any{"order_id": id, "version": o.Version, "quoted_kopecks": o.Amount, "currency": "RUB", "test_mode": true, "refund_enabled": false, "deposit_enabled": o.BookingSource == "web" && o.Quote.Deposit > 0}
+	if o.BookingSource == "web" {
+		results, err := s.reconcileOrders(ctx, tx, []string{id})
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		result := results[id]
+		view["reconciliation"] = result
+		if result.State == "mismatch" {
+			matches = false
+		}
+	}
 	switch {
-	case o.BookingSource == "web" && ((o.Status == "confirmed" && accepted != 1) || (o.Status != "confirmed" && accepted != 0)):
+	case o.BookingSource == "web" && !matches:
 		view["state"] = "review"
 	case o.Status == "confirmed" && (o.BookingSource == "web" || o.BookingSource == "cashier"):
 		view["state"] = "paid"
-		view["refund_enabled"] = refundable
+		if o.due() > 0 {
+			view["state"] = "partially_paid"
+			view["balance_due_kopecks"] = o.due()
+		}
+		if len(o.Returned) > 0 && len(o.Returned) >= len(o.Quote.Resources) && o.ClosureDue == 0 && o.Refunded > 0 {
+			view["state"] = "returned"
+		}
+		if o.ClosureDue > 0 {
+			view["closure_due_kopecks"] = o.ClosureDue
+		}
+		view["refund_enabled"] = canRefundUnused(o, visited)
 		view["refunded_kopecks"] = o.Refunded
-		view["net_kopecks"] = o.Amount - o.Refunded
-		view["recorded_kopecks"] = o.Amount
+		view["net_kopecks"] = o.received() - o.Refunded
+		view["recorded_kopecks"] = o.received()
 	case o.Status == "confirmed":
 		view["state"] = "manual_unrecorded"
 	default:

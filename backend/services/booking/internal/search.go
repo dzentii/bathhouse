@@ -14,7 +14,7 @@ type orderSearch struct {
 	Source   string `json:"booking_source" validate:"omitempty,oneof=web phone front_desk cashier"`
 	Tender   string `json:"test_tender" validate:"omitempty,oneof=cash card"`
 	StaffID  string `json:"staff_actor_id" validate:"omitempty,uuid"`
-	Issue    string `json:"issue" validate:"omitempty,oneof=cancellation_requested expired_hold allocation_mismatch payment_mismatch"`
+	Issue    string `json:"issue" validate:"omitempty,oneof=cancellation_requested expired_hold allocation_mismatch payment_mismatch balance_due refund_overdue"`
 
 	Phone        string     `json:"phone" validate:"max=32"`
 	OrderID      string     `json:"order_id"`
@@ -54,9 +54,13 @@ func searchFilter(in orderSearch) (string, []any, error) {
 		where += " AND o.status='held' AND o.expires_at<statement_timestamp()-interval '1 minute'"
 	case "allocation_mismatch":
 		where += ` AND (SELECT count(*) FROM allocations a WHERE a.order_id=o.id AND a.active) <>
- CASE WHEN o.status IN ('held','confirmed') THEN jsonb_array_length(o.selection->'resource_ids')-cardinality(o.returned_seats) ELSE 0 END`
+ CASE WHEN o.status IN ('held','confirmed') THEN greatest(0,jsonb_array_length(o.selection->'resource_ids')-cardinality(o.returned_seats)) ELSE 0 END`
 	case "payment_mismatch":
-		where += ` AND o.booking_source='web' AND (SELECT count(*) FROM payment_decisions p WHERE p.order_id=o.id AND p.status='accepted')<>CASE WHEN o.status='confirmed' THEN 1 ELSE 0 END`
+		where += ` AND o.booking_source='web' AND NOT ` + ledgerMatches
+	case "refund_overdue":
+		where += ` AND EXISTS (SELECT FROM refund_checks rc WHERE rc.order_id=o.id AND rc.requested_at<=statement_timestamp()-interval '10 minutes')`
+	case "balance_due":
+		where += ` AND o.deposit_paid_kopecks>0 AND o.balance_paid_at IS NULL AND cardinality(o.returned_seats)=0`
 	}
 	if in.OrderID != "" {
 		if uuid.Validate(in.OrderID) != nil {
@@ -151,5 +155,15 @@ func (s *Service) searchOrders(w http.ResponseWriter, r *http.Request) {
 		}
 		items = filtered
 	}
+	removeListSecrets(items)
 	platform.JSON(w, 200, map[string]any{"items": items, "limit": in.Limit, "offset": in.Offset, "test_mode": true})
+}
+
+// Lists can contain up to 100 unrelated visitors. Open an authorized card
+// for buyer contact details or a ticket capability.
+func removeListSecrets(items []Order) {
+	for i := range items {
+		items[i].Buyer = Buyer{}
+		items[i].TicketURL = ""
+	}
 }

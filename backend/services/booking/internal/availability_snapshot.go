@@ -10,24 +10,56 @@ import (
 )
 
 type availabilitySnapshot struct {
+	occupied  map[int64]int
 	resources []Resource
 	busy      map[string]map[string]pgtype.Multirange[pgtype.Range[time.Time]]
 }
 
 func (s *Service) loadAvailability(ctx context.Context, d Department, from, to, now time.Time) (availabilitySnapshot, error) {
+	return readAvailability(ctx, s.DB, d, from, to, now)
+}
+func readAvailability(ctx context.Context, db queryer, d Department, from, to, now time.Time) (availabilitySnapshot, error) {
 	snap := availabilitySnapshot{busy: map[string]map[string]pgtype.Multirange[pgtype.Range[time.Time]]{}}
 	var err error
-	snap.resources, err = resources(ctx, s.DB, d.ID)
+	snap.resources, err = resources(ctx, db, d.ID)
 	if err != nil {
 		return snap, err
 	}
-	rows, err := s.DB.Query(ctx, `WITH busy AS MATERIALIZED (
+	if d.Mode == "session" {
+		// Fixed sessions share a start time. Aggregate once for the entire calendar range.
+		snap.occupied = map[int64]int{}
+		totals, e := db.Query(ctx, `SELECT o.starts_at,sum(`+activeGuestsSQL+`) FROM orders o
+ WHERE o.department_id=$1 AND o.starts_at>=$2 AND o.starts_at<$3
+ AND (o.status='confirmed' OR o.status='held' AND o.expires_at>$4)
+ AND EXISTS(SELECT FROM allocations a WHERE a.order_id=o.id AND a.active)
+ GROUP BY o.starts_at`, d.ID, from, to, now)
+		if e != nil {
+			return snap, e
+		}
+		for totals.Next() {
+			var start time.Time
+			var n int
+			if e = totals.Scan(&start, &n); e != nil {
+				totals.Close()
+				return snap, e
+			}
+			snap.occupied[start.Unix()] = n
+		}
+		if e = totals.Err(); e != nil {
+			return snap, e
+		}
+	}
+	rows, err := db.Query(ctx, `WITH busy AS MATERIALIZED (
  SELECT a.resource_id,a.span,CASE WHEN o.status='confirmed' THEN 'booked' ELSE 'held' END AS state
  FROM allocations a JOIN orders o ON o.id=a.order_id JOIN resources r ON r.id=a.resource_id
  WHERE r.department_id=$1 AND r.active AND a.active AND a.span && tstzrange($2,$3,'[)') AND (o.status='confirmed' OR o.status='held' AND o.expires_at>$4)
  UNION ALL SELECT r.id,tstzrange(b.starts_at,b.ends_at,'[)'),'blocked'
  FROM resource_blocks b JOIN resources r ON r.department_id=b.department_id AND r.id=ANY(b.resource_ids) AND r.active
-	 WHERE b.department_id=$1 AND b.active AND b.starts_at<$3 AND b.ends_at>$2 LIMIT 100001)
+	 WHERE b.department_id=$1 AND b.active AND b.starts_at<$3 AND b.ends_at>$2
+ UNION ALL SELECT r.id,tstzrange(c.starts_at,c.ends_at,'[)'),'blocked'
+ FROM departments d JOIN resources r ON r.department_id=d.id AND r.active
+ JOIN closures c ON c.bath_id=d.bath_id AND (c.department_id IS NULL OR c.department_id=d.id) AND (c.resource_id IS NULL OR c.resource_id=r.id)
+ WHERE d.id=$1 AND c.resumed_at IS NULL AND c.starts_at<$3 AND c.ends_at>$2 LIMIT 100001)
 	 SELECT resource_id,state,range_agg(span),(SELECT count(*) FROM busy) FROM busy GROUP BY resource_id,state`, d.ID, from, to, now)
 	if err != nil {
 		return snap, err

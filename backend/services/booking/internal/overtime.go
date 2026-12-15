@@ -44,7 +44,7 @@ func (s *Service) payOvertime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v testVisit
-	e = tx.QueryRow(ctx, visitsSQL+"WHERE v.order_id=$1 AND v.seat_index=$2 FOR UPDATE OF v", id, in.Index).Scan(&v.SeatIndex, &v.ResourceID, &v.OrderID, &v.Department, &v.Bath, &v.Count, &v.Entered, &v.Exited, &v.End, &v.Overdue, &v.Fee, &v.Paid, &v.Test)
+	e = tx.QueryRow(ctx, visitsSQL+"WHERE v.order_id=$1 AND v.seat_index=$2 FOR UPDATE OF v", id, in.Index).Scan(&v.Revision, &v.SeatIndex, &v.ResourceID, &v.OrderID, &v.Department, &v.Bath, &v.Count, &v.Entered, &v.Exited, &v.End, &v.Overdue, &v.Fee, &v.Paid, &v.Test)
 	if e == pgx.ErrNoRows || e == nil && !a.CanAccessBath(v.Bath) {
 		e = platform.Err(404, "not_found", "Посещение не найдено")
 	}

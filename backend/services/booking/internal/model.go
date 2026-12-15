@@ -26,6 +26,7 @@ type Buyer struct {
 	Phone string `json:"phone,omitempty" validate:"required,min=10,max=32"`
 }
 type Selection struct {
+	Guardians    []int     `json:"guardian_seats,omitempty" validate:"omitempty,min=1,max=1000,dive,min=1,max=100"`
 	DepartmentID string    `json:"department_id" validate:"required,max=80"`
 	ResourceIDs  []string  `json:"resource_ids" validate:"required,min=1,max=100,dive,max=100"`
 	StartsAt     time.Time `json:"starts_at" validate:"required"`
@@ -72,6 +73,8 @@ type OvertimeRate struct {
 	Rate    int `json:"overtime_kopecks,omitempty" validate:"min=0,max=100000000"`
 }
 type AdmissionPolicy struct {
+	AgeSchedule []AgeChange `json:"age_schedule,omitempty"`
+	AgePolicy
 	DepositPercent int      `json:"sauna_deposit_percent"`
 	CounterIDs     []string `json:"counter_resource_ids"`
 	ReleaseBefore  int      `json:"release_before_minutes"`
@@ -122,6 +125,9 @@ type PriceLine struct {
 	Denominator int64  `json:"denominator"`
 }
 type Quote struct {
+	Groups  []AdmissionGroup `json:"admission_groups,omitempty"`
+	Deposit int64            `json:"deposit_kopecks,omitempty"`
+	Ages    *AgePolicy       `json:"age_policy,omitempty"`
 	OvertimeRate
 	DepartmentID    string      `json:"department_id"`
 	BathID          int         `json:"bath_id"`
@@ -143,6 +149,13 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	ClosureDue            int64           `json:"closure_due_kopecks,omitempty"`
+	ClosureReason         string          `json:"closure_reason,omitempty"`
+	HandoffShift          *string         `json:"handoff_shift_id,omitempty"`
+	Generation            int             `json:"-"`
+	DepositPaid           int64           `json:"deposit_paid_kopecks,omitempty"`
+	BalancePaidAt         *time.Time      `json:"balance_paid_at,omitempty"`
+	BalanceDue            int64           `json:"balance_due_kopecks,omitempty"`
 	Returned              []int           `json:"returned_seats,omitempty"`
 	Refunded              int64           `json:"refunded_kopecks,omitempty"`
 	ShiftID               *string         `json:"shift_id,omitempty"`

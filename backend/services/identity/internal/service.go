@@ -55,14 +55,15 @@ var rateScript = redis.NewScript(`local n=redis.call('INCR',KEYS[1]); if n==1 th
 
 func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Username string `json:"username" validate:"required,min=3,max=80"`
-		Password string `json:"password" validate:"required,min=12,max=72"`
+		New      *string `json:"new_password"`
+		Username string  `json:"username" validate:"required,min=3,max=80"`
+		Password string  `json:"password" validate:"required,min=12,max=72"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	if !validPassword(in.Password) {
+	if !validPassword(in.Password) || in.New != nil && !validPassword(*in.New) {
 		platform.Fail(w, platform.Bad("Пароль должен содержать 12–72 байта"))
 		return
 	}
@@ -110,8 +111,17 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = tx.Rollback(r.Context()) }()
 	var lockedHash string
-	if err = tx.QueryRow(r.Context(), "SELECT password_hash FROM admins WHERE id=$1 AND active FOR UPDATE", id).Scan(&lockedHash); err != nil || lockedHash != hash {
+	var reset bool
+	if err = tx.QueryRow(r.Context(), "SELECT password_hash,password_reset_until IS NOT NULL FROM admins WHERE id=$1 AND active AND (password_reset_until IS NULL OR password_reset_until>clock_timestamp()) FOR UPDATE", id).Scan(&lockedHash, &reset); err != nil || lockedHash != hash {
 		platform.Fail(w, platform.Err(401, "invalid_credentials", "Неверный логин или пароль"))
+		return
+	}
+	if reset && in.New == nil {
+		platform.Fail(w, platform.Err(403, "password_change_required", "Установите личный пароль для входа"))
+		return
+	}
+	if in.New != nil && (!reset || *in.New == in.Password) {
+		platform.Fail(w, platform.Bad("Нужен новый личный пароль, отличный от временного"))
 		return
 	}
 	op, err := platform.LoadOperation(r, tx, "login:"+id, s.Config.InternalKey)
@@ -141,6 +151,12 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if reset {
+		if err = finishRecovery(r.Context(), tx, id, *in.New); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+	}
 	token, csrf := platform.RandomToken(), platform.RandomToken()
 	var until time.Time
 	err = tx.QueryRow(r.Context(), "INSERT INTO sessions(token_hash,admin_id,csrf_hash,expires_at,user_agent) VALUES($1,$2,$3,clock_timestamp()+interval '8 hours',$4) RETURNING expires_at", platform.Hash(token), id, platform.Hash(csrf), safeAgent(r.UserAgent())).Scan(&until)
@@ -167,7 +183,7 @@ func (s *Service) session(r *http.Request) (platform.Admin, string, error) {
 	if len(token) != 64 {
 		return a, "", platform.Err(401, "unauthorized", "Сессия недействительна")
 	}
-	err := s.DB.QueryRow(r.Context(), "SELECT a.id::text,a.username,a.display_name,a.role,s.id::text,s.csrf_hash,a.bath_ids FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND a.active", platform.Hash(token)).Scan(&a.ID, &a.Username, &a.DisplayName, &a.Role, &a.SessionID, &csrf, &a.BathIDs)
+	err := s.DB.QueryRow(r.Context(), "SELECT a.id::text,a.username,a.display_name,a.role,s.id::text,s.csrf_hash,"+effectiveBaths+" FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND a.active AND a.password_reset_until IS NULL", platform.Hash(token)).Scan(&a.ID, &a.Username, &a.DisplayName, &a.Role, &a.SessionID, &csrf, &a.BathIDs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, "", platform.Err(401, "unauthorized", "Сессия недействительна")
 	}
@@ -248,4 +264,24 @@ func Start(ctx context.Context) error {
 	r := platform.Router(c, db, rc)
 	s.Routes(r)
 	return platform.Serve(ctx, c.Addr, r)
+}
+
+// Called under the employee row lock after verification of the temporary
+// password. Recheck expiry after bcrypt and commit together with the session.
+func finishRecovery(ctx context.Context, tx pgx.Tx, id, password string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	if err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, "UPDATE admins SET password_hash=$2,password_reset_until=NULL,version=version+1 WHERE id=$1 AND active AND password_reset_until>clock_timestamp()", id, string(hash))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return platform.Err(401, "invalid_credentials", "Неверный логин или пароль")
+	}
+	if _, err = tx.Exec(ctx, "DELETE FROM sessions WHERE admin_id=$1", id); err != nil {
+		return err
+	}
+	return employeeAuditDetails(ctx, tx, id, id, "employee.password_recovered", nil, map[string]bool{"password_changed": true})
 }

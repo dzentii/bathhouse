@@ -61,7 +61,7 @@ func Admission(maximum int) func(http.Handler) http.Handler {
 var requestRateScript = redis.NewScript(`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n`)
 
 func heavyRequest(r *http.Request) bool {
-	for _, suffix := range []string{"/pdf", "/availability-calendar", "/availability", "/history", "/admin/orders", "/admin/orders/search", "/admin/operations", "/admin/visits", "/admin/cashier/shifts", "/admin/reports/sales", "/admin/resource-blocks/preview", "/admin/reports/daily", "/admin/reports/period", "/admin/reports/orders", "/admin/reports/snapshots", "/occupancy", "/security-events"} {
+	for _, suffix := range []string{"/pdf", "/availability-calendar", "/availability", "/history", "/admin/orders", "/admin/orders/search", "/admin/tickets/lookup", "/readiness", "/admin/booking-coverage", "/admin/booking-changes/preview", "/admin/booking-changes/apply", "/admin/operations", "/admin/visits", "/admin/cashier/shifts", "/admin/reports/refunds", "/admin/reports/acquiring", "/admin/reports/sales", "/admin/resource-blocks/preview", "/admin/reports/daily", "/admin/reports/period", "/admin/reports/orders", "/admin/reports/snapshots", "/occupancy", "/security-events"} {
 		if strings.HasSuffix(r.URL.Path, suffix) {
 			return true
 		}

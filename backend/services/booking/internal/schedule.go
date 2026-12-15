@@ -156,24 +156,24 @@ func ValidateSelection(d Department, s Selection, now time.Time, checkHorizon bo
 		}
 		seen[id] = true
 	}
-	total, withSeat, adults := 0, 0, 0
+	ages := d.rulesAt(s.StartsAt).AgePolicy.effective()
 	for _, g := range s.Guests {
 		if g.Age < 0 || g.Age > 120 || g.Count < 1 || g.Count > 100 {
 			return platform.Bad("Недопустимые возраст или количество гостей")
 		}
-		total += g.Count
-		if g.Age >= 8 {
-			withSeat += g.Count
-		}
-		if g.Age >= 18 {
-			adults += g.Count
-		}
 	}
-	if total > d.MaxGuests || adults == 0 {
+	c := ages.count(s.Guests)
+	if c.total() > d.MaxGuests || c.adults == 0 {
 		return platform.Bad("Превышена вместимость или отсутствует совершеннолетний сопровождающий")
 	}
-	if d.Mode == "session" && withSeat != len(s.ResourceIDs) {
-		return platform.Bad("Каждому гостю от 8 лет требуется отдельное место")
+	if !ages.accompanied(c) {
+		return platform.Bad("Недостаточно совершеннолетних сопровождающих для группы")
+	}
+	if d.Mode == "session" && c.full != len(s.ResourceIDs) {
+		return platform.Bad(fmt.Sprintf("Каждому гостю от %d лет требуется отдельное место", ages.FullFrom))
+	}
+	if d.Mode != "session" && s.Guardians != nil {
+		return platform.Bad("Выбор сопровождающих доступен только для сеансов")
 	}
 	if d.Mode == "sauna" && len(s.ResourceIDs) != 1 {
 		return platform.Bad("Сауна оформляется целиком одним ресурсом")

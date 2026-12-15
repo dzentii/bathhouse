@@ -95,3 +95,13 @@ func TestPublicationDates(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, first.Equal(local("2027-01-05 00:00")))
 }
+
+func TestRefundAvailabilityFollowsVisits(t *testing.T) {
+	o := Order{Status: "confirmed", BookingSource: "web", ServerTime: local("2027-01-02 12:00"), Selection: Selection{StartsAt: local("2027-01-02 13:00")}, Amount: 10000, Quote: Quote{Mode: "session", Resources: []Resource{{}, {}}, Guests: []Guest{{18, 2}}}}
+	require.True(t, canRefundUnused(o, []int{1}))
+	require.False(t, canRefundUnused(o, []int{0}))
+	require.False(t, canRefundUnused(o, []int{1, 2}))
+	o.Quote.Guests = []Guest{{18, 1}, {16, 1}}
+	require.False(t, canRefundUnused(o, []int{1}))
+	require.True(t, canRefundUnused(o, nil))
+}

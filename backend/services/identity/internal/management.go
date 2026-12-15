@@ -18,21 +18,24 @@ import (
 )
 
 type Employee struct {
-	ID          string    `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	Role        string    `json:"role"`
-	Active      bool      `json:"active"`
-	Version     int64     `json:"version"`
-	CreatedAt   time.Time `json:"created_at"`
-	BathIDs     []int32   `json:"bath_ids"`
+	ResetUntil  *time.Time       `json:"password_reset_until,omitempty"`
+	Temporary   *temporaryAccess `json:"temporary_access,omitempty"`
+	Effective   []int32          `json:"effective_bath_ids"`
+	ID          string           `json:"id"`
+	Username    string           `json:"username"`
+	DisplayName string           `json:"display_name"`
+	Role        string           `json:"role"`
+	Active      bool             `json:"active"`
+	Version     int64            `json:"version"`
+	CreatedAt   time.Time        `json:"created_at"`
+	BathIDs     []int32          `json:"bath_ids"`
 }
 
-const employeeColumns = "id::text,username,display_name,role,active,version,created_at,bath_ids"
+const employeeColumns = "id::text,username,display_name,role,active,version,created_at,bath_ids,password_reset_until," + effectiveBaths + `,CASE WHEN temporary_bath_ids IS NOT NULL THEN jsonb_build_object('bath_ids',temporary_bath_ids,'starts_at',temporary_from,'ends_at',temporary_until) END`
 
 func employee(row pgx.Row) (Employee, error) {
 	var e Employee
-	err := row.Scan(&e.ID, &e.Username, &e.DisplayName, &e.Role, &e.Active, &e.Version, &e.CreatedAt, &e.BathIDs)
+	err := row.Scan(&e.ID, &e.Username, &e.DisplayName, &e.Role, &e.Active, &e.Version, &e.CreatedAt, &e.BathIDs, &e.ResetUntil, &e.Effective, &e.Temporary)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Сотрудник не найден")
 	}
@@ -43,6 +46,9 @@ func (s *Service) authenticate(next http.Handler) http.Handler {
 		a, _, err := s.session(r)
 		if err != nil {
 			platform.Fail(w, err)
+			return
+		}
+		if !platform.CheckOperation(w, r, a) {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(platform.WithAdmin(r.Context(), a)))
@@ -128,6 +134,10 @@ func (s *Service) password(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	if in.Current == in.New {
+		platform.Fail(w, platform.Bad("Новый пароль должен отличаться от текущего"))
+		return
+	}
 	if !validPassword(in.Current) || !validPassword(in.New) {
 		platform.Fail(w, platform.Bad("Пароль должен содержать 12–72 байта"))
 		return
@@ -148,7 +158,10 @@ func (s *Service) password(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var old string
-	if err = tx.QueryRow(r.Context(), "SELECT password_hash FROM admins WHERE id=$1 AND active FOR UPDATE", a.ID).Scan(&old); err != nil {
+	if err = tx.QueryRow(r.Context(), "SELECT password_hash FROM admins WHERE id=$1 AND active AND password_reset_until IS NULL AND EXISTS (SELECT FROM sessions WHERE admin_id=$1 AND id=$2 AND expires_at>clock_timestamp()) FOR UPDATE", a.ID, a.SessionID).Scan(&old); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = platform.Err(401, "session_revoked", "Сессия завершена")
+		}
 		platform.Fail(w, err)
 		return
 	}
@@ -266,12 +279,15 @@ func (s *Service) createEmployee(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Version     int64           `json:"version" validate:"required,min=1"`
-		DisplayName *string         `json:"display_name"`
-		Role        *string         `json:"role"`
-		Active      *bool           `json:"active"`
-		Password    *string         `json:"password"`
-		BathIDs     json.RawMessage `json:"bath_ids"`
+		Temporary   *temporaryAccess `json:"temporary_access"`
+		Clear       bool             `json:"clear_temporary_access"`
+		Revoke      bool             `json:"revoke_sessions"`
+		Version     int64            `json:"version" validate:"required,min=1"`
+		DisplayName *string          `json:"display_name"`
+		Role        *string          `json:"role"`
+		Active      *bool            `json:"active"`
+		Password    *string          `json:"password"`
+		BathIDs     json.RawMessage  `json:"bath_ids"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
@@ -280,7 +296,7 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "employeeID")
 	a := platform.CurrentAdmin(r.Context())
 	parsedID, parseErr := uuid.Parse(id)
-	if parseErr != nil || in.DisplayName == nil && in.Role == nil && in.Active == nil && in.Password == nil && in.BathIDs == nil {
+	if parseErr != nil || in.Clear && in.Temporary != nil || !in.Clear && !in.Revoke && in.Temporary == nil && in.DisplayName == nil && in.Role == nil && in.Active == nil && in.Password == nil && in.BathIDs == nil {
 		platform.Fail(w, platform.Bad("Нужны корректный сотрудник и изменения"))
 		return
 	}
@@ -339,9 +355,20 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	accessChanged := (e.BathIDs == nil) != (before.BathIDs == nil) || !slices.Equal(e.BathIDs, before.BathIDs)
-	if !e.Active || e.Role != "owner" {
+	if in.Clear || !e.Active || before.Role != e.Role || accessChanged {
+		e.Temporary = nil
+	}
+	if in.Temporary != nil {
+		if err = s.validateTemporary(r.Context(), tx, e, in.Temporary); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		e.Temporary = in.Temporary
+	}
+	temporaryChanged := !before.Temporary.equal(e.Temporary)
+	if !e.Active || e.Role != "owner" || in.Password != nil || e.ResetUntil != nil {
 		var owners int
-		if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM admins WHERE role='owner' AND active AND id<>$1", id).Scan(&owners); err != nil {
+		if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM admins WHERE role='owner' AND active AND password_reset_until IS NULL AND id<>$1", id).Scan(&owners); err != nil {
 			platform.Fail(w, err)
 			return
 		}
@@ -352,6 +379,10 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 	}
 	var passwordHash *string
 	if in.Password != nil {
+		if !e.Active {
+			platform.Fail(w, platform.Bad("Сначала активируйте сотрудника"))
+			return
+		}
 		h, err := bcrypt.GenerateFromPassword([]byte(*in.Password), 12)
 		if err != nil {
 			platform.Fail(w, err)
@@ -360,18 +391,23 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 		value := string(h)
 		passwordHash = &value
 	}
-	e, err = employee(tx.QueryRow(r.Context(), "UPDATE admins SET display_name=$2,role=$3,active=$4,password_hash=COALESCE($5,password_hash),bath_ids=$6,version=version+1 WHERE id=$1 RETURNING "+employeeColumns, id, e.DisplayName, e.Role, e.Active, passwordHash, e.BathIDs))
+	var ids []int32
+	var start, end *time.Time
+	if t := e.Temporary; t != nil {
+		ids, start, end = t.Baths, &t.From, &t.Until
+	}
+	e, err = employee(tx.QueryRow(r.Context(), "UPDATE admins SET display_name=$2,role=$3,active=$4,password_hash=COALESCE($5,password_hash),password_reset_until=CASE WHEN $5::text IS NOT NULL THEN clock_timestamp()+interval '30 minutes' WHEN NOT $4 AND password_reset_until IS NOT NULL THEN clock_timestamp() ELSE password_reset_until END,bath_ids=$6,temporary_bath_ids=$7,temporary_from=$8,temporary_until=$9,version=version+1 WHERE id=$1 RETURNING "+employeeColumns, id, e.DisplayName, e.Role, e.Active, passwordHash, e.BathIDs, ids, start, end))
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	if !e.Active || in.Password != nil || in.Role != nil || accessChanged {
+	if !e.Active || in.Password != nil || in.Role != nil || accessChanged || temporaryChanged || in.Revoke {
 		if _, err = tx.Exec(r.Context(), "DELETE FROM sessions WHERE admin_id=$1", id); err != nil {
 			platform.Fail(w, err)
 			return
 		}
 	}
-	if err = auditEmployeePatch(r.Context(), tx, a.ID, before, e, in.Password != nil, accessChanged); err != nil {
+	if err = auditEmployeePatch(r.Context(), tx, a.ID, before, e, in.Password != nil, accessChanged, in.Revoke); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -396,7 +432,7 @@ func ownerTransaction(ctx context.Context, tx pgx.Tx, a platform.Admin) error {
 		return err
 	}
 	var allowed bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM admins a JOIN sessions s ON s.admin_id=a.id WHERE a.id=$1 AND a.active AND a.role='owner' AND s.id=$2 AND s.expires_at>clock_timestamp())", a.ID, a.SessionID).Scan(&allowed); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM admins a JOIN sessions s ON s.admin_id=a.id WHERE a.id=$1 AND a.active AND a.password_reset_until IS NULL AND a.role='owner' AND s.id=$2 AND s.expires_at>clock_timestamp())", a.ID, a.SessionID).Scan(&allowed); err != nil {
 		return err
 	}
 	if !allowed {

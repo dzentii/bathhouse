@@ -28,7 +28,7 @@ func audit(ctx context.Context, tx pgx.Tx, admin platform.Admin, action, id stri
 	return e
 }
 func (s *Service) invalidate(ctx context.Context, id string) {
-	_ = s.Redis.Del(ctx, "booking:config:v5:"+id).Err()
+	_ = s.Redis.Del(ctx, "booking:config:v7:"+id).Err()
 }
 func (s *Service) saveSchedule(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -73,30 +73,13 @@ func (s *Service) saveSchedule(w http.ResponseWriter, r *http.Request) {
 	}
 	proposed := d
 	proposed.Schedule = in.Schedule
-	rows, e := tx.Query(r.Context(), "SELECT selection,quote FROM orders WHERE department_id=$1 AND status IN ('held','confirmed') AND ends_at>clock_timestamp()", id)
+	check, e := reviewOrders(r.Context(), tx, proposed)
 	if e != nil {
 		platform.Fail(w, e)
 		return
 	}
-	for rows.Next() {
-		var sel Selection
-		var q Quote
-		if e = rows.Scan(&sel, &q); e != nil {
-			rows.Close()
-			platform.Fail(w, e)
-			return
-		}
-		g, err := allowedSlot(proposed, sel)
-		if err != nil || g != q.Gender {
-			rows.Close()
-			platform.Fail(w, platform.Conflict("existing_order_conflict", "Изменение нарушает действующее удержание или подтверждённый заказ"))
-			return
-		}
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		platform.Fail(w, e)
+	if check.Conflicts > 0 {
+		platform.Fail(w, platform.Conflict("existing_order_conflict", "Изменение нарушает действующее удержание или подтверждённый заказ"))
 		return
 	}
 	if _, e = tx.Exec(r.Context(), "UPDATE departments SET schedule=$2,schedule_version=schedule_version+1 WHERE id=$1", id, bytesJSON(in.Schedule)); e != nil {
@@ -447,6 +430,14 @@ func (s *Service) adminOrders(w http.ResponseWriter, r *http.Request) {
 		args = append(args, v)
 		where += fmt.Sprintf(" AND %s=$%d", field, len(args))
 	}
+	if v := r.URL.Query().Get("cashier_id"); v != "" {
+		if uuid.Validate(v) != nil {
+			platform.Fail(w, platform.Bad("Некорректный cashier_id"))
+			return
+		}
+		where += " AND booking_source='cashier'"
+		add("staff_actor_id", v)
+	}
 	if v := r.URL.Query().Get("department_id"); v != "" {
 		add("department_id", v)
 	}
@@ -509,6 +500,7 @@ func (s *Service) adminOrders(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
+	removeListSecrets(items)
 	platform.JSON(w, 200, map[string]any{"items": items, "limit": limit, "offset": offset, "test_mode": true})
 }
 func (s *Service) auditList(w http.ResponseWriter, r *http.Request) {

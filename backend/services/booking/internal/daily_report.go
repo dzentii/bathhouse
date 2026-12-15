@@ -52,7 +52,7 @@ const reportDepartments = `departments_in_scope AS (
 const reportOrders = `report_orders AS (
  SELECT o.id,o.department_id,d.bath_id,o.starts_at,o.ends_at,o.booking_source,o.amount_kopecks,o.test_tender,
    CASE WHEN o.status='released' THEN 'cancelled' ELSE o.status END AS report_status,
-   CASE WHEN o.status='confirmed' AND o.booking_source IN ('web','cashier') THEN o.amount_kopecks ELSE 0 END AS test_paid
+   CASE WHEN o.status='confirmed' AND o.booking_source IN ('web','cashier') THEN CASE WHEN o.deposit_paid_kopecks>0 AND o.balance_paid_at IS NULL THEN o.deposit_paid_kopecks ELSE o.amount_kopecks END ELSE 0 END AS test_paid
  FROM departments_in_scope d JOIN orders o ON o.department_id=d.id
  WHERE o.starts_at >= $1::timestamptz AND o.starts_at < $2::timestamptz
    AND (o.status='confirmed' OR o.status='held' AND o.expires_at>transaction_timestamp()

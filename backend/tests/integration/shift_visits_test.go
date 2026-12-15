@@ -12,6 +12,12 @@ import (
 const shifts = "/api/v1/admin/cashier/shifts"
 
 type shiftView struct {
+	Overnight    bool  `json:"open_since_previous_day"`
+	CashSales    int64 `json:"cash_ticket_kopecks"`
+	CardSales    int64 `json:"card_ticket_kopecks"`
+	CardOvertime int64 `json:"card_overtime_kopecks"`
+	Count        int64 `json:"count"`
+
 	ID         string
 	Version    int
 	Expected   int64  `json:"expected_kopecks"`
@@ -113,6 +119,11 @@ func TestWalkinShift(t *testing.T) {
 	s.call("POST", end, s.admin, key, closeBody, 200, &shift)
 	require.NotNil(t, shift.Difference)
 	require.EqualValues(t, -100, *shift.Difference)
+	require.EqualValues(t, 20000, shift.CardSales)
+	var discrepancies struct{ Items []shiftView }
+	s.call("GET", fmt.Sprintf("%s?status=discrepancy&bath_id=%d", shifts, d.BathID), s.admin, "", nil, 200, &discrepancies)
+	require.Len(t, discrepancies.Items, 1)
+	require.Equal(t, shift.ID, discrepancies.Items[0].ID)
 	s.call("POST", end, s.admin, key, closeBody, 200, nil)
 	s.call("POST", path+"/sales", s.admin, "", sale, 409, nil)
 }
@@ -134,4 +145,49 @@ func TestHoldRecovery(t *testing.T) {
 	s.call("POST", path+"/recover", s.admin, k, b, 200, nil)
 	s.call("GET", path, s.admin, "", nil, 200, &o)
 	require.Equal(t, "expired", o.Status)
+}
+
+func TestShiftCloseVersusSale(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	d := reviewDepartment(s, "session")
+	var info managedDepartment
+	s.call("POST", fmt.Sprintf("/api/v1/admin/baths/%d/departments", d.BathID), s.admin, "", map[string]any{"name": "Закрытие кассы", "mode": "info", "active": true}, 202, &info)
+	s.waitDepartment(info.ID)
+	path := "/api/v1/admin/walkins/" + info.ID
+	s.call("PUT", path, s.admin, "", map[string]any{"version": 0, "unit_kopecks": 10000, "duration_minutes": 60, "enabled": true, "capacity": 2}, 200, nil)
+	var shift shiftView
+	s.call("POST", shifts, s.admin, "", map[string]any{"bath_id": d.BathID, "opening_kopecks": 500}, 201, &shift)
+	sale := map[string]any{"shift_id": shift.ID, "version": 1, "test_tender": "cash", "guests": []map[string]int{{"age": 30, "count": 1}}, "expected_amount_kopecks": 10000}
+	end := shifts + "/" + shift.ID + "/close"
+	type response struct {
+		code int
+		err  error
+	}
+	start := make(chan struct{})
+	done := make(chan response, 2)
+	submit := func(target string, body any) {
+		<-start
+		code, _, err := s.raw("POST", target, s.admin, uuid.NewString(), body)
+		done <- response{code, err}
+	}
+	go submit(path+"/sales", sale)
+	go submit(end, map[string]any{"version": shift.Version, "actual_kopecks": 500})
+	close(start)
+	a, b := <-done, <-done
+	require.NoError(t, a.err)
+	require.NoError(t, b.err)
+	s.call("GET", shifts+"/"+shift.ID, s.admin, "", nil, 200, &shift)
+	if shift.Difference == nil {
+		require.ElementsMatch(t, []int{201, 409}, []int{a.code, b.code})
+		require.EqualValues(t, 1, shift.Count)
+		require.EqualValues(t, 10500, shift.Expected)
+		s.call("POST", end, s.admin, "", map[string]any{"version": shift.Version, "actual_kopecks": shift.Expected}, 200, &shift)
+	} else {
+		require.ElementsMatch(t, []int{200, 409}, []int{a.code, b.code})
+		require.Zero(t, shift.Count)
+		require.EqualValues(t, 500, shift.Expected)
+	}
+	require.NotNil(t, shift.Difference)
+	require.Zero(t, *shift.Difference)
 }
