@@ -1,6 +1,8 @@
 package booking
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"time"
@@ -48,6 +50,11 @@ func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public b
 		e = internalResponse(ctx, req, s.Config.InternalKey, &d)
 	}
 	if e != nil {
+		var upstream *platform.APIError
+		if !public && r.Method == http.MethodPost && errors.As(e, &upstream) && upstream.Status == 503 {
+			s.recoverWalkin(w, r, id, e)
+			return
+		}
 		platform.Fail(w, e)
 		return
 	}
@@ -199,6 +206,44 @@ func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public b
 		return
 	}
 	s.finishStaffBooking(w, r, op, orderID, 201)
+}
+
+// A committed sale may have lost its HTTP response just before a Catalog
+// outage. Only replay the exact encrypted receipt after checking current
+// permissions against both the sale snapshot and the local department.
+func (s *Service) recoverWalkin(w http.ResponseWriter, r *http.Request, id string, unavailable error) {
+	ctx := r.Context()
+	a := platform.CurrentAdmin(ctx)
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	op, err := platform.LoadOperation(r, tx, "walkin:"+a.ID, s.Config.InternalKey)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	body := op.ReplayBody()
+	if body == nil {
+		platform.Fail(w, unavailable)
+		return
+	}
+	var sale Order
+	if err = json.Unmarshal(body, &sale); err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	if !cashierOwns(a, sale) || sale.Status != "confirmed" || sale.DepartmentID != id || !a.CanAccessBath(int32(sale.Quote.BathID)) {
+		platform.Fail(w, missingOrder)
+		return
+	}
+	if err = checkDepartmentBath(ctx, tx, id); err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	op.Replay(w, r)
 }
 
 func walkPrice(p walkPolicy, guests []Guest) ([]PriceLine, int, int64) {

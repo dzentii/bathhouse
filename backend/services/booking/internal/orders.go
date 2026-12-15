@@ -62,6 +62,10 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
+	owner := visitorFrom(r.Context()).ID
+	if owner != "" {
+		key = platform.Hash("visitor:" + owner + ":" + key)
+	}
 	in.Buyer, e = normalizeBuyer(in.Buyer)
 	if e != nil {
 		platform.Fail(w, e)
@@ -88,7 +92,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	op, e := platform.LoadOperation(r, tx, "order:create", s.Config.InternalKey)
+	op, e := platform.LoadOperation(r, tx, "order:create"+owner, s.Config.InternalKey)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -115,7 +119,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		}
 		s.decorate(&existing)
 		op.BindOrder(existing.ID, existing.AccessExpiresAt)
-		op.Commit(w, r, 200, map[string]any{"order": existing, "order_token": capability(existing.ID, s.Config.OrderKey, "order")})
+		op.Commit(w, r, 200, s.createdResponse(existing, owner))
 		return
 	}
 	d, e := department(r.Context(), tx, in.Selection.DepartmentID, true)
@@ -135,7 +139,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	}
 	id := uuid.NewString()
 	token := capability(id, s.Config.OrderKey, "order")
-	res, e := tx.Exec(r.Context(), `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,amount_kopecks,starts_at,ends_at) VALUES($1,$2,'draft',$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(idempotency_hash) DO NOTHING`, id, d.ID, platform.Hash(token), key, hash, bytesJSON(in.Selection), bytesJSON(in.Buyer), bytesJSON(q), q.Amount, in.Selection.StartsAt, in.Selection.EndsAt)
+	res, e := tx.Exec(r.Context(), `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,amount_kopecks,starts_at,ends_at,visitor_id) VALUES($1,$2,'draft',$3,$4,$5,$6,$7,$8,$9,$10,$11,nullif($12,'')::uuid) ON CONFLICT(idempotency_hash) DO NOTHING`, id, d.ID, platform.Hash(token), key, hash, bytesJSON(in.Selection), bytesJSON(in.Buyer), bytesJSON(q), q.Amount, in.Selection.StartsAt, in.Selection.EndsAt, owner)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -161,7 +165,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	}
 	s.decorate(&o)
 	op.BindOrder(o.ID, o.AccessExpiresAt)
-	op.Commit(w, r, status, map[string]any{"order": o, "order_token": capability(o.ID, s.Config.OrderKey, "order")})
+	op.Commit(w, r, status, s.createdResponse(o, owner))
 }
 func (s *Service) read(w http.ResponseWriter, r *http.Request) {
 	o, e := s.readOrder(r, false)

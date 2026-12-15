@@ -269,3 +269,11 @@ func RunReceiptCleanup(ctx context.Context, db interface {
 		}
 	}
 }
+
+// Separate notification payloads from response receipts.
+func SealNotification(key string, data []byte) ([]byte, error) {
+	return seal("notification:"+key, data)
+}
+func OpenNotification(key string, data []byte) ([]byte, error) {
+	return unseal("notification:"+key, data)
+}

@@ -429,8 +429,27 @@ func TestRegressionHistoryCursorDatabaseCollation(t *testing.T) {
 	require.Zero(t, duplicates)
 }
 
-func TestRegressionHoldQuotaAndSnapshot(t *testing.T) {
+func quotaService(t *testing.T) *Service {
+	t.Helper()
 	s, _ := auditService(t)
+	d, err := department(t.Context(), s.DB, "b1-female-general", false)
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.HandleFunc(fmt.Sprintf("GET /internal/baths/%d/sales", d.BathID), func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("department_id") != d.ID {
+			http.NotFound(w, r)
+			return
+		}
+		platform.JSON(w, http.StatusOK, platform.BathSales{ID: d.BathID, Version: 1, Active: true, Items: []platform.SalesDepartment{{ID: d.ID, Active: true, Sync: "ready", Mode: d.Mode}}})
+	})
+	catalog := httptest.NewServer(mux)
+	t.Cleanup(catalog.Close)
+	s.Config.CatalogURL = catalog.URL
+	return s
+}
+
+func TestRegressionHoldQuotaAndSnapshot(t *testing.T) {
+	s := quotaService(t)
 	s.Config.MaxActiveHoldsPerClient = 2
 	s.Config.MaxHeldResourcesPerClient = 2
 	ctx := context.Background()
@@ -667,4 +686,55 @@ func TestRegressionAdminScopeAfterDraftMove(t *testing.T) {
 	require.ErrorAs(t, err, &api)
 	require.Equal(t, 404, api.Status)
 	require.Empty(t, orders[0].DepartmentID)
+}
+
+func TestRegressionConcurrentHoldQuota(t *testing.T) {
+	s := quotaService(t)
+	s.Config.InternalKey = uuid.NewString()
+	const attempts = 6
+	dep := "b1-female-general"
+	sel := auditSelection(t, s, dep)
+	rs, err := resources(t.Context(), s.DB, dep)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(rs), attempts+3)
+	type draft struct{ id, token string }
+	for _, limits := range [][2]int{{2, attempts}, {attempts, 2}} {
+		drafts := make([]draft, attempts)
+		for i := range drafts {
+			sel.ResourceIDs = []string{rs[i+3].ID}
+			o, token := auditCreate(t, s, sel)
+			drafts[i] = draft{o.ID, token}
+		}
+		s.Config.MaxActiveHoldsPerClient = limits[0]
+		s.Config.MaxHeldResourcesPerClient = limits[1]
+		type result struct {
+			draft
+			response *httptest.ResponseRecorder
+		}
+		start := make(chan struct{})
+		results := make(chan result, attempts)
+		for _, d := range drafts {
+			go func() {
+				<-start
+				results <- result{d, auditRequest(s, "POST", "/api/v1/orders/"+d.id+"/hold", d.token, uuid.NewString(), struct{}{})}
+			}()
+		}
+		close(start)
+		var held []draft
+		for range attempts {
+			res := <-results
+			if res.response.Code == 200 {
+				held = append(held, res.draft)
+			} else {
+				require.Equal(t, 429, res.response.Code)
+				require.Contains(t, res.response.Body.String(), "hold_quota_exceeded")
+				require.Equal(t, "60", res.response.Header().Get("Retry-After"))
+			}
+		}
+		require.Len(t, held, 2)
+		for _, d := range held {
+			w := auditRequest(s, "POST", "/api/v1/orders/"+d.id+"/release", d.token, uuid.NewString(), struct{}{})
+			require.Equal(t, 200, w.Code)
+		}
+	}
 }

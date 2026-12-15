@@ -133,7 +133,7 @@ func (s *Service) sharePass(w http.ResponseWriter, r *http.Request) {
 	}
 	o, err := getOrder(r.Context(), s.DB, chi.URLParam(r, "orderID"), false)
 	if err == nil {
-		err = authorize(o, platform.Bearer(r))
+		err = authorizeRequest(r.Context(), o, platform.Bearer(r))
 	}
 	if err != nil {
 		platform.Fail(w, err)

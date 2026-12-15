@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -88,12 +89,21 @@ func (s *Service) saveSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	meta := snapshotInfo{ID: uuid.NewString(), SavedAt: result.calculatedAt.UTC(), SavedBy: actor.ID, From: result.From, To: result.To, DepartmentID: in.DepartmentID}
-	// Departments are ordered by bath, then ID.
+	// A refund or a shift closing can fall on a day without any visits.
 	for _, d := range result.Departments {
-		if n := len(meta.BathIDs); n == 0 || meta.BathIDs[n-1] != d.BathID {
-			meta.BathIDs = append(meta.BathIDs, d.BathID)
-		}
+		meta.BathIDs = append(meta.BathIDs, d.BathID)
 	}
+	for _, x := range result.Performance.Entries {
+		meta.BathIDs = append(meta.BathIDs, x.Bath)
+	}
+	for _, x := range result.Performance.Closings {
+		meta.BathIDs = append(meta.BathIDs, x.Bath)
+	}
+	for _, x := range result.Performance.Sessions {
+		meta.BathIDs = append(meta.BathIDs, x.Bath)
+	}
+	slices.Sort(meta.BathIDs)
+	meta.BathIDs = slices.Compact(meta.BathIDs)
 	if len(meta.BathIDs) == 0 {
 		platform.Fail(w, platform.Err(404, "not_found", "Нет доступных отделений для сохранения"))
 		return

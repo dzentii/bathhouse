@@ -95,6 +95,9 @@ func TestEmployeeBathAccess(t *testing.T) {
 	s.call("GET", "/api/v1/admin/schedules/b1-male-general", local, "", nil, 200, nil)
 	for _, foreignPath := range []string{
 		secondPath, secondPath + "/history", secondPath + "/payments",
+		"/api/v1/admin/operations/issues?order_id=" + second,
+		"/api/v1/admin/operations/issues?scope=shifts&bath_id=2",
+		"/api/v1/admin/operations/issues?scope=catalog&bath_id=2",
 		"/api/v1/admin/baths/2", "/api/v1/admin/baths/2/departments",
 		"/api/v1/admin/departments/" + foreignDepartment,
 		"/api/v1/admin/departments/" + foreignDepartment + "/history",
@@ -119,6 +122,7 @@ func TestEmployeeBathAccess(t *testing.T) {
 	s.call("POST", orders+"/staff-bookings", local, "", map[string]any{
 		"selection": foreign, "buyer": map[string]string{"name": "Scope test", "phone": "+79000000000"}, "channel": "phone", "expected_amount_kopecks": 100,
 	}, 404, nil)
+	s.call("POST", secondPath+"/recover", local, uuid.NewString(), map[string]any{"version": 1, "action": "release_stale", "reason": "Denied"}, 404, nil)
 	s.call("POST", secondPath+"/cancel", local, "", map[string]any{"version": 1, "reason": "Denied"}, 404, nil)
 	s.call("POST", "/api/v1/admin/baths", local, "", map[string]any{}, 403, nil)
 	s.call("GET", "/api/v1/admin/audit", local, "", nil, 403, nil)

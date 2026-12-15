@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"net/url"
 	"testing"
+	"time"
 )
 
 const shifts = "/api/v1/admin/cashier/shifts"
@@ -124,6 +125,39 @@ func TestWalkinShift(t *testing.T) {
 	s.call("GET", fmt.Sprintf("%s?status=discrepancy&bath_id=%d", shifts, d.BathID), s.admin, "", nil, 200, &discrepancies)
 	require.Len(t, discrepancies.Items, 1)
 	require.Equal(t, shift.ID, discrepancies.Items[0].ID)
+	var issues struct {
+		Items []struct {
+			Code  string
+			Shift string `json:"shift_id"`
+		}
+	}
+	s.call("GET", fmt.Sprintf("/api/v1/admin/operations/issues?scope=shifts&bath_id=%d", d.BathID), s.admin, "", nil, 200, &issues)
+	require.Len(t, issues.Items, 1)
+	require.Equal(t, "cash_discrepancy", issues.Items[0].Code)
+	require.Equal(t, shift.ID, issues.Items[0].Shift)
+	zone, err := time.LoadLocation("Asia/Yekaterinburg")
+	require.NoError(t, err)
+	now := time.Now().In(zone)
+	var r struct {
+		Performance struct {
+			Turnover struct {
+				Net     int64 `json:"shift_net_kopecks"`
+				Invalid int   `json:"unmatched_count"`
+			}
+			Attendance struct {
+				Entered int `json:"entered_guests"`
+				Inside  int `json:"inside_guests"`
+			}
+			Closed []shiftView `json:"closed_shifts"`
+		}
+	}
+	s.call("GET", fmt.Sprintf("/api/v1/admin/reports/period?from=%s&to=%s&bath_id=%d", now.AddDate(0, 0, -1).Format(time.DateOnly), now.Format(time.DateOnly), d.BathID), s.admin, "", nil, 200, &r)
+	require.EqualValues(t, 20000, r.Performance.Turnover.Net)
+	require.Zero(t, r.Performance.Turnover.Invalid)
+	require.Equal(t, 2, r.Performance.Attendance.Entered)
+	require.Zero(t, r.Performance.Attendance.Inside)
+	require.Len(t, r.Performance.Closed, 1)
+	require.Equal(t, shift.Difference, r.Performance.Closed[0].Difference)
 	s.call("POST", end, s.admin, key, closeBody, 200, nil)
 	s.call("POST", path+"/sales", s.admin, "", sale, 409, nil)
 }

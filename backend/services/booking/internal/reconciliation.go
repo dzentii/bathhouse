@@ -11,6 +11,7 @@ import (
 )
 
 type reconciliation struct {
+	Captured bool   `json:"-"`
 	State    string `json:"state"`
 	Expected int64  `json:"refund_kopecks"`
 	Target   int64  `json:"refund_target_kopecks"`
@@ -41,6 +42,9 @@ func compareLedger(o bookedOrder, entries []platform.LedgerEntry) reconciliation
 	mismatch, pending, missing, waiting := !o.Valid || left != 0, false, false, false
 	provider := ""
 	for _, a := range entries {
+		if a.Outcome == "success" && (a.Status == "accepted" || a.Status == "pending" || a.Refunded < a.Amount && a.Provider != "mock") {
+			r.Captured = true
+		}
 		leg, ok := expected[a.ID]
 		if a.Status == "rejected" && !ok {
 			waiting = true
@@ -91,6 +95,10 @@ func compareLedger(o bookedOrder, entries []platform.LedgerEntry) reconciliation
 // One Booking snapshot and one bounded Payment request for the entire page.
 // Never interpret a service outage as a missing payment.
 func (s *Service) reconcileOrders(ctx context.Context, tx pgx.Tx, ids []string) (map[string]reconciliation, error) {
+	return s.compareOrders(ctx, tx, ids, true)
+}
+
+func (s *Service) compareOrders(ctx context.Context, tx pgx.Tx, ids []string, finish bool) (map[string]reconciliation, error) {
 	results := map[string]reconciliation{}
 	if len(ids) == 0 {
 		return results, nil
@@ -106,8 +114,10 @@ func (s *Service) reconcileOrders(ctx context.Context, tx pgx.Tx, ids []string) 
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.Commit(ctx); err != nil {
-		return nil, err
+	if finish {
+		if err = tx.Commit(ctx); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()

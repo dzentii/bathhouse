@@ -73,6 +73,10 @@ func TestBookingBankDeadlineAndCapacity(t *testing.T) {
 	require.NoError(t, err)
 	legacy := uuid.NewString()
 	for _, f := range files {
+		if strings.Contains(f, "000031_") {
+			_, err = db.Exec(ctx, `INSERT INTO order_history(order_id,action,details) VALUES($1,'order.updated','{"buyer_changed":true}')`, legacy)
+			require.NoError(t, err)
+		}
 		if strings.Contains(f, "000025_") {
 			_, err = db.Exec(ctx, `INSERT INTO orders(id,department_id,status,access_hash,idempotency_hash,request_hash,selection,buyer,quote,amount_kopecks,starts_at,ends_at,confirmed_at,ticket_hash,ticket_expires_at)
  VALUES($1,'d','confirmed','','legacy','','{}','{}','{}',731,now()-interval '2 days',now()-interval '1 day',now(),'legacy',now()+interval '1 day')`, legacy)
@@ -88,15 +92,14 @@ func TestBookingBankDeadlineAndCapacity(t *testing.T) {
 		require.NoError(t, e)
 		_, e = db.Exec(ctx, string(b))
 		require.NoError(t, e, f)
-		if strings.Contains(f, "000030_") {
-			t.Run("closure_rollback", func(t *testing.T) { checkClosureMigration(t, db, legacy) })
-		}
 		if strings.Contains(f, "000029_") {
 			t.Run("handoff_rollback", func(t *testing.T) { checkHandoffRollback(t, db, legacy) })
 		}
 	}
+	// checkClosureMigration reads orders using the current application projection.
+	t.Run("closure_rollback", func(t *testing.T) { checkClosureMigration(t, db, legacy) })
 	var intact bool
-	require.NoError(t, db.QueryRow(ctx, `SELECT ticket_hash='legacy' AND `+ledgerMatches+` FROM orders o WHERE id=$1`, legacy).Scan(&intact))
+	require.NoError(t, db.QueryRow(ctx, `SELECT visitor_id IS NULL AND original_phone='' AND ticket_hash='legacy' AND `+ledgerMatches+` FROM orders o WHERE id=$1`, legacy).Scan(&intact))
 	require.True(t, intact)
 	d, err := department(ctx, db, "d", false)
 	require.NoError(t, err)

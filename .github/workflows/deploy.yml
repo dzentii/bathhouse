@@ -23,7 +23,7 @@ jobs:
         working-directory: backend
     env:
       GOMAXPROCS: '2'
-      GOFLAGS: -p=2
+      GOFLAGS: -p=1
       BANYA_INTEGRATION: '0'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -72,8 +72,8 @@ jobs:
         working-directory: backend
     env:
       GOMAXPROCS: '2'
-      GOFLAGS: -p=2
-      COMPOSE_FILE: docker-compose.yml:compose.local.yaml
+      GOFLAGS: -p=1
+      COMPOSE_FILE: docker-compose.yml:compose.local.yaml:compose.visitor.yaml
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: {persist-credentials: false}
@@ -89,8 +89,12 @@ jobs:
         run: docker compose -f docker-compose.yml -f compose.production.yaml -f compose.staging.yaml config --quiet
       - run: docker compose build catalog booking payment identity
       - run: docker compose up -d --no-build --wait --wait-timeout 240
-      - run: go test -count=1 -race -timeout 10m -v ./tests/integration
-        env: {BANYA_INTEGRATION: '1'}
+      - run: go build -o ./tmp/replay-ci ./cmd/replay
+      - run: go test -count=1 -race -timeout 15m -v ./tests/integration
+        env:
+          BANYA_INTEGRATION: '1'
+          BANYA_TEST_INBOX: compose
+          BANYA_TEST_REPLAY_BIN: ../../tmp/replay-ci
       - name: Service status on failure
         if: failure()
         run: docker compose ps -a

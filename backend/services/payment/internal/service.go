@@ -285,7 +285,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	if err := json.Unmarshal(e.Data, &d); err != nil {
 		return err
 	}
-	if uuid.Validate(d.PaymentID) != nil || uuid.Validate(d.OrderID) != nil || (d.Status != "accepted" && d.Status != "declined" && d.Status != "rejected") {
+	if uuid.Validate(d.PaymentID) != nil || uuid.Validate(d.OrderID) != nil || (e.AggregateID != "" && e.AggregateID != d.OrderID) || (d.Status != "accepted" && d.Status != "declined" && d.Status != "rejected") {
 		return errors.New("invalid payment decision")
 	}
 	tx, err := s.DB.Begin(ctx)
@@ -300,17 +300,25 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	if !fresh {
 		return tx.Commit(ctx)
 	}
-	res, err := tx.Exec(ctx, "UPDATE attempts SET status=$2,reason=$3,updated_at=clock_timestamp(),refund_target=CASE WHEN $2='rejected' AND provider<>'mock' AND outcome='success' THEN amount_kopecks ELSE refund_target END,next_check=CASE WHEN $2='rejected' AND provider<>'mock' AND outcome='success' THEN now() ELSE next_check END WHERE id=$1 AND order_id=$4 AND status='pending' AND outcome<>'unknown' AND ($2<>'accepted' OR outcome='success')", d.PaymentID, d.Status, d.Reason, d.OrderID)
+	// A decision must agree with the bank outcome. Only an identical terminal
+	// decision is a harmless duplicate. Roll back the inbox marker otherwise.
+	res, err := tx.Exec(ctx, `UPDATE attempts SET status=$2,reason=$3,updated_at=clock_timestamp(),
+ refund_target=CASE WHEN $2='rejected' AND provider<>'mock' AND outcome='success' THEN amount_kopecks ELSE refund_target END,
+ next_check=CASE WHEN $2='rejected' AND provider<>'mock' AND outcome='success' THEN now() ELSE next_check END
+ WHERE id=$1 AND order_id=$4 AND status='pending' AND outcome<>'unknown'
+ AND ($2='rejected' OR ($2='accepted' AND outcome='success') OR ($2='declined' AND outcome='declined'))`,
+		d.PaymentID, d.Status, d.Reason, d.OrderID)
 	if err != nil {
 		return err
 	}
 	if res.RowsAffected() == 0 {
-		var exists bool
-		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM attempts WHERE id=$1 AND order_id=$2)", d.PaymentID, d.OrderID).Scan(&exists); err != nil {
+		var same bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM attempts WHERE id=$1 AND order_id=$2 AND status=$3 AND reason=$4)`, d.PaymentID, d.OrderID, d.Status, d.Reason).Scan(&same)
+		if err != nil {
 			return err
 		}
-		if !exists {
-			return errors.New("payment attempt not found")
+		if !same {
+			return errors.New("payment decision missing prerequisite or conflicts with attempt")
 		}
 	}
 	return tx.Commit(ctx)

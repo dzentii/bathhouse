@@ -29,7 +29,7 @@ func (s *Service) patchOrder(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if err = authorize(old, token); err != nil {
+	if err = authorizeRequest(r.Context(), old, token); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -62,7 +62,7 @@ func (s *Service) patchOrder(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if err = authorize(o, token); err != nil {
+	if err = authorizeRequest(r.Context(), o, token); err != nil {
 		platform.Fail(w, err)
 		return
 	}
@@ -105,7 +105,7 @@ func (s *Service) patchOrder(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	_, err = tx.Exec(r.Context(), "UPDATE orders SET department_id=$2,selection=$3,buyer=$4,quote=$5,amount_kopecks=$6,starts_at=$7,ends_at=$8,version=version+1 WHERE id=$1", id, o.DepartmentID, bytesJSON(o.Selection), bytesJSON(o.Buyer), bytesJSON(quote), quote.Amount, o.Selection.StartsAt, o.Selection.EndsAt)
+	_, err = tx.Exec(r.Context(), "UPDATE orders SET original_phone=coalesce(original_phone,buyer->>'phone'),department_id=$2,selection=$3,buyer=$4,quote=$5,amount_kopecks=$6,starts_at=$7,ends_at=$8,version=version+1 WHERE id=$1", id, o.DepartmentID, bytesJSON(o.Selection), bytesJSON(o.Buyer), bytesJSON(quote), quote.Amount, o.Selection.StartsAt, o.Selection.EndsAt)
 	if err != nil {
 		platform.Fail(w, err)
 		return

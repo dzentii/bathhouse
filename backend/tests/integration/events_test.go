@@ -3,6 +3,8 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
@@ -86,4 +88,47 @@ func TestPaymentVersusRelease(t *testing.T) {
 		require.Zero(t, count)
 		require.Empty(t, o.TicketURL)
 	}
+}
+
+// Run only with an operator-provided replay binary on a disposable Kafka cluster.
+func TestPaymentDecisionDLQReplay(t *testing.T) {
+	bin := os.Getenv("BANYA_TEST_REPLAY_BIN")
+	if bin == "" {
+		t.Skip("requires local replay binary")
+	}
+	s := newSuite(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
+	defer cancel()
+	broker := platform.Env("BANYA_TEST_KAFKA_ADDR", "localhost:19092")
+	const topic = "banya.events.v1"
+	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, Topic: topic + ".dlq", GroupID: "test-replay-" + uuid.NewString(), StartOffset: kafka.FirstOffset, MinBytes: 1, MaxBytes: 1 << 20, MaxWait: time.Second})
+	defer r.Close()
+	orderID, id := uuid.NewString(), uuid.NewString()
+	decision := platform.PaymentProcessed{OrderID: orderID, PaymentID: id, Status: "declined", Reason: "test_declined"}
+	event := platform.Event{ID: uuid.NewString(), AggregateID: orderID, Type: "booking.payment_processed", Version: 1, OccurredAt: time.Now(), Data: mustJSON(decision)}
+	s.publish(event)
+	for {
+		m, err := r.FetchMessage(ctx)
+		require.NoError(t, err)
+		var received platform.Event
+		if json.Unmarshal(m.Value, &received) != nil || received.ID != event.ID {
+			continue
+		}
+		require.Contains(t, m.Headers, kafka.Header{Key: "failed_group", Value: []byte("payment.v1")})
+		break
+	}
+	var recorded bool
+	require.NoError(t, s.pay.QueryRow(ctx, "SELECT EXISTS(SELECT FROM inbox WHERE id=$1)", event.ID).Scan(&recorded))
+	require.False(t, recorded)
+	_, err := s.pay.Exec(ctx, `INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status)
+ VALUES($1,$2,$3,'replay-fixture',100,'RUB','declined','pending')`, id, orderID, uuid.NewString())
+	require.NoError(t, err)
+	cmd := exec.CommandContext(ctx, bin, "-broker", broker, "-topic", topic, "-group", "payment.v1", "-event-id", event.ID)
+	require.NoError(t, cmd.Run())
+	require.Eventually(t, func() bool {
+		var ok bool
+		err := s.pay.QueryRow(ctx, `SELECT status='declined' AND reason='test_declined' AND EXISTS(SELECT FROM inbox WHERE id=$2)
+ FROM attempts WHERE id=$1`, id, event.ID).Scan(&ok)
+		return err == nil && ok
+	}, 10*time.Second, 200*time.Millisecond)
 }

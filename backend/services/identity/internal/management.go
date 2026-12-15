@@ -63,6 +63,7 @@ func (s *Service) managementRoutes(r chi.Router) {
 		r.Delete("/api/v1/admin/sessions/{sessionID}", s.revokeSession)
 		r.Group(func(r chi.Router) {
 			r.Use(platform.OwnerOnly)
+			r.Post("/api/v1/admin/visitor-recovery", s.visitorWrite)
 			r.Get("/api/v1/admin/employees", s.employees)
 			r.Get("/api/v1/admin/employees/{employeeID}", s.employeeCard)
 			r.Get("/api/v1/admin/security-events", s.securityEvents)

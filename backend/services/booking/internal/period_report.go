@@ -55,6 +55,7 @@ func (s *Service) periodReport(w http.ResponseWriter, r *http.Request) {
 }
 
 type periodResult struct {
+	Performance  *performance      `json:"performance,omitempty"`
 	From         string            `json:"from"`
 	To           string            `json:"to"`
 	TimeZone     string            `json:"time_zone"`
@@ -104,5 +105,9 @@ func (s *Service) calculatePeriod(ctx context.Context, from, to time.Time, filte
 	result.From, result.To = from.Format(time.DateOnly), to.Format(time.DateOnly)
 	result.TimeZone, result.Currency, result.TestMode = Location.String(), "RUB", true
 	result.Totals, result.Days, result.Departments = totals, days, departments
+	result.Performance, err = loadPerformance(ctx, tx, from, to, result.calculatedAt, filters)
+	if err != nil {
+		return result, err
+	}
 	return result, tx.Commit(ctx)
 }

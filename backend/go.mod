@@ -1,8 +1,6 @@
 module banya.local/backend
 
-go 1.27.0
-
-toolchain go1.27.3
+go 1.27.5
 
 require (
 	github.com/go-chi/chi/v5 v5.5.0
@@ -15,7 +13,8 @@ require (
 	github.com/signintech/gopdf v0.38.4
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/crypto v0.58.0
+	go.yaml.in/yaml/v3 v3.0.5
+	golang.org/x/crypto v0.62.0
 )
 
 require (
@@ -33,8 +32,7 @@ require (
 	github.com/pierrec/lz4/v4 v4.1.16 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )

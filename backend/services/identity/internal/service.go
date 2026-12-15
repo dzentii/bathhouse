@@ -43,6 +43,7 @@ func (s *Service) Bootstrap(ctx context.Context) error {
 
 func (s *Service) Routes(r chi.Router) {
 	s.managementRoutes(r)
+	s.visitorRoutes(r)
 	r.With(platform.RequireIdempotency(s.Config.InternalKey)).Post("/api/v1/admin/sessions", s.login)
 	r.Delete("/api/v1/admin/sessions/current", s.logout)
 	r.Group(func(r chi.Router) {
@@ -244,8 +245,11 @@ func Start(ctx context.Context) error {
 		return fmt.Errorf("cannot bootstrap administrator")
 	}
 	work, stop := context.WithCancel(ctx)
+
 	var wg sync.WaitGroup
 	defer func() { stop(); wg.Wait() }()
+	wg.Add(1)
+	go func() { defer wg.Done(); s.notifications(work) }()
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

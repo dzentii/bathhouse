@@ -1,0 +1,7 @@
+# Development only. Read a challenge with compose exec through the local engine.
+services:
+  identity:
+    environment:
+      VISITOR_TEST_INBOX: /tmp/inbox
+    tmpfs:
+      - /tmp/inbox:mode=0700,uid=10001,gid=10001,size=1m

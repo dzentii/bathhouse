@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check all public OpenAPI operations against real HTTP responses on a local MVP."""
 import datetime as dt
+import csv
+import io
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -30,7 +33,7 @@ results = []
 rate_limited_retries = 0
 
 
-def call(method, path, template=None, body=None, token=None, key=None, want=200):
+def call(method, path, template=None, body=None, token=None, key=None, want=200, *, count_coverage=True):
     global rate_limited_retries
     template = template or path.split('?', 1)[0]
     operation = spec['paths'][template][method.lower()]
@@ -55,7 +58,9 @@ def call(method, path, template=None, body=None, token=None, key=None, want=200)
         time.sleep(int(retry))
     if status != want:
         raise SystemExit(f'{method} {template}: HTTP {status}, expected {want}')
-    definition = operation['responses'].get(str(status))
+    definition = operation['responses'].get(str(status), operation['responses'].get('default'))
+    if definition and '$ref' in definition:
+        definition = spec['components']['responses'][definition['$ref'].split('/')[-1]]
     if not definition:
         raise SystemExit(f'{method} {template}: undocumented status {status}')
     value = None
@@ -67,6 +72,10 @@ def call(method, path, template=None, body=None, token=None, key=None, want=200)
         except ValidationError as error:
             location = '/'.join(str(part) for part in error.absolute_path)
             raise SystemExit(f'{method} {template}: schema mismatch at {location}') from None
+    elif 'text/csv' in definition.get('content', {}):
+        value = list(csv.reader(io.StringIO(data.decode('utf-8-sig')), delimiter=';'))
+        assert value[0][0] == 'Время Екатеринбург' and all(len(row) == 16 for row in value)
+        assert all(int(row[10]) - int(row[11]) == int(row[13]) for row in value[1:])
     elif 'text/plain' in definition.get('content', {}):
         value = data.decode()
         Draft202012Validator(definition['content']['text/plain']['schema']).validate(value)
@@ -79,7 +88,8 @@ def call(method, path, template=None, body=None, token=None, key=None, want=200)
         target.chmod(0o600)
     elif data:
         raise SystemExit(f'{method} {template}: expected empty response')
-    covered.add((method.lower(), template))
+    if count_coverage:
+        covered.add((method.lower(), template))
     results.append({'method': method, 'path': template, 'status': status})
     return value
 
@@ -98,6 +108,80 @@ def public_free_selection(department_id='b1-male-general'):
 
 def create(selection):
     return call('POST', '/api/v1/orders', body={'selection': selection, 'buyer': {'name': 'Проверка контракта API', 'phone': '+79000000000'}}, want=201)
+
+
+
+def verify_role_separation(admin, visitor):
+    for template, item in spec['paths'].items():
+        for method, operation in item.items():
+            if method not in ('get', 'post', 'put', 'patch', 'delete'):
+                continue
+            security = operation.get('security', [])
+            if security == [{'visitorBearer': []}]:
+                wrong_token = admin
+            elif {'adminBearer': []} in security and {} not in security:
+                wrong_token = visitor
+            else:
+                continue
+            path = re.sub(r'[{][^}]+[}]', lambda _: str(uuid.uuid4()), template)
+            call(method.upper(), path, template, token=wrong_token, want=401,
+                 body={} if method in ('post', 'patch', 'put') else None, count_coverage=False)
+
+
+def verify_cabinet(admin, order_id, order_token, cash_id):
+    """Only the isolated development operator can read the local inbox."""
+    import subprocess
+    import secrets
+
+    def visitor(action, body, token=None, want=200):
+        return call('POST', '/api/v1/visitor/' + action, body=body, token=token, want=want)
+
+    def proof(phone, purpose, token=None, order=None):
+        body = {'phone': phone, 'purpose': purpose}
+        if order:
+            body['order_id'] = order
+        cid = str(uuid.UUID(visitor('codes', body, token)['challenge_id']))
+        cmd = ['docker', 'compose']
+        if os.environ.get('BANYA_TEST_COMPOSE'):
+            cmd.extend(['-f', os.environ['BANYA_TEST_COMPOSE']])
+        for _ in range(20):
+            time.sleep(.5)
+            result = subprocess.run(cmd + ['exec', '-T', 'identity', 'cat', '/tmp/inbox/' + cid + '.otp'],
+                                    cwd=root, capture_output=True, text=True, timeout=5)
+            if result.returncode == 0:
+                return visitor('verify', {'challenge_id': cid, 'code': result.stdout})['proof']
+        raise SystemExit('Local test delivery failed')
+
+    password = secrets.token_hex(24)
+    phone = '+799%08d' % secrets.randbelow(10**8)
+    user = visitor('register', {'proof': proof(phone, 'register'), 'password': password})
+    token = user['token']
+    verify_role_separation(admin, token)
+    visitor('profile', {'name': 'Проверка'}, token)
+    call('GET', '/api/v1/visitor/me', token=token)
+    cabinet = '/api/v1/cabinet/'
+    fresh = public_free_selection()
+    draft = call('POST', cabinet + 'orders', token=token, want=201,
+                 body={'selection': fresh, 'buyer': {'name': 'Тест', 'phone': phone}})['order']
+    call('POST', cabinet + 'orders/' + draft['id'] + '/repeat-quote', cabinet + 'orders/{orderID}/repeat-quote',
+         token=token, body={k: fresh[k] for k in ('starts_at', 'ends_at')})
+    call('POST', cabinet + 'orders/' + order_id + '/attach', cabinet + 'orders/{orderID}/attach',
+         token=token, body={'order_token': order_token, 'proof': proof('+79000000000', 'claim', token, order_id)})
+    call('POST', '/api/v1/admin/orders/' + cash_id + '/visitor-code', '/api/v1/admin/orders/{orderID}/visitor-code',
+         token=admin, body={'purchase_verified': True})
+    for name in ['orders', 'tickets', 'payments', 'visits', 'refunds']:
+        call('GET', cabinet + name + '?limit=5', token=token)
+    # Negative cases must fail without a second confirmation or valid proof.
+    visitor('phone', {'password': password, 'proof': secrets.token_hex(32)}, token, 401)
+    for action in ('login', 'reset'):
+        visitor(action, {'password': password, 'proof': secrets.token_hex(32)}, want=401)
+    visitor('revoke', {}, token)
+    target = '+798%08d' % secrets.randbelow(10**8)
+    call('POST', '/api/v1/admin/visitor-recovery', token=admin,
+         body={'visitor_id': user['id'], 'phone': target, 'reason': 'Локальная проверка восстановления'})
+    restored = visitor('restore', {'password': password, 'visitor_id': user['id'], 'proof': proof(target, 'restore')})
+    visitor('close', {'password': password, 'proof': secrets.token_hex(32)}, restored['token'], 401)
+    visitor('revoke', {}, restored['token'])
 
 
 call('GET', '/healthz')
@@ -238,6 +322,7 @@ for operation in ('release', 'confirm'):
     if operation == 'confirm':
         payload.update(shift_id=shift['id'], test_tender='card', expected_amount_kopecks=cash_amount)
     done_cash = call('POST', cash_path + '/' + operation, template + '/' + operation, body=payload, token=employee_token)
+verify_cabinet(admin, created['order']['id'], created['order_token'], cash['id'])
 shift_path = shifts + '/' + shift['id']
 shift_template = shifts + '/{shiftID}'
 shift = call('GET', shift_path, shift_template, token=employee_token)
@@ -248,6 +333,17 @@ shift = call('POST', '/api/v1/admin/orders/' + cash['id'] + '/tender-correction'
                    'expected_amount_kopecks': cash_amount, 'reason': 'Ошибочно выбрана карта'}, token=admin)
 assert shift['cash_kopecks'] == cash_amount and shift['card_kopecks'] == 0
 call('POST', shift_path + '/close', shift_template + '/close', body={'version': shift['version'], 'actual_kopecks': cash_amount}, token=employee_token)
+issues = '/api/v1/admin/operations/issues'
+call('GET', issues + '?order_id=' + cash['id'], issues, token=admin)
+call('GET', issues + '?scope=shifts&bath_id=1', issues, token=admin)
+call('GET', issues + '?scope=catalog&bath_id=1', issues, token=admin)
+today = dt.datetime.now(ZoneInfo('Asia/Yekaterinburg')).date()
+finance_query = urllib.parse.urlencode({'from': today - dt.timedelta(days=1), 'to': today})
+export = '/api/v1/admin/reports/accounting.csv'
+movements = call('GET', export + '?' + finance_query, export, token=admin)
+assert any(row[3] == cash['id'] for row in movements[1:])
+financial = call('GET','/api/v1/admin/reports/period?' + finance_query, '/api/v1/admin/reports/period',token=admin)['performance']
+assert sum(int(row[13]) for row in movements[1:]) == financial['turnover']['net_kopecks']
 call('GET', '/api/v1/admin/operations?bath_id=1', token=admin)
 assert call('GET', cash_path.replace('/cashier/holds/', '/orders/') + '/settlement',
             '/api/v1/admin/orders/{orderID}/settlement', token=admin)['recorded_kopecks'] == cash_amount

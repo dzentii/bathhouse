@@ -33,7 +33,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	if err := json.Unmarshal(e.Data, &result); err != nil {
 		return err
 	}
-	if uuid.Validate(result.OrderID) != nil || uuid.Validate(result.PaymentID) != nil || (result.Outcome != "success" && result.Outcome != "declined") {
+	if (e.AggregateID != "" && e.AggregateID != result.OrderID) || uuid.Validate(result.OrderID) != nil || uuid.Validate(result.PaymentID) != nil || (result.Outcome != "success" && result.Outcome != "declined") {
 		return errors.New("invalid payment result")
 	}
 	o, err := getOrder(ctx, s.DB, result.OrderID, false)

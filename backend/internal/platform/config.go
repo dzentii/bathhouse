@@ -80,11 +80,22 @@ func Load(service string) (Config, error) {
 			return c, errors.New("service URLs must be HTTP(S) origins without credentials, query or path")
 		}
 	}
-	if c.DatabaseURL == "" || len(c.InternalKey) < 32 {
+	if c.AllowedOrigin != "" {
+		u, err := url.Parse(c.AllowedOrigin)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.Path != "" || u.Scheme+"://"+u.Host != c.AllowedOrigin ||
+			(u.Scheme != "https" && (u.Scheme != "http" || c.Env == "production")) {
+			return c, errors.New("ALLOWED_ORIGIN must be a single HTTP(S) origin, HTTPS in production")
+		}
+	}
+	if service == "identity" && c.Env != "development" && os.Getenv("VISITOR_TEST_INBOX") != "" {
+		return c, errors.New("VISITOR_TEST_INBOX is development-only")
+	}
+	if c.DatabaseURL == "" || len(strings.TrimSpace(c.InternalKey)) < 32 {
 		return c, errors.New("DATABASE_URL and INTERNAL_API_KEY (at least 32 characters) are required")
 	}
-	if service == "booking" && (len(c.OrderKey) < 32 || len(c.TicketKey) < 32 || c.OrderKey == c.TicketKey) {
-		return c, errors.New("distinct ORDER_TOKEN_KEY and TICKET_TOKEN_KEY of at least 32 characters are required")
+	if service == "booking" && (len(strings.TrimSpace(c.OrderKey)) < 32 || len(strings.TrimSpace(c.TicketKey)) < 32 ||
+		c.OrderKey == c.TicketKey || c.OrderKey == c.InternalKey || c.TicketKey == c.InternalKey) {
+		return c, errors.New("ORDER_TOKEN_KEY, TICKET_TOKEN_KEY and INTERNAL_API_KEY must be distinct and at least 32 characters")
 	}
 	if service == "identity" && (len(c.AdminUser) < 3 || len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72) {
 		return c, errors.New("ADMIN_USERNAME and ADMIN_PASSWORD (12..72 bytes) are required")

@@ -149,6 +149,7 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	VisitorID             string          `json:"-"`
 	ClosureDue            int64           `json:"closure_due_kopecks,omitempty"`
 	ClosureReason         string          `json:"closure_reason,omitempty"`
 	HandoffShift          *string         `json:"handoff_shift_id,omitempty"`

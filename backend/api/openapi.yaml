@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.30.0
+  version: 1.32.0
   description: 'Для административных операций x-staff-roles перечисляет допустимые роли до проверки области бань и принадлежности объекта. Пустой список у входа означает публичную операцию. Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
     суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, controller — контролёр, accountant — бухгалтер),
     история, предпросмотры, PDF. Владелец управляет доступом администратора по баням через bath_ids. Списки фильтруются до пагинации, прямые обращения к чужим объектам возвращают 404. Создание новой бани и общий журнал требуют доступа ко всем баням.
@@ -20,6 +20,1242 @@ tags:
 - name: Билет
 - name: Администрирование
 paths:
+  /api/v1/visitor/codes:
+    post:
+      summary: Запросить код подтверждения
+      operationId: post__api_v1_visitor_codes
+      tags:
+      - Личный кабинет
+      description: Для old, new, close и claim обязателен Bearer посетителя. Для claim обязателен order_id. Только локальный провайдер. Код
+        действует 3 минуты, повтор через 60 секунд.
+      security:
+      - {}
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - phone
+              - purpose
+              properties:
+                phone:
+                  type: string
+                  pattern: ^\+[1-9][0-9]{9,14}$
+                purpose:
+                  type: string
+                  enum:
+                  - register
+                  - login
+                  - reset
+                  - restore
+                  - old
+                  - new
+                  - close
+                  - claim
+                order_id:
+                  type: string
+                  format: uuid
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - challenge_id
+                properties:
+                  challenge_id:
+                    type: string
+                    format: uuid
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/verify:
+    post:
+      summary: Подтвердить одноразовый код
+      operationId: post__api_v1_visitor_verify
+      tags:
+      - Личный кабинет
+      description: Подтверждение действительно 3 минуты и ограничено целью запроса.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - challenge_id
+              - code
+              properties:
+                challenge_id:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{6}$
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - proof
+                properties:
+                  proof:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/register:
+    post:
+      summary: Создать аккаунт
+      operationId: post__api_v1_visitor_register
+      tags:
+      - Личный кабинет
+      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
+        и код нового телефона.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - proof
+              - password
+              properties:
+                proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 72
+                  description: 12–72 байта UTF-8
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSession'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/login:
+    post:
+      summary: Войти
+      operationId: post__api_v1_visitor_login
+      tags:
+      - Личный кабинет
+      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
+        и код нового телефона.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - proof
+              - password
+              properties:
+                proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 72
+                  description: 12–72 байта UTF-8
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSession'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/reset:
+    post:
+      summary: Сменить забытый пароль
+      operationId: post__api_v1_visitor_reset
+      tags:
+      - Личный кабинет
+      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
+        и код нового телефона.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - proof
+              - password
+              - recovery_key
+              properties:
+                proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 72
+                  description: 12–72 байта UTF-8
+                recovery_key:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSession'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/restore:
+    post:
+      summary: Восстановить доступ после проверки сотрудником
+      operationId: post__api_v1_visitor_restore
+      tags:
+      - Личный кабинет
+      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
+        и код нового телефона.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - proof
+              - password
+              - visitor_id
+              properties:
+                proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 72
+                  description: 12–72 байта UTF-8
+                visitor_id:
+                  type: string
+                  format: uuid
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSession'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/me:
+    get:
+      summary: Профиль и активные сеансы
+      operationId: get__api_v1_visitor_me
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorProfile'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/profile:
+    post:
+      summary: Изменить имя
+      operationId: post__api_v1_visitor_profile
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - name
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorOK'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/revoke:
+    post:
+      summary: Завершить сеанс, без session_id завершить все
+      operationId: post__api_v1_visitor_revoke
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                session_id:
+                  type: string
+                  format: uuid
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorOK'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/phone:
+    post:
+      summary: Подтвердить старый и новый номера, отозвать прежние сеансы
+      operationId: post__api_v1_visitor_phone
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - old_proof
+              - proof
+              - password
+              properties:
+                old_proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 72
+                  description: 12–72 байта UTF-8
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorSession'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/visitor/close:
+    post:
+      summary: Закрыть аккаунт и завершить сеансы
+      operationId: post__api_v1_visitor_close
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - proof
+              - password
+              properties:
+                proof:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$
+                password:
+                  type: string
+                  format: password
+                  minLength: 12
+                  maxLength: 72
+                  description: 12–72 байта UTF-8
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorOK'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/admin/visitor-recovery:
+    post:
+      summary: Одобрить смену утраченного номера на 10 минут после проверки личности
+      operationId: post__api_v1_admin_visitor_recovery
+      tags:
+      - Личный кабинет
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      x-staff-roles:
+      - owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - visitor_id
+              - phone
+              - reason
+              properties:
+                visitor_id:
+                  type: string
+                  format: uuid
+                phone:
+                  type: string
+                  pattern: ^\+[1-9][0-9]{9,14}$
+                reason:
+                  type: string
+                  minLength: 10
+                  maxLength: 500
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorOK'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/admin/orders/{orderID}/visitor-code:
+    post:
+      summary: Выдать код привязки после проверки кассовой покупки
+      operationId: post__api_v1_admin_orders_orderID_visitor_code
+      tags:
+      - Личный кабинет
+      description: Повторная выдача с новым ключом отменяет старый код. Действует до 10 минут.
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      x-staff-roles:
+      - owner
+      - admin
+      - cashier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - purchase_verified
+              properties:
+                purchase_verified:
+                  const: true
+      parameters:
+      - in: path
+        name: orderID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - claim_code
+                - expires_at
+                - contact_required
+                properties:
+                  claim_code:
+                    type: string
+                  expires_at:
+                    type: string
+                    format: date-time
+                  contact_required:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/orders:
+    post:
+      summary: Создать веб-заказ с владельцем
+      operationId: post__api_v1_cabinet_orders
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrder'
+      parameters:
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetDraft'
+        '201':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetDraft'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+    get:
+      summary: Заказы посетителя
+      operationId: get__api_v1_cabinet_orders
+      tags:
+      - Личный кабинет
+      description: По убыванию времени события. status фильтрует состояние заказа. Перед действием обновите заказ. Суммы в копейках.
+      security:
+      - visitorBearer: []
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: department_id
+        schema:
+          type: string
+      - in: query
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetPage'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/orders/{orderID}/attach:
+    post:
+      summary: Привязать покупку к аккаунту
+      operationId: post__api_v1_cabinet_orders_orderID_attach
+      tags:
+      - Личный кабинет
+      description: При наличии исходного телефона обязателен proof цели claim на этот заказ. Кассовая покупка доступна только для просмотра.
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - type: object
+                additionalProperties: false
+                required:
+                - order_token
+                - proof
+                properties:
+                  order_token:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+                  proof:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+              - type: object
+                additionalProperties: false
+                required:
+                - claim_code
+                properties:
+                  claim_code:
+                    type: string
+                  proof:
+                    type: string
+                    pattern: ^[a-f0-9]{64}$
+      parameters:
+      - in: path
+        name: orderID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitorOK'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/orders/{orderID}/repeat-quote:
+    post:
+      summary: Рассчитать новую покупку по текущим тарифам
+      operationId: post__api_v1_cabinet_orders_orderID_repeat_quote
+      tags:
+      - Личный кабинет
+      security:
+      - visitorBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - starts_at
+              - ends_at
+              properties:
+                starts_at:
+                  type: string
+                  format: date-time
+                ends_at:
+                  type: string
+                  format: date-time
+                resource_ids:
+                  type: array
+                  items:
+                    type: string
+      parameters:
+      - in: path
+        name: orderID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required:
+                - selection
+                - quote
+                properties:
+                  selection:
+                    $ref: '#/components/schemas/Selection'
+                  quote:
+                    $ref: '#/components/schemas/Quote'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/visits:
+    get:
+      summary: Проходы посетителя
+      operationId: get__api_v1_cabinet_visits
+      tags:
+      - Личный кабинет
+      description: По убыванию времени события. status фильтрует состояние заказа. Перед действием обновите заказ. Суммы в копейках.
+      security:
+      - visitorBearer: []
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: department_id
+        schema:
+          type: string
+      - in: query
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetPage'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/tickets:
+    get:
+      summary: Билеты посетителя
+      operationId: get__api_v1_cabinet_tickets
+      tags:
+      - Личный кабинет
+      description: По убыванию времени события. status фильтрует состояние заказа. Перед действием обновите заказ. Суммы в копейках.
+      security:
+      - visitorBearer: []
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: department_id
+        schema:
+          type: string
+      - in: query
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetPage'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/payments:
+    get:
+      summary: Подтверждённые платежи посетителя
+      operationId: get__api_v1_cabinet_payments
+      tags:
+      - Личный кабинет
+      description: По убыванию времени события. status фильтрует состояние заказа. Перед действием обновите заказ. Суммы в копейках.
+      security:
+      - visitorBearer: []
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: department_id
+        schema:
+          type: string
+      - in: query
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetPage'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/refunds:
+    get:
+      summary: Возвраты посетителя
+      operationId: get__api_v1_cabinet_refunds
+      tags:
+      - Личный кабинет
+      description: По убыванию времени события. status фильтрует состояние заказа. Перед действием обновите заказ. Суммы в копейках.
+      security:
+      - visitorBearer: []
+      parameters:
+      - in: query
+        name: limit
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - in: query
+        name: offset
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: department_id
+        schema:
+          type: string
+      - in: query
+        name: order_id
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Результат операции
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CabinetPage'
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
   /api/v1/baths:
     get:
       summary: Список действующих бань
@@ -810,6 +2046,7 @@ paths:
                 $ref: '#/components/schemas/Error'
       security:
       - orderToken: []
+      - visitorBearer: []
       parameters:
       - name: orderID
         in: path
@@ -825,6 +2062,7 @@ paths:
       description: ''
       security:
       - orderToken: []
+      - visitorBearer: []
       responses:
         '200':
           description: Успешный результат или безопасный повтор
@@ -1002,6 +2240,7 @@ paths:
                 $ref: '#/components/schemas/Error'
       security:
       - orderToken: []
+      - visitorBearer: []
       parameters:
       - name: orderID
         in: path
@@ -1033,7 +2272,7 @@ paths:
       tags: [Билет]
       summary: Получить доступ для получателя одного оплаченного веб-пропуска
       description: Для заказа с seat_passes передайте только seat_index из списка. Иначе используйте 0. Повтор выдаёт тот же секрет до перевыпуска. Доступно до входа и окончания визита. Дополнительного места не создаёт.
-      security: [{orderToken: []}]
+      security: [{orderToken: []}, {visitorBearer: []}]
       parameters:
       - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
       - {name: seatIndex, in: path, required: true, schema: {type: integer, minimum: 0, maximum: 100}}
@@ -1107,6 +2346,7 @@ paths:
       tags: [Заказы]
       security:
       - orderToken: []
+      - visitorBearer: []
       parameters:
       - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
       - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
@@ -1205,6 +2445,7 @@ paths:
                 $ref: '#/components/schemas/Error'
       security:
       - orderToken: []
+      - visitorBearer: []
       parameters:
       - name: orderID
         in: path
@@ -1334,6 +2575,7 @@ paths:
                 $ref: '#/components/schemas/Error'
       security:
       - orderToken: []
+      - visitorBearer: []
       parameters:
       - name: orderID
         in: path
@@ -1364,6 +2606,7 @@ paths:
       description: ''
       security:
       - orderToken: []
+      - visitorBearer: []
       responses:
         '200':
           description: Успешный результат или безопасный повтор
@@ -1526,6 +2769,7 @@ paths:
                 $ref: '#/components/schemas/Error'
       security:
       - orderToken: []
+      - visitorBearer: []
       parameters:
       - name: paymentID
         in: path
@@ -6442,12 +7686,36 @@ paths:
                   items:
                     type: array
                     items: {$ref: '#/components/schemas/AcquiringIssue'}
-        '400': {description: Неверный фильтр}
-        '401': {description: Необходим вход}
-        '403': {description: Недостаточно прав}
-        '404': {description: Баня недоступна}
-        '429': {description: Превышен лимит запросов}
-        '503': {description: Сервис недоступен}
+        '400':
+          description: Неверный фильтр
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '401':
+          description: Необходим вход
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '403':
+          description: Недостаточно прав
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '404':
+          description: Баня недоступна
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '429':
+          description: Превышен лимит запросов
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '503':
+          description: Сервис недоступен
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/reports/daily:
     get:
       x-staff-roles: [owner, admin, accountant]
@@ -6508,6 +7776,7 @@ paths:
       tags: [Заказы]
       security:
       - orderToken: []
+      - visitorBearer: []
       description: >-
         Для подтверждённого веб-заказа. Только заявка на рассмотрение. Билет и бронь остаются действительными, деньги не возвращаются.
       parameters:
@@ -7040,6 +8309,7 @@ paths:
       x-staff-roles: [owner, admin, cashier]
       operationId: post__api_v1_admin_walkins_infoID_sales
       summary: Продать тестовый билет без места на текущий момент
+      description: При потере ответа повторите исходный запрос с тем же ключом и телом. Пока действует квитанция, её можно получить даже при недоступности Catalog после проверки полномочий кассира.
       tags: [Администрирование]
       security:
       - adminBearer: []
@@ -7238,6 +8508,85 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/operations/issues:
+    get:
+      operationId: integrityIssues
+      summary: Диагностика заказов, смен и синхронизации каталога
+      x-staff-roles: [owner, admin]
+      tags: [Администрирование]
+      description: >-
+        Для orders и shifts курсор относится к проверенным объектам. Пока есть next_after_id, продолжайте даже при пустом items.
+        Для проверки одного заказа передайте order_id без курсора. Для catalog обязателен bath_id, проверяется вся баня без пагинации.
+        При недоступности Payment complete=false. Действие review требует разбора. Для sync_retry используйте повтор синхронизации отделения.
+        Перед исправлением повторите проверку, после исправления перечитайте объект.
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: scope, in: query, schema: {type: string, enum: [orders, shifts, catalog], default: orders}}
+      - {name: bath_id, in: query, schema: {type: integer, minimum: 1}}
+      - {name: department_id, in: query, schema: {type: string, maxLength: 80}}
+      - {name: order_id, in: query, schema: {type: string, format: uuid}}
+      - {name: after_id, in: query, schema: {type: string, format: uuid}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+      responses:
+        '200':
+          description: Замечания по доступным объектам
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scanned, complete, items]
+                additionalProperties: false
+                properties:
+                  scanned: {type: integer}
+                  complete: {type: boolean}
+                  next_after_id: {type: string, format: uuid}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [code, bath_id, action]
+                      properties:
+                        code: {type: string, enum: [overnight_shift, cash_discrepancy, booking_missing, catalog_missing, sync_pending, sync_error, projection_mismatch, payment_unavailable, payment_mismatch, payment_unconfirmed, payment_pending, refund_pending, expired_hold, cancellation_requested, shift_mismatch, desk_refund_due, refund_mismatch, refund_overdue, resource_missing, balance_due, ticket_missing, ticket_mismatch, invalid_active_visit, visit_overdue, schedule_mismatch, allocation_mismatch]}
+                        action: {type: string, enum: [review, expire_hold, release_stale, retry_refund_check, sync_retry]}
+                        bath_id: {type: integer}
+                        department_id: {type: string}
+                        order_id: {type: string, format: uuid}
+                        shift_id: {type: string, format: uuid}
+                        version: {type: integer}
+                        difference_kopecks: {type: integer}
+        default:
+          description: Ошибка доступа, фильтров или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/reports/accounting.csv:
+    get:
+      operationId: accountingExport
+      summary: Реестр тестовых денежных операций для бухгалтерии
+      x-staff-roles: [owner, admin, accountant]
+      tags: [Администрирование]
+      description: >-
+        CSV UTF-8 с BOM, разделитель точка с запятой. Период до 14 календарных дней Екатеринбурга включительно.
+        Каждая строка относится к дате проведения операции. Целые копейки RUB. Итог равен приходу за вычетом возврата.
+        До 50000 строк, при 413 сузить фильтр.
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: from, in: query, required: true, schema: {type: string, format: date}}
+      - {name: to, in: query, required: true, schema: {type: string, format: date}}
+      - {name: bath_id, in: query, schema: {type: integer, minimum: 1}}
+      - {name: department_id, in: query, schema: {type: string, maxLength: 80}}
+      responses:
+        '200':
+          description: Выгрузка без данных покупателей
+          content:
+            text/csv:
+              schema: {type: string}
+        default:
+          description: Ошибка доступа, диапазона или размера
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/operations:
     get:
       x-staff-roles: [owner, admin]
@@ -7264,7 +8613,11 @@ paths:
     post:
       x-staff-roles: [owner, admin]
       operationId: post__api_v1_admin_orders_orderID_recover
-      summary: Завершить просроченное удержание без принятой оплаты
+      summary: Безопасно обработать проблему заказа
+      description: >-
+        Без action применяется expire_hold. release_stale снимает только лишние активные места освобождённых,
+        истёкших или возвращённых позиций. retry_refund_check ставит сверку уже оформленного возврата в очередь.
+        Успех не подтверждает зачисление. При расхождении, действующем проходе или смене версии не принуждать исправление.
       tags: [Администрирование]
       security:
       - adminBearer: []
@@ -8920,6 +10273,10 @@ paths:
               $ref: '#/components/schemas/BlockReleaseInput'
 components:
   securitySchemes:
+    visitorBearer:
+      type: http
+      scheme: bearer
+      description: Отдельный сеанс посетителя на 24 часа. В управлении заказом действует только для собственного веб-заказа в пределах срока доступа.
     guestToken:
       type: http
       scheme: bearer
@@ -8937,7 +10294,167 @@ components:
       in: cookie
       name: admin_session
       description: Изменяющие запросы требуют X-CSRF-Token
+  responses:
+    VisitorError:
+      description: Ошибка запроса, доступа, конфликт, ограничение частоты или временная недоступность
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
   schemas:
+    VisitorSession:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - token
+      properties:
+        id:
+          type: string
+          format: uuid
+        token:
+          type: string
+          pattern: ^v1\.[a-f0-9]{64}$
+        recovery_key:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+    VisitorOK:
+      type: object
+      additionalProperties: false
+      required:
+      - ok
+      properties:
+        ok:
+          const: true
+    VisitorProfile:
+      type: object
+      additionalProperties: false
+      required:
+      - id
+      - phone
+      - name
+      - verified_at
+      - sessions
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+          pattern: ^\+[1-9][0-9]{9,14}$
+        name:
+          type: string
+        verified_at:
+          type: string
+          format: date-time
+        sessions:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - id
+            - current
+            - expires_at
+            properties:
+              id:
+                type: string
+                format: uuid
+              current:
+                type: boolean
+              expires_at:
+                type: string
+                format: date-time
+    CabinetPage:
+      type: object
+      additionalProperties: false
+      required:
+      - items
+      - has_more
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - order_id
+            - status
+            - department_id
+            - starts_at
+            - ends_at
+            - booking_source
+            - version
+            - at
+            - kind
+            - amount_kopecks
+            - seat_index
+            - actions
+            properties:
+              order_id:
+                type: string
+                format: uuid
+              status:
+                type: string
+              department_id:
+                type: string
+              starts_at:
+                type: string
+                format: date-time
+              ends_at:
+                type: string
+                format: date-time
+              booking_source:
+                type: string
+              version:
+                type: integer
+              at:
+                type: string
+                format: date-time
+              kind:
+                type: string
+                enum:
+                - order
+                - visit
+                - ticket
+                - deposit
+                - balance
+                - overtime
+                - refund
+              amount_kopecks:
+                type: integer
+              seat_index:
+                type: integer
+              exited_at:
+                type: string
+                format: date-time
+              actions:
+                type: array
+                items:
+                  type: string
+                  enum:
+                  - read
+                  - edit
+                  - hold
+                  - release
+                  - pay
+                  - pay_balance
+                  - request_cancellation
+                  - ticket
+                  - share_pass
+                  - reissue_ticket
+                  - repeat_quote
+              ticket_url:
+                type: string
+        has_more:
+          type: boolean
+    CabinetDraft:
+      type: object
+      additionalProperties: false
+      required:
+      - order
+      properties:
+        order:
+          $ref: '#/components/schemas/Order'
     Error:
       type: object
       properties:
@@ -10518,6 +12035,7 @@ components:
       - version
       - reason
       properties:
+        action: {type: string, enum: [expire_hold, release_stale, retry_refund_check], default: expire_hold}
         version:
           type: integer
           minimum: 1
@@ -10539,6 +12057,8 @@ components:
           type: string
           enum:
           - expired
+          - released
+          - confirmed
     OperationCounts:
       type: object
       additionalProperties: false
@@ -11674,11 +13194,116 @@ components:
         departments:
           type: array
           items: {$ref: '#/components/schemas/DailyOperationalDepartment'}
+    TrafficTotals:
+      type: object
+      additionalProperties: false
+      required: [reserved_resources, expected_guests, entered_guests, inside_guests, late_guests, no_show_guests, overtime_guest_seconds, released_orders, facility_orders, staff_cancellations, expired_holds]
+      properties:
+        reserved_resources: {type: integer}
+        expected_guests: {type: integer}
+        entered_guests: {type: integer}
+        inside_guests: {type: integer}
+        late_guests: {type: integer}
+        no_show_guests: {type: integer}
+        overtime_guest_seconds: {type: integer}
+        released_orders: {type: integer}
+        facility_orders: {type: integer}
+        staff_cancellations: {type: integer}
+        expired_holds: {type: integer}
+    SessionTraffic:
+      type: object
+      additionalProperties: false
+      required: [bath_id, department_id, mode, starts_at, ends_at, reference_resources, reserved_resources, expected_guests, entered_guests, inside_guests, late_guests, no_show_guests, overtime_guest_seconds, released_orders, facility_orders, staff_cancellations, expired_holds]
+      properties:
+        bath_id: {type: integer}
+        department_id: {type: string}
+        mode: {type: string}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        reference_resources: {type: integer}
+        reserved_resources: {type: integer}
+        expected_guests: {type: integer}
+        entered_guests: {type: integer}
+        inside_guests: {type: integer}
+        late_guests: {type: integer}
+        no_show_guests: {type: integer}
+        overtime_guest_seconds: {type: integer}
+        released_orders: {type: integer}
+        facility_orders: {type: integer}
+        staff_cancellations: {type: integer}
+        expired_holds: {type: integer}
+    Turnover:
+      type: object
+      additionalProperties: false
+      required: [gross_kopecks, refunded_kopecks, withheld_kopecks, net_kopecks, web_net_kopecks, cash_net_kopecks, card_net_kopecks, overtime_kopecks, shift_net_kopecks, unmatched_net_kopecks, unmatched_count]
+      properties:
+        gross_kopecks: {type: integer}
+        refunded_kopecks: {type: integer}
+        withheld_kopecks: {type: integer}
+        net_kopecks: {type: integer}
+        web_net_kopecks: {type: integer}
+        cash_net_kopecks: {type: integer}
+        card_net_kopecks: {type: integer}
+        overtime_kopecks: {type: integer}
+        shift_net_kopecks: {type: integer}
+        unmatched_net_kopecks: {type: integer}
+        unmatched_count: {type: integer}
+    MovementGroup:
+      type: object
+      additionalProperties: false
+      required: [date, bath_id, department_id, shift_id, method, kind, reason, valid_shift, count, gross_kopecks, refunded_kopecks, withheld_kopecks]
+      properties:
+        date: {type: string, format: date}
+        bath_id: {type: integer}
+        department_id: {type: string}
+        shift_id: {type: string}
+        method: {type: string}
+        kind: {type: string}
+        reason: {type: string}
+        valid_shift: {type: boolean}
+        count: {type: integer}
+        gross_kopecks: {type: integer}
+        refunded_kopecks: {type: integer}
+        withheld_kopecks: {type: integer}
+    ShiftClosing:
+      type: object
+      additionalProperties: false
+      required: [bath_id, shift_id, closed_at, expected_kopecks, actual_kopecks, difference_kopecks]
+      properties:
+        bath_id: {type: integer}
+        shift_id: {type: string}
+        closed_at: {type: string, format: date-time}
+        expected_kopecks: {type: integer}
+        actual_kopecks: {type: integer}
+        difference_kopecks: {type: integer}
+    PeriodPerformance:
+      type: object
+      additionalProperties: false
+      required: [calculated_at, turnover, attendance, movements, sessions, closed_shifts]
+      description: >-
+        Денежные события сгруппированы по дню операции, отделению, смене, методу, виду и причине возврата.
+        Удержания уже входят в итог. shift_net_kopecks учитывает корректно привязанные кассовые операции.
+        unmatched_count включает каждую неверную привязку, даже если итоговая разница равна нулю.
+        closed_shifts учитывает всю смену на дату закрытия и пуст при фильтре отделения.
+        Посещаемость относится к дате начала визита. Неявки считаются после окончания оплаченных интервалов.
+        Превышение в человеко-секундах на момент расчёта. Для info одна строка в день. Для сегодняшних и будущих
+        фиксированных сеансов добавлены пустые интервалы. reference_resources отражает размер схемы на момент расчёта.
+        Причины возвратов в reason. facility_orders включает частичную отмену, показатели отмен могут пересекаться.
+      properties:
+        calculated_at: {type: string, format: date-time}
+        turnover: {$ref: '#/components/schemas/Turnover'}
+        attendance: {$ref: '#/components/schemas/TrafficTotals'}
+        movements: {type: array, items: {$ref: '#/components/schemas/MovementGroup'}}
+        sessions: {type: array, items: {$ref: '#/components/schemas/SessionTraffic'}}
+        closed_shifts: {type: array, items: {$ref: '#/components/schemas/ShiftClosing'}}
     PeriodOperationalReport:
       type: object
       required: [from, to, time_zone, currency, test_mode, totals, days, departments]
       additionalProperties: false
       properties:
+        performance:
+          $ref: '#/components/schemas/PeriodPerformance'
+          description: В снимках до версии 1.31 отсутствует. При превышении 20000 строк раздела сузить период или выбрать отделение.
         from: {type: string, format: date}
         to: {type: string, format: date}
         time_zone: {type: string, const: Asia/Yekaterinburg}

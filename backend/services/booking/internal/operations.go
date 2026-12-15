@@ -58,6 +58,7 @@ func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) recoverOrder(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Action  string `json:"action" validate:"omitempty,oneof=expire_hold release_stale retry_refund_check"`
 		Version int64  `json:"version" validate:"min=1"`
 		Reason  string `json:"reason" validate:"required,max=300"`
 	}
@@ -87,24 +88,92 @@ func (s *Service) recoverOrder(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	if op.Replay(w, r) {
-		return
-	}
-	if _, e = loadDepartment(ctx, tx, o.DepartmentID, true, true); e != nil {
+	actor := platform.CurrentAdmin(ctx)
+	if e = checkDepartmentBath(ctx, tx, o.DepartmentID); e != nil {
 		platform.Fail(w, e)
 		return
 	}
-	// Never synthesize a payment decision, resurrect a hold or remove confirmed capacity.
-	tag, e := tx.Exec(ctx, `UPDATE orders SET status='expired',version=version+1 WHERE id=$1 AND department_id=$2 AND version=$3 AND status='held' AND expires_at<=statement_timestamp()
+	if op.Replay(w, r) {
+		return
+	}
+	// Read Payment before taking department locks. Check the version and
+	// local evidence again under the lock before changing capacity.
+	bankState := ""
+	if o.BookingSource == "web" {
+		results, err := s.compareOrders(ctx, tx, []string{o.ID}, false)
+		if err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		bankState = results[o.ID].State
+		if bankState == "unavailable" || bankState == "" {
+			platform.Fail(w, platform.Err(503, "payment_unavailable", "Повторите сверку позже"))
+			return
+		}
+	}
+	d, err := loadDepartment(ctx, tx, o.DepartmentID, true, true)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	if !actor.CanAccessBath(int32(d.BathID)) {
+		platform.Fail(w, platform.Err(404, "not_found", "Заказ не найден"))
+		return
+	}
+	current, err := getOrder(ctx, tx, o.ID, true)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	if current.DepartmentID != o.DepartmentID || current.Version != in.Version || current.Version != o.Version {
+		platform.Fail(w, platform.Conflict("version_conflict", "Повторите проверку заказа"))
+		return
+	}
+	rows, err := tx.Query(ctx, inspectOrdersSQL, actor.RestrictedBaths(), actor.BathIDs, d.BathID, d.ID, "", o.ID, 1)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	probe, err := pgx.CollectOneRow(rows, readProbe)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	if in.Action == "" {
+		in.Action = "expire_hold"
+	}
+	if !probe.allows(in.Action, bankState) {
+		platform.Fail(w, platform.Conflict("recovery_unavailable", "Нужно повторно проверить заказ и его оплаты"))
+		return
+	}
+	switch in.Action {
+	case "release_stale":
+		tag, err := tx.Exec(ctx, "UPDATE allocations SET active=false WHERE order_id=$1 AND active AND resource_id=ANY($2::text[])", o.ID, probe.stale())
+		e = err
+		if e == nil && tag.RowsAffected() != int64(len(probe.stale())) {
+			e = platform.Conflict("allocation_mismatch", "Состав занятых мест изменился")
+		}
+	case "retry_refund_check":
+		_, e = tx.Exec(ctx, `INSERT INTO refund_checks(order_id,expected,next_check) VALUES($1,$2,clock_timestamp())
+ ON CONFLICT(order_id) DO UPDATE SET expected=excluded.expected,next_check=excluded.next_check`, o.ID, probe.refund)
+	case "expire_hold":
+		// Never synthesize a payment decision, resurrect a hold or remove confirmed capacity.
+		tag, err := tx.Exec(ctx, `UPDATE orders SET status='expired',version=version+1 WHERE id=$1 AND department_id=$2 AND version=$3 AND status='held' AND expires_at<=statement_timestamp()
  AND NOT EXISTS(SELECT FROM payment_decisions WHERE order_id=$1 AND status='accepted')`, id, o.DepartmentID, in.Version)
-	if e == nil && tag.RowsAffected() != 1 {
-		e = platform.Conflict("recovery_unavailable", "Обновите заказ. Вручную можно завершить только просроченное удержание без принятой оплаты")
+		e = err
+		if e == nil && tag.RowsAffected() != 1 {
+			e = platform.Conflict("recovery_unavailable", "Обновите заказ. Вручную можно завершить только просроченное удержание без принятой оплаты")
+		}
+		if e == nil {
+			_, e = tx.Exec(ctx, "UPDATE allocations SET active=false WHERE order_id=$1 AND active", id)
+		}
+		if e == nil {
+			e = emitOrder(ctx, tx, "order.expired", o.ID, map[string]string{"order_id": o.ID})
+		}
+		current.Status = "expired"
 	}
-	if e == nil {
-		_, e = tx.Exec(ctx, "UPDATE allocations SET active=false WHERE order_id=$1 AND active", id)
-	}
-	if e == nil {
-		e = emitOrder(ctx, tx, "order.expired", o.ID, map[string]string{"order_id": o.ID})
+	if e == nil && in.Action != "expire_hold" {
+		_, e = tx.Exec(ctx, "UPDATE orders SET version=version+1 WHERE id=$1", o.ID)
 	}
 	if e == nil {
 		e = operationalEvent(ctx, tx, "order.recovered", id, in)
@@ -113,7 +182,9 @@ func (s *Service) recoverOrder(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	op.Commit(w, r, 200, map[string]string{"order_id": o.ID, "status": "expired"})
+	if op.Commit(w, r, 200, map[string]string{"order_id": o.ID, "status": current.Status}) {
+		s.invalidate(ctx, d.ID)
+	}
 }
 
 // Settlement is advisory. Commit rechecks visits, order version and the shift under locks.

@@ -49,12 +49,28 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) refundEvent(ctx context.Context, e platform.Event) error {
 	var d platform.WebRefund
-	if json.Unmarshal(e.Data, &d) != nil || uuid.Validate(d.OrderID) != nil || uuid.Validate(d.PaymentID) != nil || d.Total <= 0 {
+	if json.Unmarshal(e.Data, &d) != nil || uuid.Validate(d.OrderID) != nil || uuid.Validate(d.PaymentID) != nil || (e.AggregateID != "" && e.AggregateID != d.OrderID) || d.Total <= 0 {
 		return errors.New("invalid web refund")
 	}
 	// A cumulative target tolerates duplicate and reordered events, even before booking.payment_processed.
-	_, err := s.DB.Exec(ctx, `UPDATE attempts SET refund_target=$3,next_check=now() WHERE order_id=$1 AND id=$2 AND provider<>'mock' AND outcome='success' AND refund_target<$3`, d.OrderID, d.PaymentID, d.Total)
-	return err
+	tag, err := s.DB.Exec(ctx, `UPDATE attempts SET refund_target=$3,next_check=now()
+ WHERE order_id=$1 AND id=$2 AND provider<>'mock' AND outcome='success'
+ AND refund_target<$3 AND amount_kopecks>=$3`, d.OrderID, d.PaymentID, d.Total)
+	if err != nil || tag.RowsAffected() == 1 {
+		return err
+	}
+	// A delayed lower target must not restart a settled refund. Mock refunds
+	// are settled locally by Booking. Missing or unsettled legs need replay.
+	var covered bool
+	err = s.DB.QueryRow(ctx, `SELECT EXISTS(SELECT FROM attempts WHERE order_id=$1 AND id=$2 AND outcome='success'
+ AND amount_kopecks>=$3 AND (provider='mock' OR refund_target>=$3))`, d.OrderID, d.PaymentID, d.Total).Scan(&covered)
+	if err != nil {
+		return err
+	}
+	if !covered {
+		return errors.New("refund missing successful payment or exceeds amount")
+	}
+	return nil
 }
 func (s *Service) worker(ctx context.Context) {
 	for ctx.Err() == nil {

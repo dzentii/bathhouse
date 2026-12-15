@@ -21,7 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBankFlow(t *testing.T) {
+func paymentTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("BANK_TEST_DB")
 	if dsn == "" {
 		t.Skip("requires disposable postgres")
@@ -29,17 +30,17 @@ func TestBankFlow(t *testing.T) {
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	schema := "bank_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = pool.Exec(ctx, "CREATE SCHEMA "+schema)
 	require.NoError(t, err)
-	defer pool.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), "DROP SCHEMA "+schema+" CASCADE") })
 	cfg := pool.Config()
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	cfg.MaxConns = 5
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(db.Close)
 	files, err := filepath.Glob("../migrations/*.up.sql")
 	require.NoError(t, err)
 	for _, f := range files {
@@ -48,6 +49,12 @@ func TestBankFlow(t *testing.T) {
 		_, e = db.Exec(ctx, string(b))
 		require.NoError(t, e)
 	}
+	return db
+}
+
+func TestBankFlow(t *testing.T) {
+	ctx := context.Background()
+	db := paymentTestPool(t)
 	account := acquiring.Account{User: "local-test", Mode: "alfa_emulator", Password: uuid.NewString(), Secret: uuid.NewString(), Organization: "Баня", Return: "http://127.0.0.1:14291/"}
 	deadline := time.Now().Add(4 * time.Minute)
 	o := OrderContext{ID: uuid.NewString(), Bath: 1, Status: "held", Currency: "RUB", Amount: 4123, PriceHash: strings.Repeat("a", 64), ExpiresAt: &deadline}

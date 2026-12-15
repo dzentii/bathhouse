@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -124,6 +125,20 @@ func publishBatch(ctx context.Context, db *pgxpool.Pool, w *kafka.Writer) error 
 	return tx.Commit(ctx)
 }
 
+// DecodeEvent is shared by the consumer and the DLQ replay tool. Invalid
+// envelopes must not be re-published to every consumer group.
+func DecodeEvent(payload []byte) (Event, error) {
+	var e Event
+	if err := json.Unmarshal(payload, &e); err != nil {
+		return Event{}, errors.New("invalid event JSON")
+	}
+	data := bytes.TrimSpace(e.Data)
+	if uuid.Validate(e.ID) != nil || e.Version != 1 || e.Type == "" || e.AggregateID == "" || e.OccurredAt.IsZero() || len(data) == 0 || data[0] != '{' {
+		return e, errors.New("invalid event envelope")
+	}
+	return e, nil
+}
+
 // RunConsumer commits only after a handler transaction or a durable DLQ write succeeds.
 func RunConsumer(ctx context.Context, c Config, group string, handle func(context.Context, Event) error) {
 	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{c.KafkaAddr}, Topic: c.Topic, GroupID: group, MinBytes: 1, MaxBytes: 1 << 20, MaxWait: time.Second, CommitInterval: 0, StartOffset: kafka.FirstOffset})
@@ -138,19 +153,9 @@ func RunConsumer(ctx context.Context, c Config, group string, handle func(contex
 			}
 			continue
 		}
-		var e Event
-		err = json.Unmarshal(m.Value, &e)
-		if err == nil && (uuid.Validate(e.ID) != nil || e.Version != 1 || e.Type == "" || len(e.Data) == 0) {
-			err = errors.New("invalid event envelope")
-		}
+		e, err := DecodeEvent(m.Value)
 		if err == nil {
-			for attempt := 0; attempt < 5; attempt++ {
-				err = handle(ctx, e)
-				if err == nil || ctx.Err() != nil {
-					break
-				}
-				pause(ctx, time.Duration(1<<attempt)*200*time.Millisecond)
-			}
+			err = handleWithRetry(ctx, e, handle, pause)
 		}
 		if ctx.Err() != nil {
 			return
@@ -161,11 +166,11 @@ func RunConsumer(ctx context.Context, c Config, group string, handle func(contex
 			if uuid.Validate(eventID) != nil {
 				eventID = "invalid"
 			}
-			slog.Error("event moved to dead letter queue", "service", c.Service, "event_id", eventID)
 			for ctx.Err() == nil {
 				err = w.WriteMessages(ctx, kafka.Message{Key: m.Key, Value: m.Value, Headers: []kafka.Header{{Key: "failed_group", Value: []byte(group)}}})
 				if err == nil {
 					deadLetters.Add(1)
+					slog.Error("event moved to dead letter queue", "service", c.Service, "event_id", eventID)
 					break
 				}
 				pause(ctx, time.Second)
@@ -179,6 +184,32 @@ func RunConsumer(ctx context.Context, c Config, group string, handle func(contex
 		}
 	}
 }
+
+// A database outage must not turn a valid event into a permanent rejection.
+// Keep the offset uncommitted and retry the same event. Handlers commit their
+// inbox marker with business changes, including after an ambiguous commit.
+func handleWithRetry(ctx context.Context, e Event, handle func(context.Context, Event) error, wait func(context.Context, time.Duration)) error {
+	failures := 0
+	delay := 200 * time.Millisecond
+	for ctx.Err() == nil {
+		err := handle(ctx, e)
+		if err == nil {
+			return nil
+		}
+		if transientFailure(err) {
+			eventTransientRetries.Add(1)
+		} else {
+			failures++
+			if failures >= 5 {
+				return err
+			}
+		}
+		wait(ctx, delay)
+		delay = min(2*delay, 10*time.Second)
+	}
+	return ctx.Err()
+}
+
 func pause(ctx context.Context, d time.Duration) {
 	t := time.NewTimer(d)
 	defer t.Stop()
