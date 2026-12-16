@@ -1,5 +1,6 @@
 <a class="back-link self-start" routerLink="/admin/baths"><span aria-hidden="true">←</span> К списку бань</a>
 <h1 class="admin-h1">{{ editing() ? 'Редактирование бани' : 'Новая баня' }}</h1>
+<archive-review />
 
 @if (demo) {
   <p class="note">Управление банями доступно при подключении к серверу.</p>
@@ -14,6 +15,7 @@
     @if (notice()) { <p class="note" role="status">{{ notice() }}</p> }
 
     @if (bath(); as saved) {
+      <a [routerLink]="['/admin/baths', saved.id, 'readiness']">Готовность и свободное время</a>
       @if (saved.syncStatus !== 'ready') {
         <div class="cluster">
           <span class="note" role="status">{{ saved.syncStatus === 'pending'
@@ -66,7 +68,7 @@
           Показывать в каталоге
         </label>
         <p class="note" id="bath-visibility-hint">Бани в архиве скрыты из каталога. Оформленные заказы сохраняются.</p>
-        <button type="submit" class="btn btn-primary self-start" [disabled]="locked() || !hasChanges()">
+        <button type="submit" class="btn btn-primary self-start" [disabled]="locked() || !hasChanges() || bath()?.syncStatus === 'pending'">
           {{ saving() ? 'Сохраняем…' : editing() ? 'Сохранить изменения' : 'Создать баню' }}
         </button>
       </fieldset>

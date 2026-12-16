@@ -5,7 +5,7 @@ import { Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { of } from 'rxjs';
+import { map, of } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { ApiError, Guests } from '../../core/models';
@@ -36,7 +36,8 @@ export class OrderPage {
       const error = this.quote.error();
       if (!error) return;
       const err = asApiError(error);
-      if (err.conflictKind === 'resource' || err.conflictKind === 'capacity') this.reselect(err);
+      if (!this.checkSelection() && !err.salesIssue && (err.conflictKind === 'resource' || err.conflictKind === 'capacity'))
+        this.reselect(err);
     });
   }
   private reselect(err: ApiError) {
@@ -105,6 +106,30 @@ export class OrderPage {
     },
     stream: ({ params }) => this.api.getSessions(params.departmentId, params.date),
   });
+  private readonly checkSelection = signal(false);
+  readonly recheck = rxResource({
+    params: () => this.checkSelection() ? this.draft()?.selection : undefined,
+    stream: ({ params: s }) => s.kind === 'session'
+      ? this.api.getSessionAvailability(s.departmentId, s.date, s.sessionId).pipe(
+          map(a => s.seats.every(label => a.seats[label] === 'free')))
+      : this.api.getSaunaDay(s.departmentId, s.date, s.minutes).pipe(
+          map(day => day.intervals.some(i => {
+            if (!i.free || (s.resourceId && i.resourceId !== s.resourceId)) return false;
+            return s.startsAt && s.endsAt
+              ? Date.parse(i.startsAt) === Date.parse(s.startsAt) && Date.parse(i.endsAt) === Date.parse(s.endsAt)
+              : i.start === s.start && i.end === s.end;
+          }))),
+  });
+  readonly unavailable = computed(() => this.checkSelection() &&
+    (this.recheck.isLoading() || !this.recheck.hasValue() || !this.recheck.value()));
+  refreshSelection() {
+    this.api.clearCache();
+    if (this.checkSelection()) this.recheck.reload();
+    else this.checkSelection.set(true);
+    this.availability.reload();
+    this.dept.reload();
+    this.quote.reload();
+  }
   readonly groupError = computed(() => {
     const d = this.draft();
     if (!d) return '';
@@ -185,7 +210,7 @@ export class OrderPage {
     const d = this.draft();
     const q = this.q();
     this.showErrors.set(true);
-    if (!d || !q || this.busy()) return;
+    if (!d || !q || this.busy() || this.unavailable() || this.quote.isLoading()) return;
     if (!this.guestsValid() || this.nameError() || this.phoneError()) {
       setTimeout(() => document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       return;
@@ -205,6 +230,11 @@ export class OrderPage {
       error: (e: unknown) => {
         this.busy.set(false);
         const err = asApiError(e);
+        if (err.salesIssue) {
+          this.error.set(err);
+          this.refreshSelection();
+          return;
+        }
         if (err.code === 'conflict' && err.conflictKind !== 'version' && err.conflictKind !== 'idempotency') {
           // Ничего не удержано — возвращаем к выбору с объяснением.
           this.reselect(err);

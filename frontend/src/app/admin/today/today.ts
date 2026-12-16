@@ -201,6 +201,11 @@ export class AdminTodayPage {
     return change?.quoteKey === this.quoteKey() ? change.previousAmount : undefined;
   });
 
+  retainsAccess(ids: number[]) {
+    const original = this.original();
+    return ids.includes(Number(this.bath())) && (!original || ids.includes(Number(original.banya.id)));
+  }
+
   dirty(): boolean {
     return !!(this.name.trim() || this.phone.trim() || this.reason.trim() || this.seats().length || this.saunaStart() || this.retryOperation());
   }
@@ -369,12 +374,19 @@ export class AdminTodayPage {
       error: (e: unknown) => {
         this.busy.set(false);
         const error = asApiError(e);
-        const uncertain = error.code === 'network' || error.code === 'unknown';
+        const uncertain = !error.salesIssue && (error.code === 'network' || error.code === 'unknown');
         this.retryOperation.set(uncertain ? operation : undefined);
         const message = this.err(e);
         this.error.set(message);
         if (uncertain) return;
-        if (error.conflictKind === 'price') {
+        if (error.salesIssue) {
+          if (operation.isMove) this.error.set(message + ' Исходная бронь сохранена.');
+          this.api.clearCache();
+          this.occupancy.reload();
+          this.sessions.reload();
+          this.hall.reload();
+          this.sauna.reload();
+        } else if (error.conflictKind === 'price') {
           this.priceChange.set({ quoteKey: operation.quoteKey, previousAmount: operation.amount });
           this.quote.reload();
           this.preview.reload();

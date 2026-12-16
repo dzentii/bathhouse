@@ -1,5 +1,26 @@
 import type * as Api from './contract';
 
+// Inline response of GET /admin/baths/{bathID}/readiness.
+export type BathReadiness = Pick<Api.ManagedBath, 'active' | 'version'> & {
+  bath_id: number;
+  checked_at: string;
+  checked_through: string;
+  ready: boolean;
+  has_availability: boolean;
+  issues: string[];
+  items: Array<
+    Pick<Api.ManagedDepartment, 'name' | 'mode' | 'version' | 'active' | 'sync_status'> & {
+      department_id: string;
+      configuration: Api.Readiness | null;
+      active_orders: number;
+      inside_guests: number;
+      ready: boolean;
+      has_availability: boolean;
+      issues: string[];
+    }
+  >;
+};
+
 // Inline schema of GET /admin/cashier/handoffs. No buyer data before acceptance.
 export type IncomingHold = Pick<Api.Order, 'version' | 'department_id' | 'amount_kopecks'> & {
   order_id: string;

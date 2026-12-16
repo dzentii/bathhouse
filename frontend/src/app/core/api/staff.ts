@@ -58,7 +58,8 @@ export class Staff {
     if (this.cooldown > Date.now())
       return throwError(() => new Error('Повторите через ' + Math.ceil((this.cooldown - Date.now()) / 1000) + ' с.'));
     return this.http.request<T>(method, url + (params ? '?' + params : ''), {
-      headers, body, timeout: 18000, ...(path.startsWith('closures') ? { cache: 'no-store' as const } : {}),
+      headers, body, timeout: 18000,
+      ...((!publicApi && method === 'GET') || path.startsWith('closures') ? { cache: 'no-store' as const } : {}),
     }).pipe(
       map((res) => {
         this.retry.delete(signature);

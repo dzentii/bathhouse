@@ -9,7 +9,10 @@ import { overlapsVisit } from '../core/closures';
 import { controls } from './workspace';
 import { shifts, ownShift, hasBreakdown, shiftMoney } from './shifts';
 import { StaffError } from '../core/api/staff';
+import { hasBathAccess } from '../core/staff-access';
+import { salesIssue } from '../core/api/http-booking-api';
 import {
+  ManagedBath,
   Shift,
   HandoffResult,
   Order,
@@ -31,6 +34,7 @@ type Sale = { key: string; path: string; body: object; bath: number };
 export class Page extends Admission {
   private readonly booking = inject(BookingApi);
   counterCheckFailed = false;
+  refreshFailed = false;
   readonly shiftMoney = shiftMoney;
   private activeShift = signal<Shift | undefined>(undefined);
   get shift() {
@@ -69,6 +73,7 @@ export class Page extends Admission {
   deadline = 0;
   remaining = 0;
   get order() {
+    if (this.sale && !this.ownHold(this.sale)) return undefined;
     return this.sale;
   }
   set order(value: Order | undefined) {
@@ -187,10 +192,14 @@ export class Page extends Admission {
   }
   get ticketToken() {
     const o = this.order;
-    if (o?.status !== 'confirmed' || (o.quote.mode === 'info' && o.returned_seats?.includes(1))) return undefined;
+    if (o?.status !== 'confirmed' || o.balance_due_kopecks || (o.quote.mode === 'info' && o.returned_seats?.includes(1))) return undefined;
     if (o?.quote.resources.length && o.quote.resources.every((_, i) => o.returned_seats?.includes(i + 1)))
       return undefined;
-    return this.order?.ticket_url?.split('/').pop();
+    return o.ticket_url?.replace(/\/+$/, '').split('/').pop();
+  }
+  get contacts() {
+    const buyer = this.order?.buyer;
+    return [buyer?.name, buyer?.phone].filter((v) => typeof v === 'string' && v.trim()).join(' · ');
   }
   get ticketPdf() {
     const count = this.order?.returned_seats?.length;
@@ -242,9 +251,36 @@ export class Page extends Admission {
       () => this.loadShift(),
     );
   }
+  private ownHold(o: Order, bath = this.bath) {
+    const employee = this.auth.employee();
+    return !!employee && hasBathAccess(employee, bath) && o.quote.bath_id === bath &&
+      (!o.staff_actor_id || o.staff_actor_id === employee.id) && (!o.booking_source || o.booking_source === 'cashier');
+  }
   async loadHolds() {
-    this.holds = (await this.api.all<Order>('cashier/holds')).filter((o) => o.quote.bath_id === this.bath);
+    try {
+      this.holds = (await this.api.all<Order>('cashier/holds'))
+        .filter((o) => this.ownHold(o))
+        .map((o) => ({ ...o, buyer: {}, ticket_url: undefined }));
+    } catch (error) {
+      if (error instanceof StaffError && [403, 404].includes(error.status)) {
+        this.holds = [];
+        this.order = undefined;
+      }
+      throw error;
+    }
     this.cd.markForCheck();
+  }
+  override retainsAccess(ids: number[]) {
+    return super.retainsAccess(ids) && !this.busy() &&
+      (!this.pending || ids.includes(this.pending.bath)) &&
+      (!this.order || ids.includes(this.order.quote.bath_id)) &&
+      (!this.checkout || ids.includes(this.checkout.quote.bath_id));
+  }
+  override updateBaths(rows: ManagedBath[]) {
+    super.updateBaths(rows);
+    if (!this.scopeReady) return;
+    this.incoming = this.incoming.filter((hold) => this.baths.some((b) => b.id === hold.bath_id));
+    void this.loadIncoming(this.incomingOffset);
   }
   async loadIncoming(offset = 0) {
     const request = ++this.incomingRequest;
@@ -254,7 +290,9 @@ export class Page extends Admission {
     try {
       const { items } = await this.api.get<{ items: IncomingHold[] }>('cashier/handoffs', { limit: 20, offset });
       if (request !== this.incomingRequest) return;
-      this.incoming = items.sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
+      const employee = this.auth.employee();
+      this.incoming = items.filter(h => employee && hasBathAccess(employee, h.bath_id))
+        .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
       // The inbox has no server_time. Use the local clock to schedule a read only.
       this.incomingDeadline = this.incoming.map((h) => Date.parse(h.expires_at)).find((t) => t > Date.now()) ?? 0;
       this.incomingOffset = offset;
@@ -306,7 +344,9 @@ export class Page extends Admission {
     const incoming = this.loadIncoming();
     let order: Order;
     try {
+      this.order = undefined;
       order = await this.api.get<Order>('cashier/holds/' + id);
+      if (order.id !== id || !this.ownHold(order, op.bath)) throw new Error('Оформление больше недоступно.');
     } catch (e) {
       await Promise.all([incoming, this.loadHolds(), this.loadShift()]);
       throw e;
@@ -355,6 +395,7 @@ export class Page extends Admission {
     this.run(() => this.load());
   }
   private resetForm() {
+    this.refreshFailed = false;
     this.name = this.phone = '';
     this.guests = [{ age: 30, count: 1 }];
     this.order = undefined;
@@ -418,16 +459,23 @@ export class Page extends Admission {
     }));
     this.index = this.slots.findIndex((i) => i.starts_at === slot?.starts_at && i.ends_at === slot?.ends_at);
     this.resources = selected.filter((id) => this.slot?.resources.some((r) => r.id === id && r.state === 'free'));
+    this.refreshFailed = false;
   }
   updateDay() {
     this.run(() => this.times());
   }
   async review(id: string) {
+    const bath = this.bath;
+    if (this.order?.id !== id) this.order = undefined;
     try {
-      this.order = await this.api.get<Order>('cashier/holds/' + encodeURIComponent(id));
+      const current = await this.api.get<Order>('cashier/holds/' + encodeURIComponent(id));
+      if (this.bath !== bath || this.life.destroyed) return;
+      if (current.id !== id || !this.ownHold(current))
+        throw new StaffError(404, 'not_found', 'Оформление недоступно.', false);
+      this.order = current;
     } catch (e) {
       if (e instanceof StaffError && [403, 404].includes(e.status)) {
-        if (this.order?.id === id) this.order = undefined;
+        this.order = undefined;
         this.holds = this.holds.filter((o) => o.id !== id);
         throw new Error('Оформление больше недоступно. Проверьте свои удержания.');
       }
@@ -435,6 +483,7 @@ export class Page extends Admission {
     }
   }
   restore(id: string) {
+    if (!this.holds.some((h) => h.id === id && this.ownHold(h))) return;
     this.run(() => this.review(id));
   }
   override visible() {
@@ -454,6 +503,7 @@ export class Page extends Admission {
       });
   }
   price() {
+    if (this.refreshFailed) return;
     const s = this.selection;
     if (s)
       this.run(
@@ -472,6 +522,8 @@ export class Page extends Admission {
     }
     if (!this.quoted || !this.selection) return;
     const data = { selection: this.selection, buyer, expected_amount_kopecks: this.quoted.amount_kopecks };
+    this.link = undefined;
+    this.order = undefined;
     this.submit(
       this.mode === 'link' ? 'orders/payment-links' : 'cashier/holds',
       this.mode === 'link' ? data : { ...data, hold_minutes: this.minutes },
@@ -479,7 +531,8 @@ export class Page extends Admission {
   }
   finish(o: Order, release: boolean) {
     this.tick();
-    if (this.order !== o || o.status !== 'held' || !this.remaining || (!release && !this.shift)) return;
+    if (this.order !== o || o.status !== 'held' || !this.remaining || (o.staff_actor_id && o.staff_actor_id !== this.me.id)) return;
+    if (!release && (!this.shift || this.shift.actor_id !== this.me.id || this.shift.bath_id !== this.bath || this.shift.closed_at)) return;
     this.submit(
       'cashier/holds/' + o.id + (release ? '/release' : '/confirm'),
       release
@@ -536,6 +589,21 @@ export class Page extends Admission {
             this.order = undefined;
           } else this.order = await this.api.send<Order>(op.path, op.body, 'POST', {}, false, op.key);
         } catch (e) {
+          if (e instanceof StaffError && (op.path === 'cashier/holds' || op.path === 'orders/payment-links')) {
+            const issue = salesIssue(e.status, e.code);
+            if (issue) {
+              this.clearPending();
+              this.booking.clearCache();
+              const { slots, index, resources } = this;
+              try {
+                await this.times();
+              } catch {
+                Object.assign(this, { slots, index, resources });
+                this.refreshFailed = true;
+              }
+              throw new Error(issue.message);
+            }
+          }
           if (e instanceof StaffError && !e.uncertain) {
             this.clearPending();
             if (e.code === 'hold_transferred' && op.path === 'cashier/holds') {

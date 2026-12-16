@@ -7,7 +7,7 @@ import { customerGuard } from './core/customer-auth.service';
 
 /** Кабинет есть только там, где его поддерживает сервер (в бекенде MVP — нет). */
 const checkChanges: CanDeactivateFn<Parameters<typeof dirtyGuard>[0]> = (component) =>
-  !inject(AdminAuth).isLoggedIn() || dirtyGuard(component);
+  !component || !inject(AdminAuth).isLoggedIn() || dirtyGuard(component);
 const cabinetEnabled: CanActivateFn = () => inject(BookingApi).supportsCabinet || inject(Router).createUrlTree(['/']);
 
 export const routes: Routes = [
@@ -188,6 +188,11 @@ export const routes: Routes = [
         title: 'Новая баня · админка',
       },
       {
+        path: 'baths/:banyaId/readiness',
+        loadComponent: () => import('./admin/baths/readiness').then((m) => m.BathReadinessPage),
+        title: 'Готовность бани · админка',
+      },
+      {
         path: 'baths/:banyaId',
         canDeactivate: [checkChanges],
         loadComponent: () => import('./admin/baths/bath-form').then((m) => m.AdminBanyaFormPage),
@@ -221,6 +226,12 @@ export const routes: Routes = [
             ? import('./admin/rules').then((m) => m.Page)
             : import('./admin/tariffs/tariffs').then((m) => m.AdminTariffsPage),
         title: 'Тарифы · админка',
+      },
+      {
+        path: 'booking-changes',
+        canDeactivate: [checkChanges],
+        loadComponent: () => import('./admin/booking-changes/page').then((m) => m.Page),
+        title: 'Групповые изменения · админка',
       },
       {
         path: 'blocks',

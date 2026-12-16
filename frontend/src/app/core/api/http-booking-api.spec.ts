@@ -359,6 +359,20 @@ describe('HttpBookingApi', () => {
     expect((await retry).released).toEqual(plan);
   });
 
+  it('keeps contacts and ticket out of list and search rows until an explicit detail request', async () => {
+    const details = {...wireOrder, booking_source: 'web', buyer: {name: 'Ирина', phone: '+79000000043'}, ticket_url: '/api/v1/tickets/current'};
+    const get = firstValueFrom(api.adminOrders('token', {offset: 0, advanced: {issue: undefined}}));
+    http.expectOne(r => r.method === 'GET' && r.url.endsWith('/admin/orders')).flush({items: [wireOrder]});
+    expect((await get).items[0]).toMatchObject({ buyer: {name: '', phone: ''}, ticketToken: undefined });
+    const search = firstValueFrom(api.adminOrders('token', {offset: 0, phone: details.buyer.phone}));
+    http.expectOne('/api/v1/admin/orders/search').flush({items: [details]});
+    expect((await search).items[0]).toMatchObject({ buyer: {name: '', phone: ''}, ticketToken: undefined });
+    http.expectNone('/api/v1/admin/orders/staff-order');
+    const read = firstValueFrom(api.adminOrder('token', 'staff-order'));
+    http.expectOne('/api/v1/admin/orders/staff-order').flush(details);
+    http.expectOne(r => r.url.endsWith('/history')).flush({ items: [] });
+    expect(await read).toMatchObject({buyer: details.buyer, ticketToken: 'current'});
+  });
   it('filters by bath before pagination and keeps phone search in the request body', async () => {
     const page = firstValueFrom(api.adminOrders('staff-token', { banyaId: '2', offset: ADMIN_ORDER_PAGE_SIZE }));
     const list = http.expectOne((r) => r.method === 'GET' && r.url === '/api/v1/admin/orders');
@@ -503,6 +517,29 @@ describe('HttpBookingApi', () => {
     repeated.flush({ error: { code: 'version_conflict', message: 'Бронь изменилась' } }, { status: 409, statusText: 'Conflict' });
     await changed;
   });
+
+  it.each([['sync_pending', 409], ['sales_closed', 409], ['catalog_unavailable', 503]] as const)(
+    'reports %s on a reserve, staff booking and move without starting payment', async (salesIssue, status) => {
+      const buyer = { name: 'Гость', phone: '79000000000' };
+      const guests = { adults: 1, children: [] };
+      const operations = [
+        api.createHold(sauna, guests, buyer, 250000, 'key'),
+        api.createStaffBooking('staff', sauna, guests, buyer, 'phone', 250000, 'staff-key'),
+        api.rescheduleStaffBooking('staff', staffOrder, sauna, 'Причина', 250000, 'move-key'),
+      ];
+      for (const operation of operations) {
+        const request = firstValueFrom<unknown>(operation);
+        const checked = expect(request).rejects.toMatchObject({ salesIssue, message: expect.stringMatching(/повторите/i) });
+        const error = () => http.expectOne(r => r.method === 'POST' && !r.url.includes('/payments'))
+          .flush({ error: { code: salesIssue } }, { status, statusText: salesIssue });
+        if (operation === operations[0]) {
+          http.expectOne('/api/v1/orders').flush({ order: { ...wireOrder, status: 'draft' }, order_token: 'guest' });
+        }
+        error();
+        await checked;
+      }
+      sessionStorage.removeItem('sb-draft-operation');
+    });
 
   it('distinguishes a new price from a conflicting resource on a move', async () => {
     for (const [serverCode, conflictKind] of [['price_changed', 'price'], ['resource_unavailable', 'resource'], ['sales_closed', 'resource']]) {

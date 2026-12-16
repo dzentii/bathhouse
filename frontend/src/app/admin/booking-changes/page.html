@@ -1,0 +1,400 @@
+<div class="work">
+  <h1 class="admin-h1">Групповые изменения</h1>
+  @if (!selected.length) {
+    <work-status #feedback [page]="this" />
+    @if (error() && !coverage) {
+      <button (click)="refresh()" [disabled]="busy()">Загрузить заново</button>
+    }
+  }
+  @if (published.length) {
+    <section>
+      <h2>После публикации</h2>
+      @for (p of published; track p.config.id) {
+        @let scope = { bath_id: p.config.bath_id, department_id: p.config.id };
+        <div class="work-row">
+          <strong>{{ p.config.bath_name }} · {{ p.config.name }}</strong>
+          <a routerLink="/admin/schedule" [queryParams]="scope">Расписание v{{ p.config.schedule_version }}</a>
+          <a routerLink="/admin/tariffs" [queryParams]="scope">Тарифы v{{ p.config.tariff_version }}</a>
+          <a routerLink="/admin/departments" [queryParams]="scope">Правила v{{ p.config.policy_version }}</a>
+          <a routerLink="/admin/logs" [queryParams]="scope">История {{ p.last ? '· ' + dt(p.last) : '' }}</a>
+        </div>
+      }
+    </section>
+  }
+  @if (bath && baths.length && draft.action !== 'restore') {
+    <section>
+      <h2>Расписание и тарифы по бане</h2>
+      <fieldset [disabled]="busy() || !!pending" class="work-row">
+        <label
+          >Баня
+          <select [ngModel]="bath" (ngModelChange)="changeBath($event)">
+            @for (b of baths; track b.id) {
+              <option [ngValue]="b.id">{{ b.name }}</option>
+            }
+          </select>
+        </label>
+        <label
+          >Период, дней
+          <input type="number" min="1" max="90" [(ngModel)]="days" (ngModelChange)="filtersChanged()" />
+        </label>
+        <label
+          >На странице
+          <select [(ngModel)]="limit" (ngModelChange)="show()">
+            @for (size of [10, 25, 50, 100]; track size) {
+              <option [ngValue]="size">{{ size }}</option>
+            }
+          </select>
+        </label>
+        <button (click)="show()">Обновить сводку</button>
+      </fieldset>
+      @if (coverage; as c) {
+        <p>
+          <strong>{{ c.from }} — {{ c.through }} включительно</strong> · Екатеринбург
+        </p>
+        <small
+          >Отмечены даты, когда тарифы покрывают интервалы лишь частично или отсутствуют. Занятость мест и паузы продаж
+          не учитываются.</small
+        >
+        <div class="table-wrap coverage">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Отделение</th>
+                <th>Последний сеанс</th>
+                <th>Неполные тарифы</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of c.items; track item.department_id) {
+                @let id = item.department_id;
+                @let dep = available(id);
+                @let scope = { bath_id: bath, department_id: id };
+                <tr [class.selected]="chosen(id)">
+                  <td data-label="Отделение">
+                    <div class="target">
+                      <input
+                        type="checkbox"
+                        [attr.aria-label]="'Выбрать ' + item.name"
+                        [checked]="chosen(id)"
+                        [disabled]="busy() || !!pending || !dep || (!chosen(id) && selected.length >= 20)"
+                        (change)="select(id)"
+                      />
+                      <div>
+                        <a routerLink="/admin/departments" [queryParams]="scope">{{ item.name }}</a>
+                        <small>{{ dep ? names[dep.mode] : 'Недоступно для изменения' }}</small>
+                      </div>
+                    </div>
+                  </td>
+                  <td data-label="Последний сеанс">
+                    @if (item.last_scheduled_date) {
+                      <a routerLink="/admin/schedule" [queryParams]="scope">{{ item.last_scheduled_date }}</a>
+                    } @else if (item.no_upcoming_slots) {
+                      В этом периоде нет сеансов
+                    } @else {
+                      —
+                    }
+                  </td>
+                  <td data-label="Неполные тарифы">
+                    <div class="dates">
+                      @for (date of item.unpriced_dates; track date) {
+                        <a
+                          routerLink="/admin/tariffs"
+                          [queryParams]="{ bath_id: bath, department_id: id, date: date }"
+                          >{{ date }}</a
+                        >
+                      } @empty {
+                        —
+                      }
+                    </div>
+                  </td>
+                </tr>
+              } @empty {
+                <tr>
+                  <td colspan="3">На этой странице нет отделений.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+        @if (c.offset || c.items.length === c.limit) {
+          <div class="work-row">
+            <button [disabled]="busy() || !!pending || !c.offset" (click)="show(c.offset - c.limit)">Назад</button>
+            <span>Страница {{ c.offset / c.limit + 1 }}</span>
+            <button
+              [disabled]="busy() || !!pending || c.items.length < c.limit || c.offset + c.limit > 10000"
+              (click)="show(c.offset + c.limit)"
+            >
+              Далее
+            </button>
+          </div>
+        }
+      }
+      @if (!selected.length) {
+        <p>Отметьте от 1 до 20 отделений. Можно выбрать отделения из разных бань.</p>
+      }
+    </section>
+  }
+  @if (selected.length) {
+    <section>
+      @if (draft.action === 'restore') {
+        <h2>Вернуть состояние до изменения</h2>
+        <strong>{{ bathName(selected[0].bath_id) }} · {{ selected[0].name }}</strong>
+        <p>Запись {{ draft.restore }}. Публикация создаст новую версию. История сохранится.</p>
+        <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: selected[0].id }"
+          >К истории отделения</a
+        >
+      } @else {
+        <h2>Выбрано отделений · {{ selected.length }} из 20</h2>
+        <fieldset [disabled]="busy() || !!pending" class="work" (input)="invalidate()" (change)="invalidate()">
+          <div class="work-row targets">
+            @for (d of selected; track d.id) {
+              <button (click)="select(d.id)" [attr.aria-label]="'Убрать ' + d.name">
+                {{ bathName(d.bath_id) }} · {{ d.name }} ×
+              </button>
+            }
+          </div>
+          <div class="work-row">
+            <label
+              >Действие
+              <select [(ngModel)]="draft.action">
+                <option value="days">Праздники и исключения</option>
+                <option value="price">Изменение цен</option>
+                <option value="copy">Копирование</option>
+              </select>
+            </label>
+          </div>
+          @if (draft.action === 'days') {
+            <p>
+              Тип дня определяет тариф. Чтобы закрыть дату или вернуться к недельному расписанию, измените интервалы
+              отдельно.
+            </p>
+            @for (day of draft.days; track day) {
+              <div class="day">
+                <div class="work-row">
+                  <label>Дата<input type="date" [min]="today" [(ngModel)]="day.date" /></label>
+                  <label
+                    >Тип дня
+                    <select [(ngModel)]="day.type">
+                      <option value="">Не менять</option>
+                      <option value="weekday">Будний</option>
+                      <option value="weekend">Выходной</option>
+                      <option value="holiday">Праздник</option>
+                      <option value="default">Сбросить тип дня</option>
+                    </select>
+                  </label>
+                  <label
+                    >Интервалы
+                    <select [(ngModel)]="day.mode">
+                      <option value="keep">Не менять</option>
+                      <option value="closed">Закрыть день</option>
+                      <option value="custom">Задать интервалы</option>
+                      <option value="reset">Вернуть по неделе</option>
+                    </select>
+                  </label>
+                  @if (draft.days.length > 1) {
+                    <button (click)="draft.days.splice($index, 1); invalidate()">Убрать дату</button>
+                  }
+                </div>
+                @if (day.mode === 'custom') {
+                  @for (slot of day.slots; track slot) {
+                    <div class="work-row">
+                      <label>Начало<input type="time" [(ngModel)]="slot.start" /></label>
+                      <label
+                        >Конец, до 24:00<input size="6" placeholder="ЧЧ:ММ" maxlength="5" [(ngModel)]="slot.end"
+                      /></label>
+                      <label
+                        >Назначение
+                        <select [(ngModel)]="slot.gender">
+                          <option value="mixed">Общее</option>
+                          <option value="male">Мужское</option>
+                          <option value="female">Женское</option>
+                        </select>
+                      </label>
+                      @if (day.slots.length > 1) {
+                        <button (click)="day.slots.splice($index, 1); invalidate()">Убрать интервал</button>
+                      }
+                    </div>
+                  }
+                  <button [disabled]="day.slots.length >= 48" (click)="day.slots.push(newSlot()); invalidate()">
+                    Добавить интервал
+                  </button>
+                }
+              </div>
+            }
+            <button [disabled]="draft.days.length >= 90" (click)="draft.addDay(); invalidate()">Добавить дату</button>
+          } @else if (!mode) {
+            <p class="work-error">Для этого действия выберите отделения одного типа.</p>
+          } @else if (draft.action === 'price') {
+            <div class="work-row">
+              <label>С даты визита<input type="date" [min]="today" [(ngModel)]="draft.from" /></label>
+              <label
+                >До даты, не включая (необязательно)<input type="date" [min]="draft.from" [(ngModel)]="draft.until"
+              /></label>
+              <label>Изменение, %<input inputmode="decimal" placeholder="+12,50" [(ngModel)]="draft.percent" /></label>
+            </div>
+            <div class="work-row">
+              @for (f of priceFields[mode]; track f.key) {
+                <label
+                  ><input
+                    type="checkbox"
+                    [checked]="draft.fields.has(f.key)"
+                    (change)="toggle(draft.fields, f.key)"
+                  />{{ f.label }}</label
+                >
+              }
+            </div>
+            <small
+              >От −99,99 до +1000 %, кроме нуля. Действующие резервы и оплаченные заказы сохранят прежнюю цену.</small
+            >
+          } @else {
+            <div class="work-row">
+              <label
+                >Баня источника
+                <select [ngModel]="sourceBath" (ngModelChange)="changeSource($event)">
+                  @for (b of baths; track b.id) {
+                    <option [ngValue]="b.id">{{ b.name }}</option>
+                  }
+                </select>
+              </label>
+              <label
+                >Отделение-источник
+                <select [(ngModel)]="draft.source">
+                  <option value="">Выберите отделение</option>
+                  @for (d of candidates; track d.id) {
+                    <option [value]="d.id">{{ d.name }}</option>
+                  }
+                </select>
+              </label>
+            </div>
+            @if (!busy() && !candidates.length) {
+              <p>Здесь нет других отделений того же типа.</p>
+            }
+            <div class="work-grid">
+              @for (part of copyParts; track part.key) {
+                <label
+                  ><input
+                    type="checkbox"
+                    [checked]="draft.parts.has(part.key)"
+                    (change)="toggle(draft.parts, part.key)"
+                  />{{ part.label }}</label
+                >
+              }
+            </div>
+            <p class="warning">
+              Выбранные разделы будут полностью заменены. Местная кассовая квота, схема, вместимость, длительность,
+              паузы и включение продаж сохранятся.
+            </p>
+          }
+        </fieldset>
+      }
+      <div class="work-row">
+        <button
+          [class.primary]="!review"
+          [disabled]="busy() || !!pending || (!mode && draft.action !== 'days')"
+          (click)="preview()"
+        >
+          Предпросмотр
+        </button>
+        <small>Проверим ближайшие 60 дней, включая сегодня, и все указанные даты по Екатеринбургу.</small>
+      </div>
+      <work-status #feedback [page]="this" />
+      @if (warning) {
+        <p role="alert" class="warning">{{ warning }}</p>
+      }
+    </section>
+  }
+  @if (review; as r) {
+    <section>
+      <h2>Предпросмотр</h2>
+      <p>
+        Отделений с изменениями · {{ r.plan.changed_departments }} из {{ r.rows.length }}. Проверено по
+        {{ r.plan.checked_through }} включительно.
+      </p>
+      @if (!r.plan.can_apply) {
+        <p class="work-error" role="alert">
+          {{
+            r.plan.changed_departments
+              ? 'Публикация заблокирована. Проверьте конфликты и даты без тарифов.'
+              : 'Нет изменений для публикации.'
+          }}
+        </p>
+      }
+      <div class="table-wrap">
+        <table class="table review">
+          <thead>
+            <tr>
+              <th>Отделение и версии</th>
+              <th>Сравнение</th>
+              <th>Проверка</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of r.rows; track row.item.department_id) {
+              @let i = row.item;
+              <tr>
+                <td data-label="Отделение и версии">
+                  <strong>{{ row.config.bath_name }} · {{ row.config.name }}</strong>
+                  <small>{{ i.department_id }}</small>
+                  <p>Расписание v{{ i.schedule_version }}</p>
+                  <p>Тарифы v{{ i.tariff_version }}</p>
+                  <p>Правила v{{ i.policy_version }}</p>
+                </td>
+                <td data-label="Сравнение">
+                  @if (row.changes.length) {
+                    <details [open]="row.changes.length <= 5">
+                      <summary>Изменения · {{ row.changes.length }}</summary>
+                      @for (change of row.changes; track $index) {
+                        <div class="diff">
+                          <strong>{{ change.label }}</strong>
+                          <p>Было · {{ change.before }}</p>
+                          <p>Станет · {{ change.after }}</p>
+                        </div>
+                      }
+                    </details>
+                  } @else {
+                    Без изменений
+                  }
+                </td>
+                <td data-label="Проверка">
+                  <p>Активных заказов · {{ i.active_orders }}</p>
+                  <p [class.problem]="i.conflict_count">Конфликтов · {{ i.conflict_count }}</p>
+                  @for (conflict of i.conflicts.slice(0, 100); track conflict.order_id) {
+                    <p class="problem">
+                      @if (admin) {
+                        <a [routerLink]="['/admin/orders', conflict.order_id]">{{ conflict.order_id }}</a>
+                      } @else {
+                        {{ conflict.order_id }}
+                      }
+                      · {{ conflict.reason }}
+                    </p>
+                  }
+                  @if (i.conflict_count > i.conflicts.length) {
+                    <small>Показано первых {{ i.conflicts.length }}</small>
+                  }
+                  @if (i.no_upcoming_slots) {
+                    <p class="problem">В этом периоде нет сеансов</p>
+                  }
+                  @if (i.unpriced_dates.length) {
+                    <p class="problem">Неполные тарифы</p>
+                    <div class="dates">
+                      @for (date of i.unpriced_dates; track date) {
+                        <a
+                          routerLink="/admin/tariffs"
+                          [queryParams]="{ bath_id: row.config.bath_id, department_id: i.department_id, date: date }"
+                          >{{ date }}</a
+                        >
+                      }
+                    </div>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <button class="primary" [disabled]="busy() || !r.plan.can_apply" (click)="publish()">
+        {{ pending && !busy() ? 'Повторить запрос публикации' : 'Опубликовать' }}
+      </button>
+    </section>
+  }
+</div>

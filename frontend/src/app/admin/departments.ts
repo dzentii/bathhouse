@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, viewChild } from '@angular/core';
+import { ArchiveReview } from './baths/archive';
+import { StaffError } from '../core/api/staff';
 import { Workspace, controls, iso, local, dirtyGuard } from './workspace';
 import {
   ManagedDepartment,
@@ -18,8 +20,11 @@ import { agePolicy, validAges, validSchedule } from '../core/family';
 import { todayEkb, addDays, toMinutes } from '../core/format';
 import { AgeFields, PriceImpact } from './age-settings';
 import { Ready } from './readiness';
-@Component({ imports: [...controls, Ready, AgeFields, PriceImpact], templateUrl: './departments.html' })
+@Component({ imports: [...controls, Ready, AgeFields, PriceImpact, ArchiveReview], templateUrl: './departments.html' })
 export class Page extends Workspace {
+  private readonly archive = viewChild.required(ArchiveReview);
+  private syncTimer?: ReturnType<typeof setTimeout>;
+  retryRecord = false;
   record?: ManagedDepartment;
   info?: Department;
   policy?: BookingPolicy;
@@ -120,6 +125,7 @@ export class Page extends Workspace {
   }
   constructor() {
     super();
+    this.life.onDestroy(() => clearTimeout(this.syncTimer));
     this.run(async () => {
       await this.initScope();
       await this.read();
@@ -129,6 +135,8 @@ export class Page extends Workspace {
     return 'walkins/' + encodeURIComponent(this.dep);
   }
   reset() {
+    clearTimeout(this.syncTimer);
+    this.retryRecord = false;
     this.resources = [];
     this.record = undefined;
     this.info = undefined;
@@ -153,8 +161,9 @@ export class Page extends Workspace {
     this.description = d.description;
     this.mode = d.mode;
     this.active = d.active;
-    this.info = this.record.active ? await this.api.get<Department>(this.base + '/info') : undefined;
+    if (d.sync_status === 'pending') this.waitForSync();
     if (d.sync_status !== 'ready') return;
+    this.info = d.active ? await this.api.get<Department>(this.base + '/info') : undefined;
     if (d.mode === 'info') {
       this.walk = await this.api.get<WalkStatus>(this.walkPath);
       this.setup = {
@@ -193,6 +202,17 @@ export class Page extends Workspace {
       this.resources = registry.filter((r) => r.active);
       this.pause = local(this.policy.sales_paused_until);
     }
+  }
+  private waitForSync() {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      if (this.life.destroyed || this.record?.sync_status !== 'pending') return;
+      if (this.busy()) return this.waitForSync();
+      this.run(async () => {
+        await this.afterSave('sync', this.record);
+        if (this.record?.sync_status === 'ready') this.note.set('Синхронизация завершена.');
+      });
+    }, 2500);
   }
   override refresh() {
     if (this.dep && !this.dirty) this.change();
@@ -287,9 +307,11 @@ export class Page extends Workspace {
     }
   }
   save(kind: string) {
+    if (kind !== 'record' && this.retryRecord) return;
     const r = this.record;
     this.run(
       async () => {
+        if (this.conflict && !confirm('Карточка обновлена. Сохранить изменения с новой версией?')) return;
         if (kind === 'walk' && this.setup) {
           if (!this.price || this.price < 0) throw new Error('Укажите цену за человека');
           this.checkAge(this.setup);
@@ -336,7 +358,15 @@ export class Page extends Workspace {
             ...(this.description !== r.description ? { description: this.description } : {}),
           };
           if (!Object.keys(patch).length) throw new Error('Нет изменений');
-          await this.api.send(this.base, { version: r.version, ...patch }, 'PATCH');
+          if (!this.retryRecord && patch.active === false && !await this.archive().ask(this.bath, r.id)) return;
+          if (!this.retryRecord && patch.active && !confirm('Восстановить отделение?')) return;
+          try {
+            await this.api.send(this.base, { version: r.version, ...patch }, 'PATCH');
+            this.retryRecord = false;
+          } catch (e) {
+            this.retryRecord = e instanceof StaffError && e.uncertain;
+            throw e;
+          }
         } else {
           const d = await this.api.send<ManagedDepartment>('baths/' + this.bath + '/departments', {
             name: this.name.trim(),
@@ -378,10 +408,15 @@ export class Page extends Workspace {
           this.conflict =
             this.money(p.unit_kopecks) + ' · ' + p.duration_minutes + ' мин · ' + p.capacity + ' чел.';
         } else {
-          this.record = await this.api.get<ManagedDepartment>(this.base);
-          this.info = this.record.active ? await this.api.get<Department>(this.base + '/info') : undefined;
+          const fresh = await this.api.get<ManagedDepartment>(this.base);
+          if (this.name === r.name) this.name = fresh.name;
+          if (this.description === r.description) this.description = fresh.description;
+          if (this.active === r.active) this.active = fresh.active;
+          this.record = fresh;
           this.conflict =
-            this.record.name + ' · ' + this.record.description + ' · ' + (this.record.active ? 'активно' : 'архив');
+            fresh.name + ' · ' + fresh.description + ' · ' + (fresh.active ? 'активно' : 'архив');
+          if (fresh.sync_status === 'pending') this.waitForSync();
+          this.info = fresh.active && fresh.sync_status === 'ready' ? await this.api.get<Department>(this.base + '/info') : undefined;
         }
       },
     );

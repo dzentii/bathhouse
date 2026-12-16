@@ -3,69 +3,179 @@
   <button (click)="edit()" [disabled]="busy()">Новый сотрудник</button>
   <work-status [page]="this" />
   @if (form; as e) {
-    <section (input)="dirty = true">
+    <section (input)="dirty = true" (change)="dirty = true">
       <h2>{{ e.id ? 'Изменить сотрудника' : 'Создать сотрудника' }}</h2>
-      <div class="work-row">
-        <label>Логин<input [(ngModel)]="e.username" autocomplete="off" [disabled]="!!e.id" maxlength="80" /></label>
-        <label>Имя<input [(ngModel)]="e.display_name" maxlength="100" /></label>
-        <label
-          >Роль<select [(ngModel)]="e.role" (change)="roleChanged()">
-            @for (r of keys; track r) {
-              <option [value]="r">{{ roles[r] }}</option>
-            }
-          </select></label
-        >
-        @if (e.id) {
-          <label><input type="checkbox" [(ngModel)]="e.active" />Активен</label>
-        }
-        <label
-          >Новый пароль · 12–72 байта<input type="password" autocomplete="new-password" [(ngModel)]="password"
-        /></label>
-      </div>
-      <label
-        >Доступ<select [disabled]="e.role === 'owner'" [(ngModel)]="access" (change)="scopeChanged()">
-          <option value="none">Нет доступа к баням</option>
-          <option value="some">Выбранные бани</option>
-          <option value="all">Все, включая будущие</option>
-        </select></label
-      >
-      @if (access === 'some') {
+      <fieldset [disabled]="busy() || !!resetKey" class="work" style="border: 0; padding: 0; margin: 0">
         <div class="work-row">
-          @for (b of baths; track b.id) {
+          <label>Логин<input [(ngModel)]="e.username" autocomplete="off" [disabled]="!!e.id" maxlength="80" /></label>
+          <label>Имя<input [(ngModel)]="e.display_name" maxlength="100" /></label>
+          <label
+            >Роль<select [(ngModel)]="e.role" (change)="roleChanged()">
+              @for (r of keys; track r) {
+                <option [value]="r">{{ roles[r] }}</option>
+              }
+            </select></label
+          >
+          @if (e.id) {
+            <label><input type="checkbox" [(ngModel)]="e.active" (change)="temporary = 'keep'" />Активен</label>
+          }
+          @if (!e.id) {
             <label
-              ><input type="checkbox" [checked]="e.bath_ids?.includes(b.id)" (change)="toggle(b.id)" />{{
-                b.name
-              }}</label
-            >
+              >Пароль для входа · 12–72 байта UTF-8<input
+                type="password"
+                autocomplete="new-password"
+                [(ngModel)]="password"
+            /></label>
           }
         </div>
-      }
-      @if (e.id) {
-        <p>
-          Изменения могут отозвать действующие сессии. Последнего активного владельца нельзя отключить или понизить.
-        </p>
-      }
-      @if (conflict && original) {
-        <p>
-          На сервере · {{ original.display_name }} · {{ roles[original.role] }} ·
-          {{ original.active ? 'активен' : 'отключён' }} · бани {{ original.bath_ids?.join(', ') ?? 'все' }}. Проверьте
-          поля и сохраните ещё раз.
-        </p>
-      }
-      <button
-        class="primary"
-        [disabled]="
-          busy() ||
-          !e.display_name.trim() ||
-          e.username.length < 3 ||
-          (!e.id && !password) ||
-          (access === 'some' && !e.bath_ids?.length)
-        "
-        (click)="save(e)"
-      >
-        Сохранить
-      </button>
+        <label
+          >Постоянный доступ<select [disabled]="e.role === 'owner'" [(ngModel)]="access" (change)="scopeChanged()">
+            <option value="none">Нет доступа к баням</option>
+            <option value="some">Выбранные бани</option>
+            <option value="all">Все, включая будущие</option>
+          </select></label
+        >
+        @if (access === 'some') {
+          <div class="work-row">
+            @for (b of baths; track b.id) {
+              <label
+                ><input type="checkbox" [checked]="e.bath_ids?.includes(b.id)" (change)="toggle(b.id)" />{{
+                  b.name
+                }}</label
+              >
+            }
+          </div>
+        }
+        @if (currentAccess; as current) {
+          <h3>Временный доступ</h3>
+          <p>Постоянно · {{ accessText(current.bath_ids) }}</p>
+          <p>Сейчас · {{ accessText(effective(current)) }}</p>
+          @if (current.temporary_access; as t) {
+            <p>
+              {{ state(t) }} · {{ accessText(t.bath_ids) }} · {{ dt(t.starts_at) }} — {{ dt(t.ends_at) }} по
+              Екатеринбургу
+            </p>
+          }
+          @if (removesGrant) {
+            <p class="work-note">
+              Блокировка, смена роли или изменение постоянного списка снимет прежнее временное назначение.
+            </p>
+          }
+          @if (e.active && e.role !== 'owner' && e.bath_ids != null) {
+            <label
+              >Временное назначение
+              <select [(ngModel)]="temporary">
+                <option value="keep">{{ removesGrant ? 'Снять прежнее назначение' : 'Не менять' }}</option>
+                <option value="replace">{{ current.temporary_access ? 'Заменить' : 'Назначить' }}</option>
+                @if (current.temporary_access && !removesGrant) {
+                  <option value="clear">Удалить</option>
+                }
+              </select>
+            </label>
+            @if (temporary === 'replace') {
+              <p>Дополнительные бани · всего с постоянными до 100</p>
+              <div class="work-row">
+                @for (b of baths; track b.id) {
+                  @if (!e.bath_ids.includes(b.id)) {
+                    <label
+                      ><input
+                        type="checkbox"
+                        [checked]="additional.includes(b.id)"
+                        (change)="toggleAdditional(b.id)"
+                      />{{ b.name }}</label
+                    >
+                  }
+                }
+              </div>
+              <div class="work-row">
+                <label>Начало включительно<input type="datetime-local" [(ngModel)]="starts" /></label>
+                <label>Конец, не включая<input type="datetime-local" [(ngModel)]="ends" /></label>
+              </div>
+              <small>Время Екатеринбурга (UTC+5). Окончание должно быть в будущем.</small>
+            }
+          } @else {
+            <small>Назначение доступно активному сотруднику с ограниченным списком бань, кроме владельца.</small>
+          }
+          <p>
+            При изменении доступа потребуется новый вход. В системе должен остаться хотя бы один активный владелец с
+            постоянным паролем.
+          </p>
+        }
+        @if (conflict && original) {
+          <p>
+            На сервере · {{ original.display_name }} · {{ roles[original.role] }} ·
+            {{ original.active ? 'активен' : 'отключён' }} · бани {{ original.bath_ids?.join(', ') ?? 'все' }}.
+            Проверьте поля и сохраните ещё раз.
+          </p>
+        }
+      </fieldset>
+      <div class="work-row">
+        <button
+          class="primary"
+          [disabled]="
+            busy() ||
+            !!resetKey ||
+            !e.display_name.trim() ||
+            e.username.length < 3 ||
+            (!e.id && !password) ||
+            (access === 'some' && !e.bath_ids?.length)
+          "
+          (click)="save(e)"
+        >
+          Сохранить
+        </button>
+        @if (e.id) {
+          <button [disabled]="busy() || !!resetKey" (click)="save(e, true)">Завершить все сеансы</button>
+        }
+      </div>
     </section>
+    @if (currentAccess; as current) {
+      @if (current.id === me.id) {
+        <a routerLink="/admin/profile">Изменить свой пароль в профиле</a>
+      } @else if (me.role === 'owner') {
+        <section>
+          <h2>Сброс пароля · {{ current.display_name }}</h2>
+          @if (current.password_reset_until; as until) {
+            <p>Срок временного пароля до {{ dt(until) }} по Екатеринбургу.</p>
+            @if (resetExpired(until)) {
+              <p class="work-error" role="status">Срок истёк. Для входа выдайте новый временный пароль.</p>
+            }
+          }
+          @if (canReset) {
+            <p>
+              Временный пароль действует 30 минут. Он заменит прежний пароль и завершит все сеансы сотрудника. Передайте
+              его сотруднику лично по защищённому каналу.
+            </p>
+            <p>После блокировки временный пароль не действует даже при повторной активации.</p>
+            @if (dirty) {
+              <p class="work-note">Сначала сохраните изменения в карточке сотрудника.</p>
+            }
+            <div class="work-row">
+              <label
+                >Временный пароль · 12–72 байта UTF-8
+                <input
+                  type="password"
+                  autocomplete="new-password"
+                  [(ngModel)]="temporaryPassword"
+                  [disabled]="busy() || dirty || !!resetKey"
+                />
+              </label>
+              <button [disabled]="busy() || dirty || !temporaryPassword" (click)="issuePassword()">
+                {{ resetKey ? 'Повторить запрос' : 'Выдать временный пароль' }}
+              </button>
+              @if (temporaryPassword) {
+                <button [disabled]="busy()" (click)="clearReset()">Отмена</button>
+              }
+            </div>
+          } @else {
+            <p>
+              Для сброса пароля активируйте сотрудника и сохраните карточку. При блокировке временный пароль перестаёт
+              действовать.
+            </p>
+          }
+        </section>
+      }
+    }
     @if (operations; as ops) {
       <section>
         <h2>Смены и резервы · {{ original?.display_name }}</h2>
@@ -130,12 +240,18 @@
     @for (e of rows; track e.id) {
       <div class="work-row">
         <button (click)="edit(e)" [disabled]="busy()">{{ e.display_name }} · {{ e.username }}</button
-        ><span
-          >{{ roles[e.role] }} · {{ e.active ? 'Активен' : 'Отключён' }} ·
-          {{
-            e.bath_ids == null ? 'Все бани' : e.bath_ids.length ? 'Бань — ' + e.bath_ids.length : 'Доступ закрыт'
-          }}</span
-        >
+        ><span>{{ roles[e.role] }} · {{ e.active ? 'Активен' : 'Отключён' }}</span>
+        <span>Постоянно · {{ accessText(e.bath_ids) }}</span>
+        <span>Сейчас · {{ accessText(effective(e)) }}</span>
+        @if (e.password_reset_until; as until) {
+          <span
+            >{{ resetExpired(until) ? 'Срок временного пароля истёк' : 'Временный пароль до' }} · {{ dt(until) }} по
+            Екатеринбургу</span
+          >
+        }
+        @if (e.temporary_access; as t) {
+          <span>{{ state(t) }} · {{ accessText(t.bath_ids) }} · {{ dt(t.starts_at) }} — {{ dt(t.ends_at) }}</span>
+        }
       </div>
     }
   </div>

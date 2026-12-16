@@ -1,6 +1,14 @@
 <div class="work">
   <h1 class="admin-h1">{{ title }}</h1>
   <work-scope [p]="this" (changed)="change()" />
+  @if (!readOnly && dep) {
+    <div class="work-row">
+      <a routerLink="/admin/booking-changes" [queryParams]="{ bath_id: bath, department_id: dep }">
+        Сводка и групповые изменения
+      </a>
+      <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: dep }">История отделения</a>
+    </div>
+  }
   <work-status [page]="this" />
   @if (current?.mode === 'info') {
     <p>Для продажи без мест тариф настраивается в отделении.</p>
@@ -99,9 +107,20 @@
             }
           </div>
         } @else {
+          @if (focusDate) {
+            <section>
+              <h2>{{ focusDate }} · {{ labels[focusType] }}</h2>
+              <p>Интервалы по расписанию · {{ focusSlots }}</p>
+              <p>Выделены правила, действующие в этот день. Проверьте время и длительность каждого интервала.</p>
+              <button (click)="rule()">Новое правило с {{ focusDate }}</button>
+            </section>
+          }
           @for (r of c.tariffs.rules; track $index) {
             <section>
               <h2>Правило {{ $index + 1 }}</h2>
+              @if (focusDate && r.valid_from <= focusDate && focusDate < r.valid_until && r.day_types.includes(focusType)) {
+                <strong class="work-note">Действует {{ focusDate }}</strong>
+              }
               <div class="work-row">
                 <label>С<input type="date" [(ngModel)]="r.valid_from" /></label>
                 <label>До, не включая<input type="date" [(ngModel)]="r.valid_until" /></label>

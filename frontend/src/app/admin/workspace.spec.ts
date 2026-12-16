@@ -27,9 +27,9 @@ describe('Staff operations', () => {
   });
   it('keeps global, empty and unchanged scopes distinct', () => {
     const e = { role: 'cashier', version: 2, bath_ids: [1] } as Employee;
-    expect(employeeChanges(e, e, '')).toEqual({ version: 2 });
-    expect(employeeChanges(e, { ...e, bath_ids: [] }, '').bath_ids).toEqual([]);
-    expect(employeeChanges(e, { ...e, role: 'owner' }, '').bath_ids).toBeNull();
+    expect(employeeChanges(e, e)).toEqual({ version: 2 });
+    expect(employeeChanges(e, { ...e, bath_ids: [] }).bath_ids).toEqual([]);
+    expect(employeeChanges(e, { ...e, role: 'owner' }).bath_ids).toBeNull();
   });
   it('retains the actor’s open shift across midnight and reconciles each tender', () => {
     const s = {

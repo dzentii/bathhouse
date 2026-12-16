@@ -241,10 +241,11 @@ export type TestPaymentOutcome = 'success' | 'decline' | 'lost' | 'lost-decline'
 
 /** Ошибка API в едином виде для интерфейса. */
 export interface ApiError {
-  code: 'conflict' | 'declined' | 'validation' | 'not_found' | 'expired' | 'forbidden' | 'unauthorized' | 'network' | 'unknown';
+  code: 'conflict' | 'declined' | 'validation' | 'not_found' | 'expired' | 'forbidden' | 'unauthorized' | 'network' | 'unknown' | 'password_change_required';
   message: string;
   field?: string;
   conflictSeats?: string[];
+  salesIssue?: 'sales_closed' | 'sync_pending' | 'catalog_unavailable';
   /** 409: конфликт ресурса, цены, версии записи или ключа повтора. */
   conflictKind?: 'capacity' | 'payment' | 'resource' | 'price' | 'version' | 'idempotency' | 'reissue' | 'guest_pass';
 }

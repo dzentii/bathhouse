@@ -135,6 +135,17 @@ export function retryMessage(e: HttpErrorResponse) {
   const seconds = h ? Number(h) || Math.ceil((Date.parse(h) - Date.now()) / 1000) : 0;
   return seconds > 0 ? `Повторите через ${seconds} с.` : 'Сервис временно недоступен. Повторите позже.';
 }
+export function salesIssue(status: number, code: string): ApiError | undefined {
+  if (status === 503 && code === 'catalog_unavailable')
+    return { code: 'network', salesIssue: code, message: 'Нет связи с каталогом. Повторите после восстановления связи.' };
+  if (status !== 409 || (code !== 'sales_closed' && code !== 'sync_pending')) return;
+  return {
+    code: 'conflict', conflictKind: 'resource', salesIssue: code,
+    message: code === 'sales_closed'
+      ? 'Продажи закрыты. Выберите другое время или повторите после возобновления продаж.'
+      : 'Отделение синхронизируется. Повторите после завершения синхронизации.',
+  };
+}
 export function toApiError(e: unknown): ApiError {
   if (e && typeof e === 'object' && 'code' in e && 'message' in e && !(e instanceof HttpErrorResponse)) return e as ApiError;
   if (!(e instanceof HttpErrorResponse)) return { code: 'unknown', message: 'Непредвиденная ошибка. Попробуйте ещё раз.' };
@@ -142,20 +153,25 @@ export function toApiError(e: unknown): ApiError {
   const body = e.error as Partial<WError> | null;
   const code = body?.error?.code ?? '';
   const message = body?.error?.message ?? 'Сервер не смог выполнить запрос.';
+  const sales = salesIssue(e.status, code);
+  if (sales) return sales;
   if (EXPIRED_CODES.has(code)) return { code: 'expired', message };
   switch (e.status) {
     case 400: case 422: return { code: 'validation', message };
     case 401: return { code: 'unauthorized', message };
-    case 403: return { code: 'forbidden', message };
+    case 403:
+      if (code === 'password_change_required') return { code, message };
+      return { code: 'forbidden', message };
     case 404: case 410: return { code: 'not_found', message:'Запись недоступна или больше не существует.' };
     // Здесь в conflictSeats пока внутренние id ресурсов; в номера мест их переводит createHold.
     case 409:
+      if (code === 'last_owner') return { code: 'conflict', message: 'В системе должен остаться хотя бы один активный владелец с постоянным паролем.' };
       if (code === 'guest_pass_unavailable') return { code: 'conflict', conflictKind: 'guest_pass', message: 'Этот пропуск уже нельзя передать.' };
       if (code === 'reissue_unavailable') return { code: 'conflict', conflictKind: 'reissue', message: 'Перевыпуск доступен только для полностью оплаченного веб-заказа до первого прохода и окончания визита.' };
       if (code === 'session_capacity') return { code:'conflict', conflictKind:'capacity', message:'Недостаточно вместимости для всей группы. Выберите другой сеанс.' };
       if (code === 'payment_in_progress') return { code:'conflict', conflictKind:'payment', message };
       if (code === 'request_in_progress') return { code: 'network', message };
-      if (['resource_unavailable', 'sales_closed', 'counter_reserved', 'layout_pending'].includes(code))
+      if (['resource_unavailable', 'counter_reserved', 'layout_pending'].includes(code))
         return { code: 'conflict', message, conflictKind: 'resource', conflictSeats: body?.error?.details?.resource_ids };
       if (code === 'price_changed') return { code: 'conflict', message, conflictKind: 'price' };
       if (code === 'version_conflict' || code === 'idempotency_conflict') {
@@ -941,13 +957,9 @@ export class HttpBookingApi extends BookingApi {
 
   /* ---------- Администратор ---------- */
 
-  adminLogin(login: string, password: string) {
-    return this.send<WSession>('POST', '/admin/sessions', { username: login, password }, { key: uuidv4() }).pipe(
-      catchError((e: ApiError) =>
-        throwError(() =>
-          e.code === 'unauthorized' || e.code === 'validation' ? { ...e, message: 'Неверный логин или пароль.' } : e,
-        ),
-      ),
+  adminLogin(login: string, password: string, newPassword?: string) {
+    const body = { username: login, password, ...(newPassword !== undefined && { new_password: newPassword }) };
+    return defer(() => this.send<WSession>('POST', '/admin/sessions', body, { key: uuidv4() })).pipe(
       switchMap((s) =>
         this.get<WProfile>('/admin/me', undefined, s.access_token).pipe(
           map((p) => ({ token: s.access_token, csrf: s.csrf_token, profile: p, name: p.employee.display_name || p.employee.username })),
@@ -1007,7 +1019,7 @@ export class HttpBookingApi extends BookingApi {
       until: filter.to ? ekbIso(addDays(filter.to, 1), 0) : undefined,
     };
     const orders =
-      filter.advanced || filter.phone || filter.orderId
+      (filter.advanced && Object.values(filter.advanced).some((value) => value != null && value !== '')) || filter.phone || filter.orderId
         ? this.send<WList<WOrder>>(
             'POST',
             '/admin/orders/search',
@@ -1017,7 +1029,9 @@ export class HttpBookingApi extends BookingApi {
         : this.get<WList<WOrder>>('/admin/orders', params, token);
     return orders.pipe(
       map((r) => ({
-        items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE).map((o) => this.view(o, adminStatus(o))),
+        // List rows are summaries, including when an older server still returns private fields.
+        items: r.items.slice(0, ADMIN_ORDER_PAGE_SIZE).map((o) =>
+          this.view({ ...o, buyer: {}, ticket_url: undefined }, adminStatus(o))),
         hasNext: r.items.length > ADMIN_ORDER_PAGE_SIZE && filter.offset + ADMIN_ORDER_PAGE_SIZE <= 10000,
       })),
     );

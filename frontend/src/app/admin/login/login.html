@@ -5,19 +5,77 @@
       <span class="label-caps brand-tag">Служебный раздел</span>
     </div>
     <form class="form" (ngSubmit)="submit()" novalidate>
-      <h1 class="title">Вход для сотрудников</h1>
-      @if (expired()) { <app-notice kind="info">Сессия завершена. Войдите снова.</app-notice> }
-      @if (error(); as e) { <app-notice kind="error">{{ e }}</app-notice> }
-      <label for="lg" class="lbl">Логин</label>
-      <input id="lg" name="login" class="inp" type="text" autocomplete="username" required [(ngModel)]="login">
-      <label for="pw" class="lbl">Пароль</label>
-      <input id="pw" name="password" class="inp" type="password" autocomplete="current-password" required [(ngModel)]="password">
-      <button class="btn btn-primary submit" type="submit" [disabled]="busy()">{{ busy() ? 'Проверяем…' : 'Войти' }}</button>
+      <h1 class="title">{{ recovering() ? 'Установите личный пароль' : 'Вход для сотрудников' }}</h1>
+      @if (recovering()) {
+        <p class="note">
+          Сотрудник · {{ login }}. Для завершения входа придумайте пароль, отличный от временного. Длина — 12–72 байта
+          UTF-8.
+        </p>
+      } @else if (expired()) {
+        <app-notice kind="info">Сессия завершена. Войдите снова.</app-notice>
+      }
+      @if (error(); as e) {
+        <app-notice kind="error">{{ e }}</app-notice>
+      }
+      @if (recovering()) {
+        <label for="personal" class="lbl">Личный пароль</label>
+        <input
+          id="personal"
+          name="personal"
+          class="inp"
+          type="password"
+          autocomplete="new-password"
+          required
+          [(ngModel)]="newPassword"
+          [disabled]="busy()"
+        />
+        <label for="repeat" class="lbl">Повторите личный пароль</label>
+        <input
+          id="repeat"
+          name="repeat"
+          class="inp"
+          type="password"
+          autocomplete="new-password"
+          required
+          [(ngModel)]="repeat"
+          [disabled]="busy()"
+        />
+      } @else {
+        <label for="lg" class="lbl">Логин</label>
+        <input
+          id="lg"
+          name="login"
+          class="inp"
+          type="text"
+          autocomplete="username"
+          required
+          [(ngModel)]="login"
+          [disabled]="busy()"
+        />
+        <label for="pw" class="lbl">Пароль</label>
+        <input
+          id="pw"
+          name="password"
+          class="inp"
+          type="password"
+          autocomplete="current-password"
+          required
+          [(ngModel)]="password"
+          [disabled]="busy()"
+        />
+      }
+      <button class="btn btn-primary submit" type="submit" [disabled]="busy()">
+        {{ busy() ? 'Проверяем…' : recovering() ? 'Сохранить и войти' : 'Войти' }}
+      </button>
+      @if (recovering()) {
+        <button class="btn btn-ghost" type="button" [disabled]="busy()" (click)="cancel()">Отмена</button>
+      }
     </form>
     <span class="note hint">
       Для доступа обратитесь к владельцу бани.
-      @if (api.isDemo) { <br>Демо-режим: подойдёт любой логин и пароль от 4 символов. }
+      @if (api.isDemo) {
+        <br />Демо-режим: подойдёт любой логин и пароль от 4 символов.
+      }
     </span>
   </div>
 </div>
-

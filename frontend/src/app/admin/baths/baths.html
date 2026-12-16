@@ -33,6 +33,7 @@
           </div>
         </div>
         @if (auth.can('departments')) {
+          <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id, 'readiness']">Готовность</a>
           <a class="btn btn-ghost" routerLink="/admin/departments" [queryParams]="{bath_id:bath.id}">Отделения</a>
         <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id]"
            [attr.aria-label]="'Редактировать: ' + bath.name">Редактировать</a> }

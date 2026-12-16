@@ -1,14 +1,34 @@
 <div class="work">
   <h1 class="admin-h1">{{ me.display_name }}</h1>
   <p>{{ me.username }} · {{ roles[me.role] }}</p>
+  @if (auth.employee(); as profile) {
+    <section>
+      <h2>Доступ к баням</h2>
+      <p>Постоянно · {{ access(profile.bath_ids) }}</p>
+      <p>Сейчас · {{ access(effective(profile)) }}</p>
+      @if (profile.temporary_access; as t) {
+        <p>{{ state(t) }} · {{ access(t.bath_ids) }} · {{ dt(t.starts_at) }} — {{ dt(t.ends_at) }} по Екатеринбургу</p>
+      }
+    </section>
+  }
   <work-status [page]="this" />
   <section>
     <h2>Смена пароля</h2>
     <p>Остальные сеансы будут завершены.</p>
     <div class="work-row">
-      <label>Старый пароль<input type="password" autocomplete="current-password" [(ngModel)]="oldPassword" /></label>
       <label
-        >Новый пароль · 12–72 байта<input type="password" autocomplete="new-password" [(ngModel)]="password"
+        >Старый пароль<input
+          type="password"
+          autocomplete="current-password"
+          [disabled]="busy()"
+          [(ngModel)]="oldPassword"
+      /></label>
+      <label
+        >Новый пароль · 12–72 байта UTF-8<input
+          type="password"
+          autocomplete="new-password"
+          [disabled]="busy()"
+          [(ngModel)]="password"
       /></label>
       <button class="primary" [disabled]="busy() || !oldPassword || !password" (click)="save()">Сменить пароль</button>
     </div>

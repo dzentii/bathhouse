@@ -30,6 +30,7 @@ export const sections: [string, string, Role[]][] = [
   ['departments', 'Отделения', manage],
   ['schedule', 'Расписание', [...manage, 'cashier']],
   ['tariffs', 'Тарифы', manage],
+  ['booking-changes', 'Групповые изменения', manage],
   ['blocks', 'Блокировки', manage],
   ['hall', 'Схема зала', manage],
   ['reports', 'Отчёты', [...main, 'accountant']],
@@ -91,8 +92,8 @@ export class AdminAuth {
       sessionStorage.setItem(KEY, JSON.stringify({ name: s.name, token: s.token, csrf: s.csrf }));
     } catch {}
   }
-  login(login: string, password: string) {
-    return this.api.adminLogin(login, password).pipe(
+  login(login: string, password: string, newPassword?: string) {
+    return this.api.adminLogin(login, password, newPassword).pipe(
       tap((s) => {
         this.clear();
         this.save(s);
@@ -105,7 +106,7 @@ export class AdminAuth {
     if (!token) return of(false);
     if (this.api.isDemo || (!force && this.employee())) return of(true);
     return this.http
-      .get<Profile>(environment.apiBaseUrl + '/admin/me', { headers: { Authorization: 'Bearer ' + token } })
+      .get<Profile>(environment.apiBaseUrl + '/admin/me', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', timeout: 18000 })
       .pipe(
         map((profile) => {
           if (this.token !== token) return false;

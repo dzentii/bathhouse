@@ -9,6 +9,9 @@ import {
   Selection,
 } from '../core/api/contract';
 import { uuidv4 } from '../core/format';
+import { daySlots } from '../core/closures';
+import { validDate } from './booking-changes/draft';
+import { compareSchedule, compareTariffs } from './booking-changes/comparison';
 import { BookingConfig,TariffPreview } from '../core/api/extended';
 import { PriceImpact } from './age-settings';
 import { Ready } from './readiness';
@@ -38,6 +41,17 @@ export class Page extends Workspace {
   };
   dayTypes = ['weekday', 'weekend', 'holiday'] as const;
   labels = { weekday: 'Будни', weekend: 'Выходные', holiday: 'Праздники' };
+  readonly targetDate = validDate(this.params['date']) ? String(this.params['date']) : '';
+  get focusDate() {
+    return this.params['department_id'] === this.dep ? this.targetDate : '';
+  }
+  get focusType() {
+    const weekday = new Date(this.focusDate + 'T12:00Z').getUTCDay();
+    return this.cfg!.schedule.calendar[this.focusDate] ?? (weekday % 6 === 0 ? 'weekend' : 'weekday');
+  }
+  get focusSlots() {
+    return daySlots(this.cfg!.schedule, this.focusDate).map(s => s.start + '–' + s.end).join(', ') || 'Закрыто';
+  }
   date = this.tomorrow;
   sample = false;
   start = this.tomorrow + 'T10:00';
@@ -71,6 +85,11 @@ export class Page extends Workspace {
     if (!this.dep || this.current?.mode === 'info') return;
     this.cfg = await this.api.get<BookingConfig>(this.path(this.dep));
     this.normalize(this.cfg);
+    if (this.targetDate) {
+      this.date = this.focusDate || this.tomorrow;
+      this.start = this.date + 'T10:00';
+      this.end = this.date + 'T11:00';
+    }
   }
   normalize(c: BookingConfig) {
     for (const k of this.days) c.schedule.week[k] ??= [];
@@ -139,39 +158,10 @@ export class Page extends Workspace {
     });
   }
   compare(a: BookingConfig, b: BookingConfig) {
-    if (!this.schedule) {
-      const show = (r: Tariff) =>
-        [
-          r.valid_from,
-          r.valid_until,
-          r.day_types.map((t) => this.labels[t]).join(', '),
-          r.start_minute + '–' + r.end_minute + ' мин',
-          r.duration_minutes + ' мин',
-          this.money(r.adult_kopecks || r.hourly_kopecks),
-          this.money(r.child_kopecks || r.extra_hourly_kopecks),
-        ].join(' · ');
-      const rows = a.tariffs.rules.map(show),
-        next = b.tariffs.rules.map(show);
-      return [
-        ...rows.filter((r) => !next.includes(r)).map((r) => 'Было ' + r),
-        ...next.filter((r) => !rows.includes(r)).map((r) => 'Станет ' + r),
-      ];
-    }
-    const lines: string[] = [];
-    for (const key of ['week', 'exceptions', 'calendar'] as const) {
-      const left = a.schedule[key],
-        right = b.schedule[key];
-      const show = (v: Slot[] | string) =>
-        v == null
-          ? 'нет'
-          : typeof v === 'string'
-            ? this.labels[v as keyof typeof this.labels]
-            : v.map((s) => s.start + '–' + s.end + ' ' + this.names[s.gender]).join(', ') || 'Закрыто';
-      for (const k of new Set([...Object.keys(left), ...Object.keys(right)]))
-        if (show(left[k]) !== show(right[k]))
-          lines.push((this.week[k] || k) + ' · ' + show(left[k]) + ' → ' + show(right[k]));
-    }
-    return lines;
+    const changes = this.schedule
+      ? compareSchedule(a.schedule, b.schedule)
+      : compareTariffs(a.tariffs, b.tariffs, a.mode === 'sauna');
+    return changes.map(d => d.label + ' · ' + d.before + ' → ' + d.after);
   }
   copy() {
     if (!dirtyGuard(this)) return;

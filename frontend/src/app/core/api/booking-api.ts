@@ -91,7 +91,7 @@ export abstract class BookingApi {
   abstract myOrders(token: string): Observable<OrderView[]>;
 
   // Администратор
-  abstract adminLogin(login: string, password: string): Observable<{ token: string; name: string; csrf?: string }>;
+  abstract adminLogin(login: string, password: string, newPassword?: string): Observable<{ token: string; name: string; csrf?: string }>;
   abstract adminLogout(token: string): Observable<void>;
   abstract adminBanyas(token: string, offset: number): Observable<{ items: AdminBanya[]; hasNext: boolean }>;
   abstract adminBanya(token: string, id: string): Observable<AdminBanya>;

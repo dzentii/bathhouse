@@ -1,9 +1,11 @@
 <div class="work">
   <h1 class="admin-h1">Отделения</h1>
+  <archive-review />
   <work-scope [p]="this" (changed)="change()" />
   <work-status [page]="this" />
   @if (bath) {
     <div class="work-row">
+      <a [routerLink]="['/admin/baths', bath, 'readiness']">Готовность бани</a>
       <button (click)="create()" [disabled]="busy()">Новое отделение</button>
       @if (dep) {
         <button [disabled]="busy()" (click)="reload()">Загрузить с сервера</button>
@@ -16,6 +18,7 @@
     @if (record || !dep) {
       <section (input)="dirty = true">
         <h2>{{ record ? 'Карточка отделения' : 'Новое отделение' }}</h2>
+        <fieldset class="work" style="border: 0; padding: 0; margin: 0" [disabled]="busy() || retryRecord || record?.sync_status === 'pending'">
         <div class="work-row">
           <label>Название<input [(ngModel)]="name" maxlength="200" /></label>
           <label
@@ -45,11 +48,12 @@
             /></label>
           </div>
         }
+        </fieldset>
         <div class="work-row">
-          <button class="primary" [disabled]="busy() || !name.trim()" (click)="save('record')">
-            {{ record ? 'Сохранить карточку' : 'Создать' }}
+          <button class="primary" [disabled]="busy() || !name.trim() || record?.sync_status === 'pending'" (click)="save('record')">
+            {{ retryRecord ? 'Повторить запрос' : record ? 'Сохранить карточку' : 'Создать' }}
           </button>
-          @if (info) {
+          @if (info && !retryRecord && record?.sync_status === 'ready') {
             <button
               [disabled]="busy() || !description.trim() || description === info.description"
               (click)="save('info')"
@@ -60,8 +64,10 @@
         </div>
         @if (record; as d) {
           <p>Версия {{ d.version }} · {{ d.active ? 'Активно' : 'В архиве' }} · {{ names[d.sync_status] }}</p>
-          @if (d.sync_status !== 'ready') {
-            <p>Дождитесь синхронизации. Повторно создавать отделение не нужно.</p>
+          @if (d.sync_status === 'pending') {
+            <p role="status">Ждём синхронизации. Статус обновится автоматически.</p>
+          } @else if (d.sync_status === 'error') {
+            <p class="work-error" role="alert">{{ d.sync_error || 'Ошибка синхронизации отделения.' }}</p>
             <div class="work-row">
               <label>Причина повтора<input maxlength="300" [(ngModel)]="syncReason" /></label
               ><button [disabled]="busy() || !syncReason.trim()" (click)="save('retry')">
@@ -130,7 +136,7 @@
       </section>
     }
     @if (policy; as p) {
-      <section (input)="editSettings()">
+      <section id="sales" (input)="editSettings()">
         <h2>Правила продажи</h2>
         <div class="work-row">
           <label>Включено гостей<input type="number" [(ngModel)]="p.base_guests" /></label

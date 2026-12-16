@@ -24,13 +24,18 @@
       <dl class="dl">
         @if (o.buyer.name) { <dt>Имя</dt><dd>{{ o.buyer.name }}</dd> }
         @if (o.buyer.phone) { <dt>Телефон</dt><dd>{{ o.buyer.phone }}</dd> }
+        @if (!o.buyer.name && !o.buyer.phone) {
+          <dt>Контакты</dt><dd>Недоступны</dd>
+        }
         @if(o.quote.age_policy;as p){
           <dt>Правила на дату покупки</dt><dd>Детский тариф с {{p.child_from_age}} лет · Полный с {{p.full_from_age}} лет · Детей на взрослого {{p.max_minors_per_adult || 'без ограничения'}}</dd>
         }
         <dt>Взрослые</dt><dd>{{ o.guests.adults }}</dd>
         @if (o.guests.children.length) { <dt>Дети</dt><dd>{{ kids(o) }}</dd> }
       </dl>
-
+      @if (o.ticketToken && !o.balanceDue && !o.fullyReturned) {
+        <a class="btn btn-ghost btn-sm" [routerLink]="['/ticket', o.ticketToken]" target="_blank" rel="noopener noreferrer">Открыть билет</a>
+      }
     </section>
     <section class="card admin">
       <h2 class="ct">Стоимость и оплата</h2>

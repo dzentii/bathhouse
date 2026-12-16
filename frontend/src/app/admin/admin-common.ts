@@ -36,7 +36,9 @@ export function canChangeStaffBooking(order: OrderView): boolean {
 export function catalogResource() {
   const api = inject(BookingApi);
   const staff = inject(Staff);
-  return rxResource<CatalogEntry[], void>({
+  const auth = inject(AdminAuth);
+  return rxResource<CatalogEntry[], { employee: ReturnType<typeof auth.employee> }>({
+    params: () => ({ employee: auth.employee() }),
     stream: () =>
       !api.isDemo
         ? staff.catalog()
@@ -50,6 +52,7 @@ export function adminErrorHandler() {
   return (e: unknown): string => {
     const err = asApiError(e);
     if (err.code === 'unauthorized') auth.expired();
+    if (err.code === 'forbidden') return 'Недостаточно прав. Проверьте доступ к бане или обратитесь к владельцу.';
     return err.message;
   };
 }

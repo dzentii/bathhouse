@@ -14,6 +14,25 @@
       <a class="nav" [routerLink]="l.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{ l.label }}</a>
     }
   </nav>
-  <main class="content"><router-outlet /></main>
+  <main class="content">
+    @if (accessError()) {
+      <div class="work">
+        <p role="alert" class="work-error">{{ accessError() }}</p>
+        <button (click)="refresh()">Проверить доступ</button>
+      </div>
+    }
+    @if (chooseAgain()) {
+      <div class="work">
+        <h1 class="admin-h1">Выберите баню заново</h1>
+        <p role="status">Область доступа изменилась. Данные прежнего выбора очищены.</p>
+        @for (bath of baths(); track bath.id) {
+          <button (click)="choose(bath.id)">{{ bath.name }}</button>
+        } @empty {
+          <p>Нет доступных бань</p>
+        }
+      </div>
+    } @else {
+      <router-outlet />
+    }
+  </main>
 </div>
-

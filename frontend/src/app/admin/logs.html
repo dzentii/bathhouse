@@ -27,10 +27,16 @@
   <work-status [page]="this" />
   @for (e of entries; track e.id) {
     <article>
-      <strong>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }} · {{ e.action }}</strong>
+      <strong>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }} · {{ actions[e.action] || e.action }}</strong>
       <p>{{ tab === 'security' ? 'Сотрудник' : 'Объект' }} · {{ e.entity_id }}</p>
       @for (s of diff(e.before, e.after); track $index) {
         <p>{{ s }}</p>
+      }
+      @if (tab === 'department' && canRestore(e)) {
+        <a routerLink="/admin/booking-changes"
+           [queryParams]="{ bath_id: bath, department_id: dep, restore_before: e.id }">
+          Вернуть состояние до изменения
+        </a>
       }
     </article>
   } @empty {

@@ -12,6 +12,7 @@ import {
 import { FormsModule, NgModel } from '@angular/forms';
 import { ActivatedRoute, RouterLink, Router } from '@angular/router';
 import { AdminAuth } from '../core/admin-auth.service';
+import { effectiveBaths } from '../core/staff-access';
 import { dateTimeEkb, formatMoney, todayEkb, addDays } from '../core/format';
 import { ManagedBath, ManagedDepartment, Quote } from '../core/api/contract';
 import { Staff, StaffError } from '../core/api/staff';
@@ -92,10 +93,19 @@ export abstract class Workspace {
   bathName(id: number) {
     return this.baths.find((b) => b.id === id)?.name || 'Баня №' + id;
   }
-  async initScope(optional = false, selectFirst = true) {
-    this.baths = await this.api.all<ManagedBath>('baths');
-    if (!this.baths.some((b) => b.id === this.bath)) this.bath = optional ? 0 : this.baths[0]?.id || 0;
+  // An unfiltered view may include records from a bath whose access just expired.
+  retainsAccess(ids: number[]) {
+    return this.scopeReady && ids.includes(this.bath);
+  }
+  updateBaths(rows: ManagedBath[]) {
+    const employee = this.auth.employee();
+    const ids = employee && effectiveBaths(employee);
+    this.baths = ids == null ? rows : rows.filter((b) => ids.includes(b.id));
     this.cd.markForCheck();
+  }
+  async initScope(optional = false, selectFirst = true) {
+    this.updateBaths(await this.api.all<ManagedBath>('baths'));
+    if (!this.baths.some((b) => b.id === this.bath)) this.bath = optional ? 0 : this.baths[0]?.id || 0;
     await this.loadDeps(selectFirst);
     this.scopeReady = true;
     this.cd.markForCheck();
@@ -117,7 +127,7 @@ export abstract class Workspace {
       this.error.set(e instanceof Error ? e.message : 'Ошибка загрузки');
       if (e instanceof StaffError) {
         if (e.uncertain) this.error.update((s) => s + ' Результат не подтверждён. Повторите прежний запрос.');
-        if (e.status === 409 && !e.uncertain && onConflict) {
+        if (e.status === 409 && e.code !== 'last_owner' && !e.uncertain && onConflict) {
           try {
             await onConflict();
             this.error.update((s) => s + ' Данные обновлены. Сверьте изменения перед повтором.');

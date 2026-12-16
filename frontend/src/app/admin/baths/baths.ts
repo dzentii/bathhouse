@@ -21,8 +21,8 @@ export class AdminBanyasPage {
   private readonly offset = signal(0);
   readonly page = computed(() => this.offset() / ADMIN_BANYA_PAGE_SIZE + 1);
   readonly banyas = rxResource({
-    params: () => this.demo ? undefined : this.offset(),
-    stream: ({ params }) => this.api.adminBanyas(this.auth.token, params),
+    params: () => this.demo ? undefined : { offset: this.offset(), employee: this.auth.employee() },
+    stream: ({ params }) => this.api.adminBanyas(this.auth.token, params.offset),
   });
 
   changePage(direction: -1 | 1): void {

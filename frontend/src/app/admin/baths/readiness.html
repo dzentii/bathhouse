@@ -1,0 +1,89 @@
+<div class="work">
+  <a routerLink="/admin/baths">К списку бань</a>
+  <h1 class="admin-h1">Готовность бани № {{ banyaId() }}</h1>
+  <div class="work-row">
+    <button (click)="report.reload()" [disabled]="report.isLoading()">Обновить сводку</button>
+    <a [routerLink]="['/admin/baths', banyaId()]">Карточка бани</a>
+    <a routerLink="/admin/booking-changes" [queryParams]="{ bath_id: banyaId() }">Расписание и тарифы</a>
+  </div>
+  @if (report.isLoading()) {
+    <p role="status">Проверяем готовность…</p>
+  }
+  @if (report.error()) {
+    <p role="alert" class="work-error">Сводка недоступна. Проверьте доступ к бане и повторите запрос.</p>
+  }
+  @if (report.hasValue()) {
+    @let r = report.value();
+    <p>Проверено {{ dt(r.checked_at) }} по Екатеринбургу. Период до {{ r.checked_through }} включительно.</p>
+    <div class="work-grid">
+      <section>
+        <h2>Настройки продаж</h2>
+        <strong>{{ r.ready ? 'Готовы' : 'Требуют внимания' }}</strong>
+        <small>Проверены все активные отделения с онлайн-бронированием.</small>
+        @for (issue of r.issues; track issue) {
+          <p class="work-error">{{ issues[issue] || issue }}</p>
+        }
+      </section>
+      <section>
+        <h2>Свободное время</h2>
+        <strong>{{ r.has_availability ? 'Есть свободные интервалы' : 'Нет свободных интервалов' }}</strong>
+        <small
+          >Для одного взрослого, в сауне на минимальную длительность. При полной загрузке настройки могут быть
+          верны.</small
+        >
+      </section>
+    </div>
+    @for (d of r.items; track d.department_id) {
+      @let scope = { bath_id: r.bath_id, department_id: d.department_id };
+      <article>
+        <h2>
+          <a routerLink="/admin/departments" [queryParams]="scope">{{ d.name }}</a>
+        </h2>
+        <small
+          >{{ d.department_id }} · {{ names[d.mode] }} · {{ d.active ? 'Активно' : 'В архиве' }} · Синхронизация —
+          {{ names[d.sync_status] }}</small
+        >
+        @if (d.mode === 'info') {
+          <strong>Без онлайн-бронирования</strong>
+        } @else {
+          <p>
+            Настройки — {{ d.ready ? 'готовы' : 'не готовы' }} · Свободное время —
+            {{ d.has_availability ? 'есть' : 'нет' }}
+          </p>
+        }
+        <p>Действующих заказов — {{ d.active_orders }} · Гостей внутри — {{ d.inside_guests }}</p>
+        @for (issue of d.issues; track issue) {
+          <p class="work-error">
+            {{ issues[issue] || issue }}
+            @switch (issue) {
+              @case ('sync_error') {
+                <a routerLink="/admin/departments" [queryParams]="scope">Открыть карточку с ошибкой</a>
+              }
+              @case ('sales_paused') {
+                <a routerLink="/admin/departments" [queryParams]="scope" fragment="sales">Правила продаж</a>
+              }
+              @case ('sync_pending') {
+                · Сводка обновится автоматически
+              }
+              @case ('booking_mismatch') {
+                · Повторим проверку автоматически
+              }
+            }
+          </p>
+        }
+        @if (d.configuration; as c) {
+          @for (code of c.issues; track code) {
+            <a [routerLink]="['/admin', configurationIssues[code]?.[1] || 'departments']" [queryParams]="scope">{{
+              configurationIssues[code]?.[0] || code
+            }}</a>
+          }
+          @if (c.first_unpriced_at) {
+            <p>Первый интервал без тарифа · {{ dt(c.first_unpriced_at) }}</p>
+          }
+        }
+      </article>
+    } @empty {
+      <p>Нет отделений</p>
+    }
+  }
+</div>

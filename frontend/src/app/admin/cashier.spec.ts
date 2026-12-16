@@ -104,6 +104,28 @@ describe('Cashier screen', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it.each([
+    ['cashier/holds', 'sales_closed', 409],
+    ['cashier/holds', 'catalog_unavailable', 503],
+    ['orders/payment-links', 'sync_pending', 409],
+    ['orders/payment-links', 'catalog_unavailable', 503],
+  ] as const)('keeps the buyer and refreshes availability after %s returns %s', async (path, code, status) => {
+    const c = (await screen()).componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    const read = vi.spyOn(c, 'times').mockResolvedValue();
+    c.name = 'Ирина';
+    c.phone = '79000000000';
+    c.submit(path, { buyer: { name: c.name } });
+    http.expectOne({ method: 'POST', url: base + path }).flush({ error: { code } }, { status, statusText: code });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(read).toHaveBeenCalledOnce();
+    expect(c.name).toBe('Ирина');
+    expect(c.phone).toBe('79000000000');
+    expect(c.error()).toMatch(/повторите/i);
+    expect(c.pending).toBeUndefined();
+    expect(c.order).toBeUndefined();
+    expect(c.link).toBeUndefined();
+  });
   it('never unlocks a counter seat under an overlapping closure or when closures cannot be checked', async () => {
     const c = (await screen()).componentInstance;
     c.dep = 'hall';
@@ -206,6 +228,41 @@ describe('Cashier screen', () => {
     expect(c.bath).toBe(2);
     expect(c.shift?.id).toBe('there');
     expect(c.order?.id).toBe('incoming');
+  });
+  it.each([403, 404])('clears a previous card if a different hold returns %i', async (status) => {
+    const f = await screen();
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.order = { ...accepted, buyer: { name: 'Ирина' } } as unknown as Order;
+    c.holds = [{ ...accepted, id: 'another' } as unknown as Order];
+    expect(c.contacts).toBe('Ирина');
+    c.restore('another');
+    expect(c.order).toBeUndefined();
+    http.expectOne(base + 'cashier/holds/another').flush({}, { status, statusText: 'Denied' });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.contacts).toBe('');
+    expect(c.holds).toEqual([]);
+    expect(c.error()).toContain('недоступно');
+  });
+  it('keeps only own holds in the current bath and requests contacts on demand', async () => {
+    const f = await screen();
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    const refresh = c.loadHolds();
+    const mine = { ...accepted, staff_actor_id: 'actor', buyer: {}, booking_source: 'cashier' };
+    http.expectOne(base + 'cashier/holds?limit=100&offset=0').flush({ items: [
+      mine, { ...mine, id: 'peer', staff_actor_id: 'other' },
+      { ...mine, id: 'outside', quote: { ...mine.quote, bath_id: 2 } },
+    ] });
+    await refresh;
+    expect(c.holds.map((o) => o.id)).toEqual(['incoming']);
+    http.expectNone(base + 'cashier/holds/incoming');
+    c.restore('incoming');
+    http.expectOne(base + 'cashier/holds/incoming').flush({ ...mine, buyer: { name: 'Ирина', phone: '+79000000043' } });
+    await vi.waitFor(() => expect(c.contacts).toContain('Ирина'));
+    c.bath = 2;
+    expect(c.order).toBeUndefined();
+    expect(c.contacts).toBe('');
   });
   it('refreshes on tab return even with unsaved buyer input and removes a transferred card', async () => {
     const f = await screen();
@@ -325,6 +382,7 @@ describe('Cashier screen', () => {
       server_time: '2026-01-01T00:00:00Z',
       expires_at: '2026-01-01T00:10:00Z',
       quote: {
+        bath_id: 1,
         department_name: 'Зал',
         starts_at: '2026-01-02T00:00:00Z',
         ends_at: '2026-01-02T01:00:00Z',

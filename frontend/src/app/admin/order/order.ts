@@ -3,7 +3,8 @@ import { viewChild, HostListener, Component, computed, effect, inject, input, si
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { Observable } from 'rxjs';
+import { map, Observable } from 'rxjs';
+import { hasBathAccess } from '../../core/staff-access';
 import { BookingApi } from '../../core/api/booking-api';
 import { AdminAuth } from '../../core/admin-auth.service';
 import { OrderView } from '../../core/models';
@@ -23,7 +24,17 @@ export class AdminOrderPage {
   private auth = inject(AdminAuth);
   readonly err = adminErrorHandler();
   readonly orderId = input.required<string>();
-  readonly order = rxResource({ params: () => this.orderId(), stream: ({ params }) => this.api.adminOrder(this.auth.token, params) });
+  readonly order = rxResource({
+    params: () => this.orderId(),
+    stream: ({ params }) => this.api.adminOrder(this.auth.token, params).pipe(
+      map((order) => {
+        const employee = this.auth.employee();
+        if (order.id !== params || (employee && !hasBathAccess(employee, Number(order.banya.id))))
+          throw { code: 'not_found', message: 'Заказ недоступен. Проверьте номер и доступ к бане.' };
+        return order;
+      }),
+    ),
+  });
   private readonly actorIds = computed(() => {
     const history = this.order.hasValue() ? this.order.value().history : [];
     return [...new Set(history.flatMap((event) => event.actorId && !event.actorName ? [event.actorId] : []))].sort();
@@ -42,6 +53,9 @@ export class AdminOrderPage {
   reason = '';
 
   private support = viewChild(OrderSupport);
+  retainsAccess(ids: number[]) {
+    return this.order.hasValue() && ids.includes(Number(this.order.value().banya.id));
+  }
   dirty(): boolean {
     const support = this.support();
     const cash = support?.cash();

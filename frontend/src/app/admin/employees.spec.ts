@@ -58,6 +58,69 @@ describe('Employee access', () => {
     vi.restoreAllMocks();
     TestBed.inject(HttpTestingController).verify();
   });
+  it('re-reads a conflicting reset and requires new confirmation with the latest version', async () => {
+    const { c, http } = await screen();
+    http.expectOne(shifts + 0).flush({ items: [] });
+    http.expectOne(holds + 0).flush({ items: [] });
+    const prompt = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    c.temporaryPassword = 'temporary-test';
+    c.issuePassword();
+    const url = base + 'employees/actor';
+    const first = http.expectOne({ method: 'PATCH', url });
+    expect(first.request.body).toEqual({ version: 3, password: 'temporary-test' });
+    expect(prompt.mock.calls[0][0]).toMatch(/30 минут.*все сеансы/);
+    first.flush({ error: { code: 'version_conflict' } }, { status: 409, statusText: 'Conflict' });
+    const updated = { ...employee, version: 4, password_reset_until: '2021-01-01T01:00:00Z' };
+    await vi.waitFor(() => http.expectOne({ method: 'GET', url }).flush(updated));
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.resetExpired(updated.password_reset_until)).toBe(true);
+    expect(c.original?.version).toBe(4);
+    expect(c.temporaryPassword).toBe('');
+    http.expectNone(url);
+    c.temporaryPassword = 'another-test';
+    c.issuePassword();
+    const second = http.expectOne({ method: 'PATCH', url });
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(second.request.body).toEqual({ version: 4, password: 'another-test' });
+    expect(second.request.headers.get('X-Idempotency-Key')).not.toBe(first.request.headers.get('X-Idempotency-Key'));
+    const result = { ...updated, version: 5, password_reset_until: '2099-01-01T01:00:00Z' };
+    second.flush(result);
+    await vi.waitFor(() => http.expectOne(base + 'employees?limit=100&offset=0').flush({ items: [result] }));
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.temporaryPassword).toBe('');
+    expect(c.currentAccess?.password_reset_until).toBe(result.password_reset_until);
+  });
+  it('never sends a reset for a disabled employee, the current user or a cancelled confirmation', async () => {
+    const { c, http } = await screen();
+    http.expectOne(shifts + 0).flush({ items: [] });
+    http.expectOne(holds + 0).flush({ items: [] });
+    const prompt = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    c.temporaryPassword = 'temporary-test';
+    c.original = { ...employee, active: false };
+    c.issuePassword();
+    c.original = { ...employee, id: c.me.id };
+    c.issuePassword();
+    expect(prompt).not.toHaveBeenCalled();
+    c.original = employee;
+    c.issuePassword();
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(c.temporaryPassword).toBe('');
+    http.expectNone(base + 'employees/actor');
+  });
+  it('explains why the last permanent owner must be kept', async () => {
+    const { c, http } = await screen();
+    http.expectOne(shifts + 0).flush({ items: [] });
+    http.expectOne(holds + 0).flush({ items: [] });
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    c.temporaryPassword = 'temporary-test';
+    c.issuePassword();
+    http
+      .expectOne(base + 'employees/actor')
+      .flush({ error: { code: 'last_owner' } }, { status: 409, statusText: 'Conflict' });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.error()).toContain('с постоянным паролем');
+    expect(c.temporaryPassword).toBe('');
+  });
   it('warns across all baths and pages, then keeps links available after blocking', async () => {
     const { c, f, http } = await screen();
     const shift = { id: 's', bath_id: 1, opened_at: '2026-01-01T10:00:00Z' };

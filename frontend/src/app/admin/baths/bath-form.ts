@@ -1,4 +1,5 @@
-import { HostListener, Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { HostListener, Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { ArchiveReview } from './archive';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
@@ -38,7 +39,7 @@ function diffFields(before: AdminBanyaFields, after: AdminBanyaFields): Partial<
 
 @Component({
   selector: 'app-admin-banya-form',
-  imports: [FormsModule, RouterLink, LoadError],
+  imports: [FormsModule, RouterLink, LoadError, ArchiveReview],
   templateUrl: './bath-form.html',
   styleUrl: './bath-form.scss',
 })
@@ -47,6 +48,8 @@ export class AdminBanyaFormPage {
   private readonly auth = inject(AdminAuth);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly archive = viewChild.required(ArchiveReview);
+  private reconfirm = false;
   readonly err = adminErrorHandler();
   readonly demo = this.api.isDemo;
   readonly banyaId = input<string>();
@@ -95,6 +98,7 @@ export class AdminBanyaFormPage {
     effect(() => {
       const id = this.banyaId();
       untracked(() => {
+        this.reconfirm = false;
         this.baseline.set(undefined);
         this.draft.set(EMPTY_FIELDS);
         this.saving.set(false);
@@ -110,6 +114,11 @@ export class AdminBanyaFormPage {
       const loaded = this.record.hasValue() ? this.record.value() : undefined;
       if (!loaded || loaded.id !== id || this.record.isLoading()) return;
       untracked(() => this.loadFields(loaded));
+    });
+    effect(onCleanup => {
+      if (this.bath()?.syncStatus !== 'pending' || this.record.isLoading() || this.record.error()) return;
+      const timer = setTimeout(() => this.record.reload(), 2500);
+      onCleanup(() => clearTimeout(timer));
     });
   }
 
@@ -139,7 +148,7 @@ export class AdminBanyaFormPage {
       this.draft().contacts?.filter((_, j) => i !== j),
     );
   }
-  save(): void {
+  async save() {
     if (this.draft().contacts?.some((c) => !c.label.trim() || (!c.phone?.trim() && !c.email?.trim()))) {
       this.error.set('Укажите подпись и телефон или почту для каждого контакта.');
       return;
@@ -152,7 +161,22 @@ export class AdminBanyaFormPage {
     const key = uuidv4();
     if (saved) {
       const changes = diffFields(saved, fields);
-      if (!Object.keys(changes).length) return;
+      if (!Object.keys(changes).length || saved.syncStatus === 'pending') return;
+      if (changes.active === false) {
+        this.saving.set(true);
+        this.error.set('');
+        try {
+          if (!await this.archive().ask(saved.id) || this.destroyRef.destroyed || this.banyaId() !== saved.id) return;
+        } catch (e) {
+          this.error.set('Не удалось проверить заказы перед архивированием. ' + this.err(e));
+          return;
+        } finally {
+          this.saving.set(false);
+        }
+      } else if (changes.active) {
+        if (!confirm('Восстановить баню? Отдельно архивированные отделения останутся в архиве.')) return;
+      } else if (this.reconfirm && !confirm('Сохранить изменения после обновления карточки?')) return;
+      this.reconfirm = false;
       this.send(this.api.adminUpdateBanya(this.auth.token, saved.id, saved.version, changes, key), saved.id);
     } else {
       this.send(this.api.adminCreateBanya(this.auth.token, fields, key), undefined);
@@ -180,7 +204,7 @@ export class AdminBanyaFormPage {
         this.baseline.set(saved);
         this.draft.set(fieldsOf(saved));
         this.record.set(saved);
-        this.notice.set('Изменения сохранены.');
+        this.notice.set(saved.syncStatus === 'pending' ? 'Изменения приняты. Ждём синхронизации.' : 'Изменения сохранены.');
         this.saving.set(false);
       },
       error: (e: unknown) => {
@@ -189,6 +213,10 @@ export class AdminBanyaFormPage {
         const error = asApiError(e);
         this.retryRequest.set(error.code === 'network' || error.code === 'unknown' ? request : undefined);
         this.needsRefresh.set(error.conflictKind === 'version');
+        if (this.needsRefresh()) {
+          this.reconfirm = true;
+          this.record.reload();
+        }
         this.error.set(
           this.needsRefresh()
             ? 'Другой сотрудник изменил баню. Загрузите актуальные данные перед сохранением.'
@@ -202,7 +230,9 @@ export class AdminBanyaFormPage {
     const previous = this.bath();
     const draft = this.draft();
     const changes = previous ? diffFields(previous, draft) : {};
-    if (previous && (this.needsRefresh() || previous.version !== bath.version)) {
+    if (previous?.syncStatus === 'pending' && bath.syncStatus !== 'pending' && !this.needsRefresh()) {
+      this.notice.set(bath.syncStatus === 'ready' ? 'Синхронизация завершена.' : 'Синхронизация завершилась с ошибкой.');
+    } else if (previous && (this.needsRefresh() || previous.version !== bath.version)) {
       const conflicts = (Object.keys(changes) as (keyof AdminBanyaFields)[])
         .filter(
           (key) =>

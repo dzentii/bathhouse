@@ -112,7 +112,13 @@
         @if (error(); as e) {
           <app-notice [kind]="e.code === 'network' ? 'empty' : 'error'" [title]="e.code === 'conflict' ? 'Выбор недоступен' : ''">{{ e.message }}</app-notice>
         }
-        <button class="btn btn-primary" type="submit" form="order-form" [disabled]="busy() || !q() || quote.isLoading()">
+        @if (recheck.error() || (recheck.hasValue() && !recheck.value())) {
+          <p role="alert">Выбор пока не подтверждён. <a [routerLink]="backLink()">Изменить выбор</a></p>
+        }
+        @if (error()?.salesIssue || quote.error() || unavailable()) {
+          <button type="button" class="btn btn-ghost" (click)="refreshSelection()" [disabled]="busy() || recheck.isLoading()">Проверить доступность</button>
+        }
+        <button class="btn btn-primary" type="submit" form="order-form" [disabled]="busy() || !q() || quote.isLoading() || unavailable()">
           {{ busy() ? 'Проверяем выбор…' : 'Перейти к оплате' }} @if (!busy()) { <span aria-hidden="true">→</span> }
         </button>
         <ul class="note hints">

@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 import { Workspace, controls } from './workspace';
 import { History, HistoryEntry, Audit } from '../core/api/contract';
+import { isBookingAudit } from './booking-changes/draft';
 
 const fields: Record<string, string> = {
   name: 'Название',
@@ -74,6 +75,16 @@ export class Page extends Workspace {
   action = '';
   entries: HistoryEntry[] = [];
   diff = changes;
+  readonly actions: Record<string, string> = {
+    'employee.temporary_access_changed': 'Изменён временный доступ сотрудника',
+    'employee.sessions_revoked': 'Завершены все сеансы сотрудника',
+    'employee.password_reset': 'Выдан временный пароль',
+    'employee.password_recovered': 'Восстановление завершено, установлен личный пароль',
+  };
+  canRestore(e: HistoryEntry) {
+    return e.entity_id === this.dep && isBookingAudit(e.id) &&
+      (e.action === 'schedule.update' || e.action === 'tariff.update');
+  }
   next?: { before?: string; before_id?: string; offset?: number };
   constructor() {
     super();

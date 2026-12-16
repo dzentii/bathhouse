@@ -103,6 +103,7 @@
     }
     <section>
       <h2>Удержания</h2>
+      <small>Выберите удержание, чтобы открыть его карточку и доступные контакты.</small>
       <div class="work-row">
         @for (h of holds; track h.id) {
           <button [disabled]="busy()" (click)="restore(h.id)">
@@ -114,6 +115,7 @@
       </div>
       @if (order; as o) {
         <strong>{{ names[o.status] }} · {{ o.id }} · {{ money(o.amount_kopecks) }}</strong>
+        <p>Контакты покупателя · {{ contacts || 'Недоступны' }}</p>
         @if (o.closure_reason) { <p>Отмена по инициативе бани · {{o.closure_reason}}</p> }
         @if (o.closure_due_kopecks) {
           <a routerLink="/admin/closures" [queryParams]="{bath_id: o.quote.bath_id, order_id: o.id}">
@@ -309,7 +311,8 @@
                 Продать сейчас · {{ money(walkTotal) }} · {{ names[tender] }}
               </button>
             } @else {
-              <button (click)="price()" [disabled]="!selection || busy()">Рассчитать стоимость</button>
+              <button (click)="updateDay()" [disabled]="busy()">Обновить доступность</button>
+              <button (click)="price()" [disabled]="!selection || busy() || refreshFailed">Рассчитать стоимость</button>
               @if (quoted; as q) {
                 <app-group-summary [groups]="q.admission_groups" [labels]="quotedLabels" />
                 <button

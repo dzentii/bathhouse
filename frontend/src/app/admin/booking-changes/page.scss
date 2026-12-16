@@ -1,0 +1,137 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+work-status {
+  scroll-margin-top: 64px;
+}
+.coverage {
+  max-height: 55vh;
+}
+.coverage th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+}
+fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+small {
+  display: block;
+  line-height: 1.5;
+}
+td {
+  vertical-align: top;
+  line-height: 1.5;
+}
+td:first-child {
+  width: 30%;
+}
+td:last-child {
+  width: 35%;
+}
+.selected {
+  background: var(--surface-hover);
+}
+.target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.target input,
+.work input[type='checkbox'] {
+  flex: none;
+  margin: 0;
+}
+.work .targets button {
+  background: var(--chip-soft);
+  min-height: 36px;
+}
+.dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+.dates a,
+.warning {
+  color: var(--warn-strong);
+  background: var(--warn-bg);
+}
+.dates a {
+  padding: 4px 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.warning {
+  padding: 14px;
+}
+.problem {
+  color: var(--error-text);
+}
+.day {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.review {
+  table-layout: fixed;
+}
+.review th:first-child {
+  width: 24%;
+}
+.review th:last-child {
+  width: 28%;
+}
+.review th {
+  white-space: normal;
+}
+.work .review details {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+.diff {
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+}
+.diff p:first-of-type {
+  color: var(--muted);
+}
+.diff p:last-child {
+  color: var(--green-dark);
+}
+@media (max-width: 1050px) {
+  .table,
+  tbody,
+  tr,
+  .table td {
+    display: block;
+  }
+  .table td {
+    width: 100% !important;
+    border: 0;
+    padding: 10px 12px;
+  }
+  thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    overflow: hidden;
+  }
+  tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+}

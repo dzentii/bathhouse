@@ -8,6 +8,7 @@ import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { BookingApi } from '../../core/api/booking-api';
 import { AdminAuth } from '../../core/admin-auth.service';
+import { hasBathAccess } from '../../core/staff-access';
 import { ADMIN_ORDER_PAGE_SIZE, OrderStatus, OrderView } from '../../core/models';
 import {
   STATUS_LABEL,
@@ -74,6 +75,10 @@ export class AdminOrdersPage {
     return all.filter((c) => !this.banyaId() || c.banya.id === this.banyaId()).flatMap((c) => c.departments);
   });
 
+  retainsAccess(ids: number[]) {
+    return ids.includes(Number(this.banyaId())) && !this.searching();
+  }
+
   readonly orders = rxResource({
     params: () => ({
       banyaId: this.banyaId() || undefined,
@@ -87,7 +92,11 @@ export class AdminOrdersPage {
     stream: ({ params }) => this.api.adminOrders(this.auth.token, params),
   });
 
-  readonly list = computed(() => (this.orders.hasValue() ? this.orders.value().items : []));
+  readonly list = computed(() => {
+    const employee = this.auth.employee();
+    const rows = this.orders.hasValue() ? this.orders.value().items : [];
+    return employee ? rows.filter((o) => hasBathAccess(employee, Number(o.banya.id))) : rows;
+  });
   readonly page = computed(() => this.offset() / ADMIN_ORDER_PAGE_SIZE + 1);
   readonly hasNext = computed(() => this.orders.hasValue() && this.orders.value().hasNext);
 
