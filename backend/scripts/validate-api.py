@@ -277,6 +277,11 @@ if os.environ.get('BANYA_TEST_SPLIT') == '1':
             assert state['reconciliation']['state'] == 'mock'
             assert state['state'] == ('partially_paid' if part == 'deposit' else 'paid')
             assert ('ticket_url' in current) == (part == 'balance')
+            for issue in ('balance_due', 'balance_overdue'):
+                matches = call('POST', '/api/v1/admin/orders/search', token=admin,
+                               body={'issue': issue, 'order_id': current['id']})['items']
+                expected = [current['id']] if issue == 'balance_due' and part == 'deposit' else []
+                assert [item['id'] for item in matches] == expected
     finally:
         call('PATCH', policy_path, policy_template, token=admin,
              body={'version': cfg['version'], 'sauna_deposit_percent': old.get('sauna_deposit_percent', 0)})
@@ -344,7 +349,9 @@ movements = call('GET', export + '?' + finance_query, export, token=admin)
 assert any(row[3] == cash['id'] for row in movements[1:])
 financial = call('GET','/api/v1/admin/reports/period?' + finance_query, '/api/v1/admin/reports/period',token=admin)['performance']
 assert sum(int(row[13]) for row in movements[1:]) == financial['turnover']['net_kopecks']
-call('GET', '/api/v1/admin/operations?bath_id=1', token=admin)
+operations = call('GET', '/api/v1/admin/operations?bath_id=1', token=admin)['items']
+assert len(operations) == 1
+assert 0 <= operations[0]['balance_overdue'] <= operations[0]['balance_due']
 assert call('GET', cash_path.replace('/cashier/holds/', '/orders/') + '/settlement',
             '/api/v1/admin/orders/{orderID}/settlement', token=admin)['recorded_kopecks'] == cash_amount
 call('POST', '/api/v1/admin/orders/' + cash['id'] + '/recover', '/api/v1/admin/orders/{orderID}/recover',

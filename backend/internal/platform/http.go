@@ -137,11 +137,35 @@ func serverRequestID(next http.Handler) http.Handler {
 	})
 }
 
+// A panic can contain credentials, request data or a database connection string.
+// Keep the server-generated correlation ID and never render the panic value.
+func recoverRequest(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		defer func() {
+			if v := recover(); v != nil {
+				if v == http.ErrAbortHandler {
+					panic(http.ErrAbortHandler)
+				}
+				slog.Error("request panic", "request_id", middleware.GetReqID(r.Context()))
+				if ww.Status() != 0 {
+					panic(http.ErrAbortHandler)
+				}
+				ww.Header().Del("Content-Length")
+				ww.Header().Del("Content-Disposition")
+				ww.Header().Set("Cache-Control", "no-store")
+				Fail(ww, Err(500, "internal_error", "Внутренняя ошибка сервера"))
+			}
+		}()
+		next.ServeHTTP(ww, r)
+	})
+}
+
 func Router(c Config, db *pgxpool.Pool, clients ...*redis.Client) *chi.Mux {
 	r := chi.NewRouter()
 	metrics := &httpMetrics{}
 	r.Use(metrics.middleware)
-	r.Use(serverRequestID, middleware.Recoverer, middleware.Timeout(15*time.Second))
+	r.Use(serverRequestID, recoverRequest, middleware.Timeout(15*time.Second))
 	var rc *redis.Client
 	if len(clients) > 0 {
 		rc = clients[0]

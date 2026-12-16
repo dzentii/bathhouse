@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.32.0
+  version: 1.33.0
   description: 'Для административных операций x-staff-roles перечисляет допустимые роли до проверки области бань и принадлежности объекта. Пустой список у входа означает публичную операцию. Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
     суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, controller — контролёр, accountant — бухгалтер),
     история, предпросмотры, PDF. Владелец управляет доступом администратора по баням через bath_ids. Списки фильтруются до пагинации, прямые обращения к чужим объектам возвращают 404. Создание новой бани и общий журнал требуют доступа ко всем баням.
@@ -8519,6 +8519,8 @@ paths:
         Для проверки одного заказа передайте order_id без курсора. Для catalog обязателен bath_id, проверяется вся баня без пагинации.
         При недоступности Payment complete=false. Действие review требует разбора. Для sync_retry используйте повтор синхронизации отделения.
         Перед исправлением повторите проверку, после исправления перечитайте объект.
+        При наступлении начала посещения к balance_due добавляется balance_overdue с действием review.
+        Диагностика не изменяет заказ и не списывает предоплату.
       security: [{adminBearer: []}, {adminCookie: []}]
       parameters:
       - {name: scope, in: query, schema: {type: string, enum: [orders, shifts, catalog], default: orders}}
@@ -8547,7 +8549,7 @@ paths:
                       additionalProperties: false
                       required: [code, bath_id, action]
                       properties:
-                        code: {type: string, enum: [overnight_shift, cash_discrepancy, booking_missing, catalog_missing, sync_pending, sync_error, projection_mismatch, payment_unavailable, payment_mismatch, payment_unconfirmed, payment_pending, refund_pending, expired_hold, cancellation_requested, shift_mismatch, desk_refund_due, refund_mismatch, refund_overdue, resource_missing, balance_due, ticket_missing, ticket_mismatch, invalid_active_visit, visit_overdue, schedule_mismatch, allocation_mismatch]}
+                        code: {type: string, enum: [overnight_shift, cash_discrepancy, booking_missing, catalog_missing, sync_pending, sync_error, projection_mismatch, payment_unavailable, payment_mismatch, payment_unconfirmed, payment_pending, refund_pending, expired_hold, cancellation_requested, shift_mismatch, desk_refund_due, refund_mismatch, refund_overdue, resource_missing, balance_due, balance_overdue, ticket_missing, ticket_mismatch, invalid_active_visit, visit_overdue, schedule_mismatch, allocation_mismatch]}
                         action: {type: string, enum: [review, expire_hold, release_stale, retry_refund_check, sync_retry]}
                         bath_id: {type: integer}
                         department_id: {type: string}
@@ -9948,7 +9950,8 @@ paths:
       tags:
       - Администрирование
       description: Только owner. Действия создания, смены роли, активации/блокировки, сброса/смены пароля и редактирования
-        профиля. before/after содержат состояние прав, сроки назначений и признаки смены пароля. Пароли, их хеши и прежние
+        профиля. При первичной настройке промышленной установки employee.owner_initialized записывается один раз.
+        actor_id и entity_id равны ID первого владельца, after.role равен owner. before/after содержат состояние прав, сроки назначений и признаки смены пароля. Пароли, их хеши и прежние
         имена не сохраняются. Исторические события могут не иметь before/after. Cursor before/before_id; source=identity,
         entity_id — UUID сотрудника.
       responses:
@@ -12082,6 +12085,7 @@ components:
           type: integer
         inside_guests: {type: integer, minimum: 0, description: Число посетителей внутри с учётом детей. inside считает открытые проходы.}
         balance_due: {type: integer, minimum: 0}
+        balance_overdue: {type: integer, minimum: 0, description: Подмножество balance_due. Подтверждённые заказы с неоплаченным остатком с момента начала посещения по серверному времени.}
         refund_overdue: {type: integer, minimum: 0, description: Число веб-заказов с незавершённой сверкой возврата от 10 минут.}
         payment_mismatch:
           type: integer
@@ -14590,8 +14594,8 @@ components:
         booking_source: {type: string, enum: [web, phone, front_desk, cashier]}
         issue:
           type: string
-          enum: [cancellation_requested, expired_hold, allocation_mismatch, payment_mismatch, balance_due, refund_overdue]
-          description: Заявки без отметки о рассмотрении, удержания с просрочкой более минуты, расхождения количества занятых мест или подтверждений тестовой веб-оплаты в Booking.
+          enum: [cancellation_requested, expired_hold, allocation_mismatch, payment_mismatch, balance_due, balance_overdue, refund_overdue]
+          description: Заявки без отметки о рассмотрении, удержания с просрочкой более минуты, расхождения количества занятых мест или подтверждений тестовой веб-оплаты в Booking. Фильтр balance_overdue выбирает из balance_due подтверждённые заказы с наступившим временем начала.
         phone:
           type: string
           maxLength: 32

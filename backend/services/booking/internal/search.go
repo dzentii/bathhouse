@@ -14,7 +14,7 @@ type orderSearch struct {
 	Source   string `json:"booking_source" validate:"omitempty,oneof=web phone front_desk cashier"`
 	Tender   string `json:"test_tender" validate:"omitempty,oneof=cash card"`
 	StaffID  string `json:"staff_actor_id" validate:"omitempty,uuid"`
-	Issue    string `json:"issue" validate:"omitempty,oneof=cancellation_requested expired_hold allocation_mismatch payment_mismatch balance_due refund_overdue"`
+	Issue    string `json:"issue" validate:"omitempty,oneof=cancellation_requested expired_hold allocation_mismatch payment_mismatch balance_due balance_overdue refund_overdue"`
 
 	Phone        string     `json:"phone" validate:"max=32"`
 	OrderID      string     `json:"order_id"`
@@ -59,8 +59,11 @@ func searchFilter(in orderSearch) (string, []any, error) {
 		where += ` AND o.booking_source='web' AND NOT ` + ledgerMatches
 	case "refund_overdue":
 		where += ` AND EXISTS (SELECT FROM refund_checks rc WHERE rc.order_id=o.id AND rc.requested_at<=statement_timestamp()-interval '10 minutes')`
-	case "balance_due":
+	case "balance_due", "balance_overdue":
 		where += ` AND o.deposit_paid_kopecks>0 AND o.balance_paid_at IS NULL AND cardinality(o.returned_seats)=0`
+		if in.Issue == "balance_overdue" {
+			where += " AND o.status='confirmed' AND o.starts_at<=statement_timestamp()"
+		}
 	}
 	if in.OrderID != "" {
 		if uuid.Validate(in.OrderID) != nil {

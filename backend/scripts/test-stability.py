@@ -2,6 +2,8 @@
 """Exercise a local development backend and sample memory without logging tokens."""
 import argparse
 import json
+import os
+import tempfile
 import subprocess
 import time
 import urllib.error
@@ -12,7 +14,7 @@ from collections import Counter
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-env = dict(line.split('=', 1) for line in (root / '.env').read_text().splitlines() if '=' in line)
+env = dict(line.split('=', 1) for line in Path(os.environ.get('BANYA_TEST_ENV_FILE', root / '.env')).read_text().splitlines() if '=' in line)
 if env.get('APP_ENV') != 'development':
     raise SystemExit('Stability checks create synthetic data and require development')
 parser = argparse.ArgumentParser(description=__doc__)
@@ -20,7 +22,10 @@ parser.add_argument('--duration', type=int, default=180)
 args = parser.parse_args()
 if not 60 <= args.duration <= 900:
     raise SystemExit('duration: 60..900 seconds')
-base = 'http://localhost:' + env.get('HTTP_PORT', '8080')
+base = os.environ.get('BANYA_TEST_URL', 'http://localhost:' + env.get('HTTP_PORT', '8080')).rstrip('/')
+url = urllib.parse.urlsplit(base)
+if url.hostname not in ('127.0.0.1', 'localhost', '::1') or url.scheme not in ('http', 'https') or url.username is not None or url.path or url.query or url.fragment:
+    raise SystemExit('Only a loopback HTTP(S) origin is allowed')
 services = ('catalog', 'booking', 'payment', 'identity')
 
 
@@ -71,9 +76,12 @@ def container_starts():
     return result.stdout.splitlines()
 
 
-subprocess.run(['python3', str(root / 'scripts/demo.py'), '--url', base], cwd=root,
-               check=True, capture_output=True, timeout=100)
-demo = json.loads((root / 'tmp/demo-result.json').read_text())
+(root / 'tmp').mkdir(exist_ok=True)
+with tempfile.TemporaryDirectory(dir=root / 'tmp', prefix='stability-') as directory:
+    checkout = Path(directory) / 'checkout.json'
+    subprocess.run(['python3', str(root / 'scripts/demo.py'), '--url', base, '--result', str(checkout)],
+                   cwd=root, check=True, capture_output=True, timeout=100)
+    demo = json.loads(checkout.read_text())
 status, body, _ = request('POST', '/api/v1/admin/sessions', body={
     'username': env['ADMIN_USERNAME'], 'password': env['ADMIN_PASSWORD']})
 if status != 201:
@@ -138,7 +146,7 @@ try:
     report = {'duration_seconds': round(time.monotonic() - started, 1), 'responses': dict(counts),
               'no_service_restarts': True, 'summary': summary, 'samples': samples,
               'limitation': 'Short observation with one sequential client; not proof of absence of leaks or a capacity test.'}
-    target = root / 'tmp/final-audit/stability.json'
+    target = Path(os.environ.get('BANYA_STABILITY_REPORT', root / 'tmp/final-audit/stability.json'))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(report, indent=2))
     print(json.dumps({key: report[key] for key in ('duration_seconds', 'responses', 'no_service_restarts', 'summary')}, indent=2))

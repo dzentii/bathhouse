@@ -365,11 +365,23 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 	if e == nil && q.Has("offset") {
 		offset, e = strconv.Atoi(q.Get("offset"))
 	}
-	if e != nil || limit < 1 || limit > 100 || offset < 0 || offset > 1000000 || q.Has("order_id") && uuid.Validate(q.Get("order_id")) != nil {
+	if e != nil || limit < 1 || limit > 100 || offset < 0 || offset > 1000000 {
 		platform.Fail(w, platform.Bad("Проверьте параметры списка"))
 		return
 	}
 	kind := strings.TrimPrefix(r.URL.Path, "/api/v1/cabinet/")
+	args := []any{visitorFrom(r.Context()).ID, q.Get("status"), q.Get("department_id"), limit + 1, offset}
+	// Keep the UUID column indexable even after PostgreSQL switches to a generic plan.
+	orderFilter := ""
+	if q.Has("order_id") {
+		id, err := uuid.Parse(q.Get("order_id"))
+		if err != nil {
+			platform.Fail(w, platform.Bad("Проверьте параметры списка"))
+			return
+		}
+		orderFilter = " AND o.id=$6"
+		args = append(args, id)
+	}
 	rows, e := s.DB.Query(r.Context(), `SELECT o.id::text,o.status,o.department_id,o.starts_at,o.ends_at,o.booking_source,o.version,
  x.at,x.kind,x.amount,x.seat,x.exited,o.ticket_generation,
  coalesce(jsonb_array_length(o.selection->'resource_ids'),0)>0,
@@ -379,8 +391,8 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
  o.status='held' AND o.pay_until>now(),o.status='confirmed' AND o.starts_at>now() AND o.cancellation_requested_at IS NULL AND cardinality(returned_seats)<jsonb_array_length(quote->'resources'),
  o.deposit_paid_kopecks>0 AND o.balance_paid_at IS NULL AND cardinality(returned_seats)=0 AND o.starts_at>now()
  FROM orders o CROSS JOIN LATERAL (`+cabinetEvents[kind]+`) x
- WHERE o.visitor_id=$1 AND ($2='' OR o.status=$2) AND ($3='' OR o.id::text=$3) AND ($4='' OR o.department_id=$4)
- ORDER BY x.at DESC,o.id,x.kind,x.seat LIMIT $5 OFFSET $6`, visitorFrom(r.Context()).ID, q.Get("status"), q.Get("order_id"), q.Get("department_id"), limit+1, offset)
+ WHERE o.visitor_id=$1 AND ($2='' OR o.status=$2) AND ($3='' OR o.department_id=$3)`+orderFilter+`
+ ORDER BY x.at DESC,o.id,x.kind,x.seat LIMIT $4 OFFSET $5`, args...)
 	if e != nil {
 		platform.Fail(w, e)
 		return

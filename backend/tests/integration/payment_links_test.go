@@ -52,6 +52,38 @@ func TestPaymentLinks(t *testing.T) {
 	s.call("POST", "/api/v1/orders/"+expired.ID+"/claim", "", "", map[string]string{"secret": strings.Split(expired.Path, "#claim=")[1]}, 404, nil)
 	s.call("POST", blocks+"/preview", s.admin, "", preview, 200, &page)
 	require.True(t, page.Can)
+	// A claim queued behind an order lock must not outlive its deadline.
+	delayed := newLink()
+	ctx := t.Context()
+	_, err = s.db.Exec(ctx, "UPDATE orders SET pay_until=clock_timestamp()+interval '2 seconds' WHERE id=$1", delayed.ID)
+	require.NoError(t, err)
+	blocker, err := s.db.Begin(ctx)
+	require.NoError(t, err)
+	defer blocker.Rollback(context.Background())
+	_, err = blocker.Exec(ctx, "SELECT id FROM orders WHERE id=$1 FOR UPDATE", delayed.ID)
+	require.NoError(t, err)
+	response := make(chan int, 1)
+	go func() {
+		code, _, _, _ := s.rawResponse("POST", "/api/v1/orders/"+delayed.ID+"/claim", "", uuid.NewString(), map[string]string{"secret": strings.Split(delayed.Path, "#claim=")[1]})
+		response <- code
+	}()
+	require.Eventually(t, func() bool {
+		var waiting bool
+		// Refresh the activity snapshot if the request acquired a new connection.
+		if _, e := blocker.Exec(ctx, "SELECT pg_stat_clear_snapshot()"); e != nil {
+			return false
+		}
+		return blocker.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)) AND query LIKE '%payment_links%')`).Scan(&waiting) == nil && waiting
+	}, 1500*time.Millisecond, 20*time.Millisecond)
+	_, err = blocker.Exec(ctx, "SELECT pg_sleep(greatest(0,extract(epoch from pay_until-clock_timestamp()))+0.02) FROM orders WHERE id=$1", delayed.ID)
+	require.NoError(t, err)
+	require.NoError(t, blocker.Commit(ctx))
+	require.Equal(t, 404, <-response)
+	var unused bool
+	require.NoError(t, s.db.QueryRow(ctx, "SELECT access_hash='' AND claimed_at IS NULL FROM orders JOIN payment_links ON order_id=id WHERE id=$1", delayed.ID).Scan(&unused))
+	require.True(t, unused)
+	_, err = s.db.Exec(ctx, "UPDATE orders SET held_at=clock_timestamp()-interval '2 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1", delayed.ID)
+	require.NoError(t, err)
 	for _, revoke := range []bool{true, false} {
 		l := newLink()
 		path := "/api/v1/orders/" + l.ID

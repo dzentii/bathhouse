@@ -5,17 +5,16 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
+ARG SERVICE=booking
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    for service in catalog booking payment identity; do \
-      CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/${service} ./services/${service}/cmd || exit 1; \
-    done && \
+    CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/service "./services/${SERVICE}/cmd" && \
     CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/migrate ./cmd/migrate && \
     CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/replay ./cmd/replay
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app
 ARG SERVICE=booking
 WORKDIR /app
-COPY --from=build /out/${SERVICE} /app/service
+COPY --from=build /out/service /app/service
 COPY --from=build /out/migrate /out/replay /app/
 COPY services/${SERVICE}/migrations/ /app/migrations/
 USER 10001

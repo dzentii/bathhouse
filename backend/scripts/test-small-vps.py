@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--url', default='https://localhost:18443')
 parser.add_argument('--ca-file')
+parser.add_argument('--api-only', action='store_true', help='Check a standalone API gateway without site pages')
 parser.add_argument('--orders-per-user', type=int, default=8)
 parser.add_argument('--report', type=Path)
 args = parser.parse_args()
@@ -100,7 +101,8 @@ def buyer(department):
 
 
 started = time.monotonic()
-for path in ['/', '/admin/login', '/swagger/', '/openapi.yaml']:
+paths = ['/healthz', '/openapi.yaml'] if args.api_only else ['/', '/admin/login', '/swagger/', '/openapi.yaml']
+for path in paths:
     call('GET', path, binary=True)
 with ThreadPoolExecutor(max_workers=2) as executor:
     results = list(executor.map(buyer, ['b1-male-general', 'b1-female-general']))

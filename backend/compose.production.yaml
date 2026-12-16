@@ -1,5 +1,18 @@
 # Use with docker-compose.yml; requires DOMAIN, HTTPS PUBLIC_URL and COOKIE_SECURE=true.
 services:
+  identity:
+    environment: {APP_ENV: production, BANYA_DEPLOYMENT: production, ADMIN_USERNAME: '', ADMIN_PASSWORD: ''}
+  payment:
+    restart: 'no'
+    environment: {APP_ENV: production, BANYA_DEPLOYMENT: production}
+  booking:
+    environment: {APP_ENV: production}
+  catalog:
+    environment: {APP_ENV: production}
+  migrate-catalog:
+    environment: {MIGRATION_DATA: clean}
+  migrate-booking:
+    environment: {MIGRATION_DATA: clean}
   gateway:
     ports: !reset []
   caddy:

@@ -80,14 +80,14 @@ func (s *Service) calculatePeriod(ctx context.Context, from, to time.Time, filte
 	days := make([]reportDay, 0, maxReportDays)
 	byDepartment := make(map[string]dailyDepartment)
 	var totals dailyMetrics
-	for date := from; !date.After(to); date = date.AddDate(0, 0, 1) {
-		departments, metrics, err := loadDailyReport(ctx, tx, date, filters)
-		if err != nil {
-			return result, err
-		}
-		days = append(days, reportDay{Date: date.Format(time.DateOnly), Totals: metrics})
-		totals.add(metrics)
-		for _, d := range departments {
+	breakdown, err := loadReportDays(ctx, tx, from, to, filters)
+	if err != nil {
+		return result, err
+	}
+	for _, day := range breakdown {
+		days = append(days, reportDay{Date: day.date.Format(time.DateOnly), Totals: day.totals})
+		totals.add(day.totals)
+		for _, d := range day.departments {
 			d.dailyMetrics.add(byDepartment[d.DepartmentID].dailyMetrics)
 			byDepartment[d.DepartmentID] = d
 		}

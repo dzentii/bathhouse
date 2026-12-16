@@ -61,46 +61,50 @@ const reportOrders = `report_orders AS (
 
 // Every subtotal comes from the same statement snapshot. Order counts belong
 // to the visit start date, while usage belongs to the part inside the day.
-const dailyReportQuery = `WITH ` + reportDepartments + `, ` + reportOrders + `, daily_orders AS (
- SELECT department_id,
+const dailyReportQuery = `WITH ` + reportDepartments + `, ` + reportOrders + `, report_days AS (
+ SELECT * FROM unnest($7::timestamptz[], $8::timestamptz[]) WITH ORDINALITY AS dates(start_at,end_at,day_no)
+), daily_orders AS (
+ SELECT day_no,department_id,
    count(*) FILTER (WHERE report_status='confirmed' AND booking_source='web') AS confirmed_web,
    count(*) FILTER (WHERE report_status='confirmed' AND booking_source='phone') AS confirmed_phone,
    count(*) FILTER (WHERE report_status='confirmed' AND booking_source IN ('front_desk','cashier')) AS confirmed_front_desk,
    count(*) FILTER (WHERE report_status='held') AS active_holds,
    count(*) FILTER (WHERE report_status='cancelled') AS cancelled_staff,
    sum(test_paid) AS test_paid
- FROM report_orders GROUP BY department_id
+ FROM report_orders JOIN report_days ON starts_at>=start_at AND starts_at<end_at GROUP BY day_no,department_id
 ), allocation_usage AS (
- SELECT o.department_id,
+ SELECT day_no,o.department_id,
    floor(extract(epoch FROM sum(u.duration) FILTER (WHERE o.status='confirmed'))) AS confirmed_seconds,
    floor(extract(epoch FROM sum(u.duration) FILTER (WHERE o.status='held'))) AS held_seconds
  FROM departments_in_scope d
  JOIN orders o ON o.department_id=d.id
- JOIN allocations a ON a.order_id=o.id AND a.active
+ JOIN allocations a ON a.order_id=o.id AND a.active AND a.span && tstzrange($1,$2,'[)')
+ JOIN report_days ON o.starts_at<end_at AND o.ends_at>start_at
  CROSS JOIN LATERAL (
-   SELECT least(upper(a.span),o.ends_at,$2) - greatest(lower(a.span),o.starts_at,$1) AS duration
+   SELECT least(upper(a.span),o.ends_at,end_at) - greatest(lower(a.span),o.starts_at,start_at) AS duration
  ) u
  WHERE o.starts_at < $2 AND o.ends_at > $1 AND u.duration > interval '0'
    AND (o.status='confirmed' OR o.status='held' AND o.expires_at>transaction_timestamp())
- GROUP BY o.department_id
+ GROUP BY day_no,o.department_id
 ), block_usage AS (
- SELECT b.department_id,
-   floor(sum(extract(epoch FROM least(b.ends_at,$2)-greatest(b.starts_at,$1)) * cardinality(b.resource_ids))) AS blocked_seconds
+ SELECT day_no,b.department_id,
+   floor(sum(extract(epoch FROM least(b.ends_at,end_at)-greatest(b.starts_at,start_at)) * cardinality(b.resource_ids))) AS blocked_seconds
  FROM departments_in_scope d JOIN resource_blocks b ON b.department_id=d.id
+ JOIN report_days ON b.starts_at<end_at AND b.ends_at>start_at
  WHERE b.active AND b.starts_at < $2 AND b.ends_at > $1
- GROUP BY b.department_id
+ GROUP BY day_no,b.department_id
 )
-SELECT d.bath_id,d.bath_name,d.id,d.name,d.archived,
+SELECT dates.day_no,d.bath_id,d.bath_name,d.id,d.name,d.archived,
  COALESCE(o.confirmed_web,0),COALESCE(o.confirmed_phone,0),COALESCE(o.confirmed_front_desk,0),
  COALESCE(o.active_holds,0),COALESCE(o.cancelled_staff,0),COALESCE(o.test_paid,0)::bigint,
  COALESCE(a.confirmed_seconds,0)::bigint,COALESCE(a.held_seconds,0)::bigint,COALESCE(b.blocked_seconds,0)::bigint
-FROM departments_in_scope d
-LEFT JOIN daily_orders o ON o.department_id=d.id
-LEFT JOIN allocation_usage a ON a.department_id=d.id
-LEFT JOIN block_usage b ON b.department_id=d.id
+FROM departments_in_scope d CROSS JOIN report_days dates
+LEFT JOIN daily_orders o ON o.department_id=d.id AND o.day_no=dates.day_no
+LEFT JOIN allocation_usage a ON a.department_id=d.id AND a.day_no=dates.day_no
+LEFT JOIN block_usage b ON b.department_id=d.id AND b.day_no=dates.day_no
 WHERE NOT d.archived OR a.department_id IS NOT NULL OR b.department_id IS NOT NULL
  OR COALESCE(o.confirmed_web+o.confirmed_phone+o.confirmed_front_desk+o.active_holds+o.cancelled_staff,0)>0
-ORDER BY d.bath_id,d.id`
+ORDER BY dates.day_no,d.bath_id,d.id`
 
 type reportFilters struct {
 	bathID       *int32
@@ -133,29 +137,54 @@ func parseReportFilters(query url.Values) (reportFilters, error) {
 }
 
 func loadDailyReport(ctx context.Context, db queryer, date time.Time, filters reportFilters) ([]dailyDepartment, dailyMetrics, error) {
-	actor := platform.CurrentAdmin(ctx)
-	var totals dailyMetrics
-	rows, err := db.Query(ctx, dailyReportQuery, date, date.AddDate(0, 0, 1), actor.RestrictedBaths(), actor.BathIDs, filters.bathID, filters.departmentID)
+	days, err := loadReportDays(ctx, db, date, date, filters)
 	if err != nil {
-		return nil, totals, err
+		return nil, dailyMetrics{}, err
+	}
+	return days[0].departments, days[0].totals, nil
+}
+
+type dayBreakdown struct {
+	date        time.Time
+	totals      dailyMetrics
+	departments []dailyDepartment
+}
+
+// Pass local midnight boundaries explicitly so PostgreSQL's session time zone
+// cannot change the date of a sale or the duration assigned to a day.
+func loadReportDays(ctx context.Context, db queryer, from, to time.Time, filters reportFilters) ([]dayBreakdown, error) {
+	var days []dayBreakdown
+	var starts, ends []time.Time
+	for date := from; !date.After(to); date = date.AddDate(0, 0, 1) {
+		days = append(days, dayBreakdown{date: date, departments: []dailyDepartment{}})
+		starts = append(starts, date)
+		ends = append(ends, date.AddDate(0, 0, 1))
+	}
+	actor := platform.CurrentAdmin(ctx)
+
+	rows, err := db.Query(ctx, dailyReportQuery, from, to.AddDate(0, 0, 1), actor.RestrictedBaths(), actor.BathIDs, filters.bathID, filters.departmentID, starts, ends)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
-	departments := []dailyDepartment{}
+
 	for rows.Next() {
+		var day int
 		var d dailyDepartment
-		err := rows.Scan(&d.BathID, &d.BathName, &d.DepartmentID, &d.DepartmentName, &d.Archived,
+		err := rows.Scan(&day, &d.BathID, &d.BathName, &d.DepartmentID, &d.DepartmentName, &d.Archived,
 			&d.ConfirmedWeb, &d.ConfirmedPhone, &d.ConfirmedFrontDesk, &d.ActiveHolds, &d.CancelledStaff,
 			&d.TestPaidKopecks, &d.ConfirmedResourceSeconds, &d.HeldResourceSeconds, &d.BlockedResourceSeconds)
 		if err != nil {
-			return nil, dailyMetrics{}, err
+			return nil, err
 		}
-		totals.add(d.dailyMetrics)
-		departments = append(departments, d)
+		bucket := &days[day-1]
+		bucket.totals.add(d.dailyMetrics)
+		bucket.departments = append(bucket.departments, d)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, dailyMetrics{}, err
+		return nil, err
 	}
-	return departments, totals, nil
+	return days, nil
 }
 
 func (s *Service) dailyReport(w http.ResponseWriter, r *http.Request) {

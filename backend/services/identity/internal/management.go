@@ -114,13 +114,29 @@ func (s *Service) revokeSession(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Bad("Некорректная сессия"))
 		return
 	}
-	res, err := s.DB.Exec(r.Context(), "DELETE FROM sessions WHERE id=$1 AND admin_id=$2", id, platform.CurrentAdmin(r.Context()).ID)
+	ctx := r.Context()
+	a := platform.CurrentAdmin(ctx)
+	tx, err := s.DB.Begin(ctx)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	defer tx.Rollback(ctx)
+	if _, err = lockStaffSession(ctx, tx, a, false); err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	res, err := tx.Exec(ctx, "DELETE FROM sessions WHERE id=$1 AND admin_id=$2", id, a.ID)
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
 	if res.RowsAffected() == 0 {
 		platform.Fail(w, platform.Err(404, "not_found", "Сессия не найдена"))
+		return
+	}
+	if err = tx.Commit(ctx); err != nil {
+		platform.Fail(w, err)
 		return
 	}
 	w.WriteHeader(204)
@@ -155,15 +171,12 @@ func (s *Service) password(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if op.Replay(w, r) {
+	old, err := lockStaffSession(r.Context(), tx, a, false)
+	if err != nil {
+		platform.Fail(w, err)
 		return
 	}
-	var old string
-	if err = tx.QueryRow(r.Context(), "SELECT password_hash FROM admins WHERE id=$1 AND active AND password_reset_until IS NULL AND EXISTS (SELECT FROM sessions WHERE admin_id=$1 AND id=$2 AND expires_at>clock_timestamp()) FOR UPDATE", a.ID, a.SessionID).Scan(&old); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			err = platform.Err(401, "session_revoked", "Сессия завершена")
-		}
-		platform.Fail(w, err)
+	if op.Replay(w, r) {
 		return
 	}
 	if bcrypt.CompareHashAndPassword([]byte(old), []byte(in.Current)) != nil {
@@ -246,11 +259,11 @@ func (s *Service) createEmployee(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if op.Replay(w, r) {
-		return
-	}
 	if err = ownerTransaction(r.Context(), tx, a); err != nil {
 		platform.Fail(w, err)
+		return
+	}
+	if op.Replay(w, r) {
 		return
 	}
 	baths, err := s.employeeBaths(r.Context(), in.BathIDs, in.Role)
@@ -318,11 +331,11 @@ func (s *Service) patchEmployee(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if op.Replay(w, r) {
-		return
-	}
 	if err = ownerTransaction(r.Context(), tx, a); err != nil {
 		platform.Fail(w, err)
+		return
+	}
+	if op.Replay(w, r) {
 		return
 	}
 	e, err := employee(tx.QueryRow(r.Context(), "SELECT "+employeeColumns+" FROM admins WHERE id=$1 FOR UPDATE", id))
@@ -432,12 +445,30 @@ func ownerTransaction(ctx context.Context, tx pgx.Tx, a platform.Admin) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('identity:owners',0))"); err != nil {
 		return err
 	}
-	var allowed bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM admins a JOIN sessions s ON s.admin_id=a.id WHERE a.id=$1 AND a.active AND a.password_reset_until IS NULL AND a.role='owner' AND s.id=$2 AND s.expires_at>clock_timestamp())", a.ID, a.SessionID).Scan(&allowed); err != nil {
-		return err
+	_, err := lockStaffSession(ctx, tx, a, true)
+	return err
+}
+
+// Lock the account before the session, matching password changes and staff
+// deactivation. Check the deadline only after any concurrent logout finishes.
+func lockStaffSession(ctx context.Context, tx pgx.Tx, a platform.Admin, owner bool) (string, error) {
+	var hash string
+	err := tx.QueryRow(ctx, `SELECT password_hash FROM admins WHERE id=$1 AND active
+ AND password_reset_until IS NULL AND (NOT $2::boolean OR role='owner') FOR UPDATE`, a.ID, owner).Scan(&hash)
+	if err == nil {
+		var live bool
+		err = tx.QueryRow(ctx, `WITH locked AS MATERIALIZED (
+ SELECT expires_at FROM sessions WHERE admin_id=$1 AND id=$2 FOR UPDATE
+ ) SELECT expires_at>clock_timestamp() FROM locked`, a.ID, a.SessionID).Scan(&live)
+		if err == nil && !live {
+			err = pgx.ErrNoRows
+		}
 	}
-	if !allowed {
-		return platform.Err(403, "forbidden", "Полномочия владельца больше не действуют")
+	if errors.Is(err, pgx.ErrNoRows) {
+		if owner {
+			return "", platform.Err(403, "forbidden", "Полномочия владельца больше не действуют")
+		}
+		return "", platform.Err(401, "session_revoked", "Сессия завершена")
 	}
-	return nil
+	return hash, err
 }
