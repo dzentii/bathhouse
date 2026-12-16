@@ -50,7 +50,7 @@ x-identity-env: &identity-env
   <<: *common-env
   DATABASE_URL: postgres://identity:${IDENTITY_DB_PASSWORD:?missing password}@postgres:5432/identity?sslmode=disable
   ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
-  ADMIN_PASSWORD: ${ADMIN_PASSWORD:?missing ADMIN_PASSWORD}
+  ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
 
 x-runtime: &runtime
   logging: *bounded-logging
@@ -188,7 +188,7 @@ services:
     image: banya-identity:local
     build: {context: ., args: {SERVICE: identity}}
     entrypoint: [/app/migrate]
-    environment: {<<: *identity-env, MIGRATIONS_PATH: /app/migrations}
+    environment: {<<: *identity-env, ADMIN_USERNAME: '', ADMIN_PASSWORD: '', MIGRATIONS_PATH: /app/migrations}
     depends_on: {postgres: {condition: service_healthy}}
     restart: 'no'
   swagger:

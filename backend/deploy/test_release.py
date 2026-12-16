@@ -30,7 +30,12 @@ class ReleaseTest(unittest.TestCase):
                     "root=/opt/banya", "root=" + shlex.quote(str(self.root))
                 )
             )
-            (deploy / "smoke.sh").write_text((self.source / "smoke.sh").read_text())
+            for relative in ('smoke.sh', 'rollback.py', 'Caddyfile.staging', 'nginx/nginx.conf', 'backup.sh'):
+                target = deploy / relative
+                target.parent.mkdir(exist_ok=True)
+                target.write_text((self.source / relative).read_text())
+            (deploy.parent / 'api').mkdir()
+            (deploy.parent / 'api/openapi.yaml').write_text('openapi: 3.1.0')
         mock_bin = self.root / "bin"
         mock_bin.mkdir()
         # Model the target volume independently of the test runner's /tmp.
@@ -47,6 +52,45 @@ args = sys.argv[1:]
 with open(os.environ['DEPLOY_TEST_LOG'], 'a') as log:
     log.write(json.dumps(args) + '\\n')
 failure = os.environ.get('DEPLOY_TEST_FAIL')
+if 'config' in args:
+    import secrets
+    common = dict(APP_ENV='production', COOKIE_SECURE='true', PUBLIC_URL='https://test.example.ru',
+                  ALLOWED_ORIGIN='https://test.example.ru', INTERNAL_API_KEY=secrets.token_hex(32))
+    services = {n: dict(image='ghcr.io/example/banya/' + n + ':' + 'b'*40, environment=common.copy())
+                for n in ('identity', 'catalog', 'booking', 'payment')}
+    for n in list(services):
+        services['migrate-' + n] = dict(image=services[n]['image'], environment=dict(MIGRATION_DATA='demo'))
+    services['identity']['environment'].update(BANYA_DEPLOYMENT='staging',ADMIN_PASSWORD=secrets.token_hex(24))
+    services['payment']['environment']['BANYA_DEPLOYMENT']='staging'
+    if failure == 'wrong-target':
+        services['payment']['environment']['BANYA_DEPLOYMENT']='production'
+    if failure == 'migration-secret':
+        services['migrate-identity']['environment']['ADMIN_PASSWORD']='private-marker'
+    if failure == 'migration-image':
+        services['migrate-identity']['image'] = 'wrong'
+    if failure == 'migration-mode':
+        services['migrate-booking']['environment']['MIGRATION_DATA'] = 'clean'
+    booking = services['booking']['environment']
+    booking.update(ORDER_TOKEN_KEY=secrets.token_hex(32), TICKET_TOKEN_KEY=secrets.token_hex(32))
+    if failure == 'key-reuse':
+        booking['ORDER_TOKEN_KEY'] = common['INTERNAL_API_KEY']
+    if failure == 'development':
+        services['payment']['environment']['APP_ENV'] = 'development'
+    if failure == 'wrong-image':
+        services['booking']['image'] = 'wrong'
+    if failure == 'inbox':
+        services['identity']['environment']['VISITOR_TEST_INBOX'] = 'private-marker'
+    for n in ('caddy', 'gateway', 'swagger', 'frontend'):
+        services[n] = dict(image=n)
+    print(json.dumps({'services': services}))
+if args[0] in ('image', 'inspect'):
+    print('sha256:' + 'f' * 64)
+if args[0] == 'run':
+    print('c' * 64 + '  000001_init.up.sql')
+if 'ps' in args:
+    print('container')
+if 'psql' in args:
+    print('' if failure == 'dirty' else '1')
 if failure == 'pull' and 'pull' in args:
     sys.exit(1)
 if failure == 'checkpoint' and 'backup' in args and 'once' in args:
@@ -62,6 +106,10 @@ if 'exec' in args and any('/api/v1/baths' in arg for arg in args):
 case "$*" in
     *"/__missing_frontend_route__"*)
         if [ "$DEPLOY_TEST_FAIL" = "routing" ]; then echo 200; else echo 404; fi ;;
+    *"/internal/"*|*"/metrics"*|*"/readyz"*)
+        if [ "$DEPLOY_TEST_FAIL" = "exposure" ]; then echo 200; else echo 404; fi ;;
+    *"/api/v1/admin/me"*|*"/api/v1/visitor/me"*)
+        if [ "$DEPLOY_TEST_FAIL" = "anonymous" ]; then echo 200; else echo 401; fi ;;
     *"--write-out"*) echo 200 ;;
 esac
 """)
@@ -84,6 +132,16 @@ esac
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         return result, calls
 
+    def test_unsafe_compose_overrides_fail_before_downtime(self):
+        self.previous()
+        for case in ('development', 'key-reuse', 'inbox', 'wrong-image', 'migration-mode', 'migration-image'):
+            with self.subTest(case=case):
+                result, calls = self.run_release(case)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('private-marker', result.stdout + result.stderr)
+                self.assertTrue(all('config' in call for call in calls))
+                self.assertEqual((self.root / "current").resolve().name, self.old)
+
     def test_first_release_has_no_previous_link(self):
         result, calls = self.run_release()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -91,6 +149,16 @@ esac
         self.assertFalse((self.root / "previous").is_symlink())
         self.assertFalse(any("backup" in call for call in calls))
         self.assertEqual(sum(any(arg.startswith("migrate-") for arg in call) and "run" in call for call in calls), 4)
+
+        self.assertTrue((self.root / 'current/release-proof.json').is_file())
+
+    def test_dirty_schema_cannot_be_recorded(self):
+        self.previous()
+        result, calls = self.run_release('dirty')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('stop', calls[-1])
+        self.assertFalse((self.root / 'releases' / self.new / 'release-proof.json').exists())
+        self.assertEqual((self.root / 'current').resolve().name, self.old)
 
     def test_update_checkpoints_before_migrations(self):
         self.previous()
@@ -117,6 +185,15 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Expected HTTP 404", result.stderr)
         self.assertEqual((self.root / "current").resolve().name, self.old)
+
+    def test_unprotected_routes_block_release(self):
+        self.previous()
+        for case in ('anonymous', 'exposure'):
+            with self.subTest(case=case):
+                result, calls = self.run_release(case)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('stop', calls[-1])
+                self.assertEqual((self.root / "current").resolve().name, self.old)
 
     def test_pull_failure_does_not_stop_running_services(self):
         self.previous()

@@ -4,6 +4,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -13,11 +14,12 @@ from zoneinfo import ZoneInfo
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--url',default='http://localhost:8080')
+parser.add_argument('--result',type=Path,help='Private checkout file for this run')
 parser.add_argument('--no-wait',action='store_true',help='save pending attempt immediately')
 parser.add_argument('--resume',action='store_true',help='poll the attempt from the saved result')
 args=parser.parse_args()
 base=args.url.rstrip('/')
-target=Path(__file__).resolve().parents[1]/'tmp/demo-result.json'
+target=args.result or Path(__file__).resolve().parents[1]/'tmp/demo-result.json'
 
 def call(method,path,body=None,token=None,key=None):
     headers={'Content-Type':'application/json'}
@@ -34,9 +36,15 @@ def call(method,path,body=None,token=None,key=None):
 
 def save(result):
     target.parent.mkdir(parents=True,exist_ok=True)
-    fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
-    os.fchmod(fd,0o600)
-    with os.fdopen(fd,'w') as f:json.dump(result,f,ensure_ascii=False,indent=2)
+    fd, temporary = tempfile.mkstemp(dir=target.parent, prefix='.checkout-')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(result, stream, ensure_ascii=False, indent=2)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 if args.resume:
     result=json.loads(target.read_text())
@@ -73,6 +81,6 @@ if not args.no_wait:
         time.sleep(.5)
     save(result)
     if result['attempt']['status']!='accepted' or result['order']['status']!='confirmed':raise SystemExit('Test payment is not confirmed; saved result contains its current status')
-    print('Test payment confirmed; private result saved to backend/tmp/demo-result.json')
+    print('Test payment confirmed; private result saved locally')
 else:
-    print('Attempt saved; private result is in backend/tmp/demo-result.json')
+    print('Attempt saved; private result saved locally')

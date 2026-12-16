@@ -12,7 +12,7 @@ import (
 
 	"banya.local/backend/internal/platform"
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
@@ -23,22 +23,6 @@ type Service struct {
 	DB     *pgxpool.Pool
 	Redis  *redis.Client
 	Config platform.Config
-}
-
-func (s *Service) Bootstrap(ctx context.Context) error {
-	var exists bool
-	if err := s.DB.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM admins WHERE lower(username)=lower($1))", s.Config.AdminUser).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return nil
-	}
-	h, err := bcrypt.GenerateFromPassword([]byte(s.Config.AdminPassword), 12)
-	if err != nil {
-		return err
-	}
-	_, err = s.DB.Exec(ctx, "INSERT INTO admins(id,username,password_hash,display_name,role) VALUES($1,$2,$3,$2,CASE WHEN EXISTS(SELECT 1 FROM admins WHERE role='owner' AND active) THEN 'admin' ELSE 'owner' END) ON CONFLICT(username) DO NOTHING", uuid.NewString(), s.Config.AdminUser, string(h))
-	return err
 }
 
 func (s *Service) Routes(r chi.Router) {
@@ -242,7 +226,7 @@ func Start(ctx context.Context) error {
 	defer func() { _ = rc.Close() }()
 	s := &Service{db, rc, c}
 	if err = s.Bootstrap(ctx); err != nil {
-		return fmt.Errorf("cannot bootstrap administrator")
+		return &platform.StartupError{Stage: "cannot verify initial owner and deployment mode"}
 	}
 	work, stop := context.WithCancel(ctx)
 

@@ -42,17 +42,32 @@ for service in services:
         command=f'pg_restore -h postgres -U postgres --no-owner --role={service} --exit-on-error -d {name} /backups/banya-{service}-{stamp}.dump'
         restored=subprocess.run(['docker','compose','--profile','ops','run','--rm','--no-deps','--entrypoint','/bin/sh','backup','-ec',command],cwd=root,text=True,capture_output=True)
         if restored.returncode:raise RuntimeError(f'{service}: pg_restore failed')
-        assert psql('SELECT dirty FROM schema_migrations',name)=='f'
-        table={'catalog':'departments','booking':'resources','payment':'attempts','identity':'admins'}[service]
-        assert int(psql(f'SELECT count(*) FROM {table}',name)) >= {'catalog':16,'booking':149,'payment':0,'identity':1}[service]
-        if service=='booking':
-            assert psql("SELECT NOT EXISTS(SELECT FROM orders o JOIN cash_shifts s ON s.id=o.shift_id JOIN departments d ON d.id=o.department_id WHERE s.bath_id<>d.bath_id OR s.actor_id<>o.staff_actor_id OR o.status<>'confirmed')",name)=='t'
-            assert psql("SELECT NOT EXISTS(SELECT FROM ticket_visits v JOIN orders o ON o.id=v.order_id WHERE o.status<>'confirmed' OR o.ticket_hash IS NULL)",name)=='t'
-            assert psql("SELECT NOT EXISTS(SELECT 1 FROM orders WHERE status='confirmed' AND booking_source='web' AND ticket_hash IS NULL)",name)=='t'
-        if service in {'catalog','booking','payment'}:
-            before=int(psql('SELECT count(*) FROM outbox',name))
-            psql('UPDATE outbox SET delivered_at=NULL,next_attempt_at=clock_timestamp()',name)
-            assert int(psql('SELECT count(*) FROM outbox WHERE delivered_at IS NULL',name))==before
+        def verify(query, label):
+            if psql(query, name) != 't':
+                raise RuntimeError(f'{service}: restore check failed ({label})')
+
+        verify('SELECT NOT dirty FROM schema_migrations', 'migration state')
+        table, minimum = {'catalog': ('departments', 16), 'booking': ('resources', 149),
+                          'payment': ('attempts', 0), 'identity': ('admins', 1)}[service]
+        verify(f'SELECT count(*) >= {minimum} FROM {table}', 'baseline data')
+        if service == 'booking':
+            verify("""SELECT NOT EXISTS(
+                SELECT FROM orders o JOIN cash_shifts s ON s.id=o.shift_id
+                JOIN departments d ON d.id=o.department_id WHERE s.bath_id<>d.bath_id
+                OR s.actor_id<>o.staff_actor_id OR o.status<>'confirmed')""", 'shift ownership')
+            verify("""SELECT NOT EXISTS(
+                SELECT FROM ticket_visits v JOIN orders o ON o.id=v.order_id
+                WHERE o.status<>'confirmed' OR o.ticket_hash IS NULL)""", 'admission')
+            # A sauna deposit reserves capacity but does not issue a ticket.
+            verify("""SELECT NOT EXISTS(
+                SELECT FROM orders WHERE status='confirmed' AND booking_source='web'
+                AND CASE WHEN deposit_paid_kopecks>0 AND balance_paid_at IS NULL
+                    THEN ticket_hash IS NOT NULL OR ticket_expires_at IS NOT NULL
+                    ELSE ticket_hash IS NULL OR ticket_expires_at IS NULL END)""", 'ticket eligibility')
+        if service in {'catalog', 'booking', 'payment'}:
+            before = int(psql('SELECT count(*) FROM outbox', name))
+            psql('UPDATE outbox SET delivered_at=NULL,next_attempt_at=clock_timestamp()', name)
+            verify(f'SELECT count(*) = {before} FROM outbox WHERE delivered_at IS NULL', 'outbox replay')
         print(f'{service}: backup restored and data verified')
     finally:
         psql(f'DROP DATABASE "{name}" WITH (FORCE)')

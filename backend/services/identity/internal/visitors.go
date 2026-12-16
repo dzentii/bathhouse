@@ -140,6 +140,12 @@ func (s *Service) visitorWrite(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
+	if action == "visitor-recovery" {
+		if e = ownerTransaction(ctx, tx, platform.CurrentAdmin(ctx)); e != nil {
+			platform.Fail(w, e)
+			return
+		}
+	}
 	op.TTL = 3 * time.Minute
 	if prior := op.ReplayBody(); prior != nil {
 		var saved struct {
@@ -291,9 +297,6 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 			return nil, platform.Bad("Проверьте данные восстановления")
 		}
 		a := platform.CurrentAdmin(ctx)
-		if e = ownerTransaction(ctx, tx, a); e != nil {
-			return nil, e
-		}
 		e = tx.QueryRow(ctx, "SELECT id::text FROM visitors WHERE id=$1 AND closed_at IS NULL AND phone<>$2 FOR UPDATE", in.Visitor, in.Phone).Scan(&id)
 		if e != nil {
 			return nil, e

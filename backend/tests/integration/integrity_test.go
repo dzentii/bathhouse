@@ -40,6 +40,29 @@ func TestIntegrityAndTurnover(t *testing.T) {
 		return p.Items
 	}
 	require.Empty(t, check())
+	change := func(sql string) {
+		t.Helper()
+		tag, err := s.db.Exec(context.Background(), sql, o.ID)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, tag.RowsAffected())
+	}
+	// Corrupt only this synthetic checkout. Each independent fault must be
+	// visible to staff without offering an automatic financial correction.
+	for _, fault := range []struct{ code, apply, restore string }{
+		{"ticket_mismatch", "UPDATE orders SET ticket_generation=ticket_generation+1 WHERE id=$1", "UPDATE orders SET ticket_generation=ticket_generation-1 WHERE id=$1"},
+		{"payment_mismatch", "UPDATE payment_decisions SET amount_kopecks=amount_kopecks+1 WHERE order_id=$1 AND status='accepted'", "UPDATE payment_decisions SET amount_kopecks=amount_kopecks-1 WHERE order_id=$1 AND status='accepted'"},
+		{"allocation_mismatch", "UPDATE allocations SET active=false WHERE order_id=$1", "UPDATE allocations SET active=true WHERE order_id=$1"},
+	} {
+		func() {
+			change(fault.apply)
+			defer change(fault.restore)
+			items := check()
+			require.Len(t, items, 1)
+			require.Equal(t, fault.code, items[0].Code)
+			require.Equal(t, "review", items[0].Action)
+		}()
+		require.Empty(t, check())
+	}
 	s.call("GET", path+"&limit=101", s.admin, "", nil, 400, nil)
 	s.call("GET", path+"&scope=shifts", s.admin, "", nil, 400, nil)
 	var v struct{ Version int }
@@ -96,12 +119,6 @@ func TestIntegrityAndTurnover(t *testing.T) {
 	csv := string(s.callBytes("GET", reports+"accounting.csv"+q, s.admin, "", nil, 200))
 	require.Contains(t, csv, o.ID)
 	require.Empty(t, check())
-	change := func(sql string) {
-		t.Helper()
-		tag, err := s.db.Exec(context.Background(), sql, o.ID)
-		require.NoError(t, err)
-		require.EqualValues(t, 1, tag.RowsAffected())
-	}
 	change("UPDATE allocations SET active=true WHERE order_id=$1")
 	items := check()
 	require.Len(t, items, 1)

@@ -11,13 +11,14 @@ services:
     mem_limit: 128m
     environment: {GOMEMLIMIT: 96MiB}
   payment:
+    restart: unless-stopped
     image: ${IMAGE_PREFIX}/payment:${IMAGE_TAG}
     mem_limit: 128m
-    environment: {GOMEMLIMIT: 96MiB}
+    environment: {GOMEMLIMIT: 96MiB, BANYA_DEPLOYMENT: staging}
   identity:
     image: ${IMAGE_PREFIX}/identity:${IMAGE_TAG}
     mem_limit: 128m
-    environment: {GOMEMLIMIT: 96MiB}
+    environment: {GOMEMLIMIT: 96MiB, BANYA_DEPLOYMENT: staging, ADMIN_USERNAME: '${ADMIN_USERNAME:-admin}', ADMIN_PASSWORD: '${ADMIN_PASSWORD:?missing ADMIN_PASSWORD}'}
   postgres:
     mem_limit: 384m
     cpus: 1.0
@@ -47,11 +48,11 @@ services:
   migrate-catalog:
     image: ${IMAGE_PREFIX}/catalog:${IMAGE_TAG}
     mem_limit: 128m
-    environment: {GOMEMLIMIT: 96MiB}
+    environment: {GOMEMLIMIT: 96MiB, MIGRATION_DATA: demo}
   migrate-booking:
     image: ${IMAGE_PREFIX}/booking:${IMAGE_TAG}
     mem_limit: 128m
-    environment: {GOMEMLIMIT: 96MiB}
+    environment: {GOMEMLIMIT: 96MiB, MIGRATION_DATA: demo}
   migrate-payment:
     image: ${IMAGE_PREFIX}/payment:${IMAGE_TAG}
     mem_limit: 128m

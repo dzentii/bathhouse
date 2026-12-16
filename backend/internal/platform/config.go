@@ -10,6 +10,7 @@ import (
 )
 
 type Config struct {
+	LiveDeployment                                                                                 bool
 	Service, Addr, DatabaseURL, RedisURL, KafkaAddr, Topic, InternalKey                            string
 	IdentityURL, BookingURL, PaymentURL, CatalogURL, OrderKey, TicketKey, AdminUser, AdminPassword string
 	PublicURL, AllowedOrigin, Env                                                                  string
@@ -97,7 +98,18 @@ func Load(service string) (Config, error) {
 		c.OrderKey == c.TicketKey || c.OrderKey == c.InternalKey || c.TicketKey == c.InternalKey) {
 		return c, errors.New("ORDER_TOKEN_KEY, TICKET_TOKEN_KEY and INTERNAL_API_KEY must be distinct and at least 32 characters")
 	}
-	if service == "identity" && (len(c.AdminUser) < 3 || len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72) {
+	target := os.Getenv("BANYA_DEPLOYMENT")
+	if target != "" && (c.Env != "production" || (target != "staging" && target != "production")) {
+		return c, &StartupError{Stage: "invalid deployment target or APP_ENV"}
+	}
+	c.LiveDeployment = c.Env == "production" && target != "staging"
+	if c.LiveDeployment && service == "payment" {
+		return c, &StartupError{Stage: "production payment disabled: no approved live provider"}
+	}
+	if c.LiveDeployment && service == "identity" && (c.AdminUser != "" || c.AdminPassword != "") {
+		return c, &StartupError{Stage: "production identity does not accept administrator credentials in the environment"}
+	}
+	if service == "identity" && !c.LiveDeployment && (len(c.AdminUser) < 3 || len(c.AdminPassword) < 12 || len(c.AdminPassword) > 72) {
 		return c, errors.New("ADMIN_USERNAME and ADMIN_PASSWORD (12..72 bytes) are required")
 	}
 	if c.Env == "production" && (!c.SecureCookie || !strings.HasPrefix(c.PublicURL, "https://")) {

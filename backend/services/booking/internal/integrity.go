@@ -342,6 +342,9 @@ func (s *Service) inspectOrders(ctx context.Context, f reportFilters, after, id 
 		due := x.deposit > 0 && x.paid == nil && len(x.returned) == 0
 		if due {
 			report("balance_due", "review")
+			if x.status == "confirmed" && !x.start.After(d.ServerTime) {
+				report("balance_overdue", "review")
+			}
 		}
 		confirmed := x.status == "confirmed"
 		if confirmed && (x.source == "web" || x.source == "cashier") && !due && len(x.returned) < max(1, len(x.resources)) {

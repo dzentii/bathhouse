@@ -21,10 +21,17 @@ PY
 for path in / /banya/1 /admin/today /admin/cashier /admin/shifts /admin/visits /admin/operations /admin/employees /admin/profile /admin/departments /admin/hall /admin/reports /admin/logs /admin/baths /admin/baths/new /admin/baths/1 /api/v1/baths /swagger/ /openapi.yaml; do
     curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --retry-max-time 120 --max-time 10 "https://$domain$path" -o /dev/null
 done
-for path in /__missing_frontend_route__ /admin/__missing_frontend_route__; do
+for path in /__missing_frontend_route__ /admin/__missing_frontend_route__ /internal/metrics /internal/identity /metrics /readyz; do
     code=$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "https://$domain$path")
     if [[ "$code" != 404 ]]; then
         echo "Expected HTTP 404 for $path, got $code" >&2
+        exit 1
+    fi
+done
+for path in /api/v1/admin/me /api/v1/visitor/me; do
+    code=$(curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' "https://$domain$path")
+    if [[ "$code" != 401 ]]; then
+        echo "Expected HTTP 401 for $path, got $code" >&2
         exit 1
     fi
 done

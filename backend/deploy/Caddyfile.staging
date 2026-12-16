@@ -6,6 +6,10 @@
 		Referrer-Policy no-referrer
 		X-Robots-Tag "noindex, nofollow"
 	}
+	@private path /internal /internal/* /metrics /readyz
+	handle @private {
+		respond 404
+	}
 	@backend path /api /api/* /swagger /swagger/* /openapi.yaml /healthz
 	handle @backend {
 		reverse_proxy gateway:8080

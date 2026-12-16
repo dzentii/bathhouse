@@ -21,7 +21,7 @@ func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var counts []string
-	for _, issue := range []string{"expired_hold", "allocation_mismatch", "payment_mismatch", "balance_due", "refund_overdue", "cancellation_requested"} {
+	for _, issue := range []string{"expired_hold", "allocation_mismatch", "payment_mismatch", "balance_due", "balance_overdue", "refund_overdue", "cancellation_requested"} {
 		predicate, _, err := searchFilter(orderSearch{Issue: issue})
 		if err != nil {
 			platform.Fail(w, err)
@@ -40,7 +40,7 @@ func (s *Service) operations(w http.ResponseWriter, r *http.Request) {
  bool_or(v.seat_index=0) whole,count(*) FILTER(WHERE v.exited_at IS NULL) active,
  sum(`+visitGuestCount+`) FILTER(WHERE v.exited_at IS NULL) people
  FROM ticket_visits v JOIN orders o ON o.id=v.order_id JOIN scope sc ON sc.id=o.department_id GROUP BY v.order_id) v ON v.order_id=o.id GROUP BY d.bath_id)
- SELECT b.bath_id,coalesce(expired_hold,0) AS expired_hold,coalesce(allocation_mismatch,0) AS allocation_mismatch,coalesce(payment_mismatch,0) AS payment_mismatch,coalesce(balance_due,0) AS balance_due,coalesce(refund_overdue,0) AS refund_overdue,coalesce(cancellation_requested,0) AS cancellation_requested,
+ SELECT b.bath_id,coalesce(expired_hold,0) AS expired_hold,coalesce(allocation_mismatch,0) AS allocation_mismatch,coalesce(payment_mismatch,0) AS payment_mismatch,coalesce(balance_due,0) AS balance_due,coalesce(balance_overdue,0) AS balance_overdue,coalesce(refund_overdue,0) AS refund_overdue,coalesce(cancellation_requested,0) AS cancellation_requested,
  coalesce(inside,0) AS inside,coalesce(inside_guests,0) AS inside_guests,coalesce(overdue,0) AS overdue,coalesce(awaiting_entry,0) AS awaiting_entry,
  (SELECT count(*) FROM cash_shifts s WHERE s.bath_id=b.bath_id AND closed_at IS NULL) AS open_shifts
  FROM (SELECT DISTINCT bath_id FROM scope) b LEFT JOIN summary USING(bath_id) ORDER BY b.bath_id`, a.RestrictedBaths(), a.BathIDs, f.bathID)

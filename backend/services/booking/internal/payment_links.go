@@ -86,8 +86,14 @@ func (s *Service) claimPaymentLink(w http.ResponseWriter, r *http.Request) {
 	}
 	token := platform.RandomToken()
 	var expires time.Time
-	err = tx.QueryRow(ctx, `UPDATE orders o SET access_hash=$3,version=version+1 FROM payment_links l
- WHERE o.id=$1 AND l.order_id=o.id AND l.secret_hash=$2 AND o.status='held' AND least(o.pay_until,o.expires_at)>clock_timestamp() AND o.access_hash=''
+	// Evaluate the deadline after waiting for any concurrent order operation.
+	err = tx.QueryRow(ctx, `WITH candidate AS MATERIALIZED (
+ SELECT o.id,o.pay_until,o.expires_at FROM orders o JOIN payment_links l ON l.order_id=o.id
+ WHERE o.id=$1 AND l.secret_hash=$2 AND o.status='held' AND o.access_hash=''
+ FOR UPDATE OF o
+ )
+ UPDATE orders o SET access_hash=$3,version=version+1 FROM candidate c
+ WHERE o.id=c.id AND least(c.pay_until,c.expires_at)>clock_timestamp()
  RETURNING o.expires_at`, id, platform.Hash(in.Secret), platform.Hash(token)).Scan(&expires)
 	if err == pgx.ErrNoRows {
 		err = missing
