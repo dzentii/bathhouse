@@ -1,13 +1,17 @@
 import { GroupSummary } from '../shared/group-summary';
 import { Guardians } from '../shared/guardians';
 import { agePolicy, policyText, groupError } from '../core/family';
-import { BookingConfig, WalkStatus, QuoteDetails } from '../core/api/extended';
-import { Component, signal } from '@angular/core';
+import { BookingConfig, IncomingHold, WalkStatus, QuoteDetails } from '../core/api/extended';
+import { Component, inject, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { BookingApi } from '../core/api/booking-api';
+import { overlapsVisit } from '../core/closures';
 import { controls } from './workspace';
 import { shifts, ownShift, hasBreakdown, shiftMoney } from './shifts';
 import { StaffError } from '../core/api/staff';
 import {
   Shift,
+  HandoffResult,
   Order,
   Guest,
   Availability,
@@ -25,6 +29,8 @@ type Checkout = Pick<Order, 'version' | 'quote'> & { id: string };
 type Sale = { key: string; path: string; body: object; bath: number };
 @Component({ imports: [GroupSummary, ...controls, TicketCheck, SeatMap, Guardians], templateUrl: './cashier.html' })
 export class Page extends Admission {
+  private readonly booking = inject(BookingApi);
+  counterCheckFailed = false;
   readonly shiftMoney = shiftMoney;
   private activeShift = signal<Shift | undefined>(undefined);
   get shift() {
@@ -53,6 +59,12 @@ export class Page extends Admission {
   signature = '';
   link?: PaymentLink;
   holds: Order[] = [];
+  incoming: IncomingHold[] = [];
+  incomingOffset = 0;
+  incomingError = false;
+  incomingLoading = false;
+  private incomingRequest = 0;
+  private incomingDeadline = 0;
   private sale?: Order;
   deadline = 0;
   remaining = 0;
@@ -78,6 +90,9 @@ export class Page extends Admission {
   constructor() {
     super();
     const timer = setInterval(() => {
+      if (this.incomingDeadline && Date.now() >= this.incomingDeadline && !document.hidden && !this.busy()) {
+        void this.loadIncoming();
+      }
       if (this.checkout && !this.busy() && Date.parse(this.checkout.quote.starts_at) <= Date.now()) {
         this.checkout = undefined;
         this.error.set('Начало посещения уже наступило. Проверьте статус брони.');
@@ -89,6 +104,7 @@ export class Page extends Admission {
       }
     }, 1000);
     this.life.onDestroy(() => clearInterval(timer));
+    void this.loadIncoming();
     this.run(async () => {
       await this.initScope();
       if (!this.bath) return;
@@ -171,6 +187,7 @@ export class Page extends Admission {
   }
   get ticketToken() {
     const o = this.order;
+    if (o?.status !== 'confirmed' || (o.quote.mode === 'info' && o.returned_seats?.includes(1))) return undefined;
     if (o?.quote.resources.length && o.quote.resources.every((_, i) => o.returned_seats?.includes(i + 1)))
       return undefined;
     return this.order?.ticket_url?.split('/').pop();
@@ -229,6 +246,86 @@ export class Page extends Admission {
     this.holds = (await this.api.all<Order>('cashier/holds')).filter((o) => o.quote.bath_id === this.bath);
     this.cd.markForCheck();
   }
+  async loadIncoming(offset = 0) {
+    const request = ++this.incomingRequest;
+    this.incomingDeadline = 0;
+    this.incomingLoading = true;
+    this.incomingError = false;
+    try {
+      const { items } = await this.api.get<{ items: IncomingHold[] }>('cashier/handoffs', { limit: 20, offset });
+      if (request !== this.incomingRequest) return;
+      this.incoming = items.sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at));
+      // The inbox has no server_time. Use the local clock to schedule a read only.
+      this.incomingDeadline = this.incoming.map((h) => Date.parse(h.expires_at)).find((t) => t > Date.now()) ?? 0;
+      this.incomingOffset = offset;
+    } catch {
+      if (request !== this.incomingRequest) return;
+      this.incoming = [];
+      this.incomingError = true;
+    } finally {
+      if (request === this.incomingRequest) {
+        this.incomingLoading = false;
+        this.cd.markForCheck();
+      }
+    }
+  }
+  accept(h: IncomingHold) {
+    if (this.busy() || this.pending || this.incomingLoading || !this.incoming.includes(h)) return;
+    const prompt =
+      'Принять оформление ' +
+      h.order_id +
+      ' · ' +
+      this.bathName(h.bath_id) +
+      ' · ' +
+      this.money(h.amount_kopecks) +
+      '? Оплата выполняется отдельно.';
+    if (!confirm(prompt + (this.dirty && this.bath !== h.bath_id ? ' Ввод в текущей бане будет сброшен.' : ''))) return;
+    this.submit(
+      'cashier/holds/' + encodeURIComponent(h.order_id) + '/accept',
+      {
+        action: 'accept',
+        version: h.version,
+        shift_id: h.shift_id,
+      },
+      h.bath_id,
+    );
+  }
+  private async acceptRequest(op: Sale, id: string) {
+    try {
+      await this.api.send<HandoffResult>(op.path, op.body, 'POST', {}, false, op.key);
+    } catch (e) {
+      if (!(e instanceof StaffError) || e.uncertain) throw e;
+      this.clearPending();
+      await Promise.all([this.loadIncoming(), this.loadHolds(), this.loadShift()]);
+      if (e.status === 404 || e.status === 409)
+        throw new Error('Назначение изменилось или смена закрыта. Проверьте входящие и свои удержания.');
+      throw e;
+    }
+    this.clearPending();
+    this.note.set('Оформление принято. Оплата выполняется отдельно.');
+    const incoming = this.loadIncoming();
+    let order: Order;
+    try {
+      order = await this.api.get<Order>('cashier/holds/' + id);
+    } catch (e) {
+      await Promise.all([incoming, this.loadHolds(), this.loadShift()]);
+      throw e;
+    }
+    if (this.bath !== order.quote.bath_id) {
+      this.resetForm();
+      this.dirty = false;
+      this.bath = order.quote.bath_id;
+      this.dep = order.department_id;
+      this.deps = [];
+      this.order = order;
+      await this.loadDeps(true);
+      await this.load();
+    } else {
+      this.order = order;
+      await Promise.all([this.loadHolds(), this.loadShift()]);
+    }
+    await incoming;
+  }
   async load() {
     this.config = undefined;
     this.walk = undefined;
@@ -254,6 +351,10 @@ export class Page extends Admission {
     }
   }
   change() {
+    this.resetForm();
+    this.run(() => this.load());
+  }
+  private resetForm() {
     this.name = this.phone = '';
     this.guests = [{ age: 30, count: 1 }];
     this.order = undefined;
@@ -264,7 +365,8 @@ export class Page extends Admission {
     this.bookingNumber = '';
     this.shift = undefined;
     this.holds = [];
-    this.run(() => this.load());
+    this.config = undefined;
+    this.walk = undefined;
   }
   async times() {
     const slot = this.slot,
@@ -273,8 +375,10 @@ export class Page extends Admission {
     this.resources = [];
     this.slots = [];
     this.quote = undefined;
+    this.counterCheckFailed = false;
     if (!this.day) return;
-    const [a, occ] = await Promise.all([
+    const cfg = this.config;
+    const [a, occ, closures] = await Promise.all([
       this.api.get<Availability>(
         this.base + '/availability',
         { date: this.day, duration_minutes: this.config?.mode === 'sauna' ? this.duration : undefined },
@@ -284,10 +388,13 @@ export class Page extends Admission {
         from: this.day + 'T00:00:00+05:00',
         until: new Date(Date.parse(this.day + 'T00:00:00+05:00') + 86400000).toISOString(),
       }),
+      cfg?.counter_resource_ids?.length
+        ? firstValueFrom(this.booking.getClosures(String(this.bath), this.dep)).catch(() => undefined)
+        : [],
     ]);
     this.occupancy = occ;
-    // Public availability hides counter seats. A real block or allocation always wins.
-    const cfg = this.config;
+    // Occupancy excludes emergency closures. Only release counter seats after both checks succeed.
+    this.counterCheckFailed = !closures;
     this.slots = a.items.map((i) => ({
       ...i,
       resources: i.resources.map((r) => {
@@ -296,6 +403,8 @@ export class Page extends Admission {
           !cfg?.counter_resource_ids?.includes(r.id) ||
           Date.parse(a.server_time) >= Date.parse(i.starts_at) - (cfg.release_before_minutes ?? 0) * 60000 ||
           (cfg.layout_publish_at && Date.parse(i.ends_at) > Date.parse(cfg.layout_publish_at)) ||
+          !closures ||
+          closures.some((c) => (!c.resource_id || c.resource_id === r.id) && overlapsVisit(c, i.starts_at, i.ends_at)) ||
           occ.some(
             (x) =>
               x.resource_id === r.id &&
@@ -314,17 +423,32 @@ export class Page extends Admission {
     this.run(() => this.times());
   }
   async review(id: string) {
-    this.order = await this.api.get<Order>('cashier/holds/' + encodeURIComponent(id));
+    try {
+      this.order = await this.api.get<Order>('cashier/holds/' + encodeURIComponent(id));
+    } catch (e) {
+      if (e instanceof StaffError && [403, 404].includes(e.status)) {
+        if (this.order?.id === id) this.order = undefined;
+        this.holds = this.holds.filter((o) => o.id !== id);
+        throw new Error('Оформление больше недоступно. Проверьте свои удержания.');
+      }
+      throw e;
+    }
   }
   restore(id: string) {
     this.run(() => this.review(id));
   }
-  override refresh() {
+  override visible() {
+    if (document.hidden || !this.auth.token) return;
+    if (this.busy()) void this.loadIncoming();
+    else this.refresh(this.dirty);
+  }
+  override refresh(preserveDraft = false) {
+    void this.loadIncoming();
     if (this.bath)
       this.run(async () => {
-        await this.loadShift();
-        await this.loadHolds();
+        await Promise.all([this.loadShift(), this.loadHolds()]);
         if (this.order && ['held', 'confirmed'].includes(this.order.status)) await this.review(this.order.id);
+        if (preserveDraft) return;
         if (this.walk) this.walk = await this.api.get<WalkStatus>(this.walkPath);
         else if (this.config?.online_sales_enabled) await this.times();
       });
@@ -354,7 +478,8 @@ export class Page extends Admission {
     );
   }
   finish(o: Order, release: boolean) {
-    if (!release && (!this.shift || !this.remaining)) return;
+    this.tick();
+    if (this.order !== o || o.status !== 'held' || !this.remaining || (!release && !this.shift)) return;
     this.submit(
       'cashier/holds/' + o.id + (release ? '/release' : '/confirm'),
       release
@@ -385,22 +510,26 @@ export class Page extends Admission {
       expected_amount_kopecks: this.walkTotal,
     });
   }
-  submit(path: string, body: object) {
+  submit(path: string, body: object, bath = this.bath) {
     if (this.pending || this.busy()) return;
-    this.pending = { key: uuidv4(), path, body: structuredClone(body), bath: this.bath };
+    this.pending = { key: uuidv4(), path, body: structuredClone(body), bath };
     this.retry();
   }
   clearPending() {
     this.pending = undefined;
     sessionStorage.removeItem(this.key);
   }
+  get canRetry() {
+    return !!this.pending && (this.pending.bath === this.bath || this.pending.path.endsWith('/accept'));
+  }
   retry() {
     const op = this.pending;
-    if (!op || op.bath !== this.bath) return;
+    if (!op || !this.canRetry) return;
     const id = op.path.startsWith('cashier/holds/') ? op.path.split('/')[2] : '';
     this.run(
       async () => {
         sessionStorage.setItem(this.key, JSON.stringify(op));
+        if (op.path.endsWith('/accept')) return this.acceptRequest(op, id);
         try {
           if (op.path === 'orders/payment-links') {
             this.link = await this.api.send<PaymentLink>(op.path, op.body, 'POST', {}, false, op.key);
@@ -409,6 +538,22 @@ export class Page extends Admission {
         } catch (e) {
           if (e instanceof StaffError && !e.uncertain) {
             this.clearPending();
+            if (e.code === 'hold_transferred' && op.path === 'cashier/holds') {
+              this.order = undefined;
+              this.holds = [];
+              this.quote = undefined;
+              this.resources = [];
+              this.name = this.phone = '';
+              this.dirty = false;
+              await Promise.all([this.loadHolds(), this.loadIncoming()]);
+              throw new Error('Оформление передано другому кассиру. Новый заказ не создан.');
+            }
+            if (id && [403, 404].includes(e.status)) {
+              if (this.order?.id === id) this.order = undefined;
+              this.holds = this.holds.filter((o) => o.id !== id);
+              await this.loadHolds();
+              throw new Error('Оформление больше недоступно. Проверьте свои удержания.');
+            }
             if (op.path.endsWith('/checkout')) {
               this.checkout = undefined;
               if (e.status === 404) throw new Error('Проверьте номер, баню и статус брони.');

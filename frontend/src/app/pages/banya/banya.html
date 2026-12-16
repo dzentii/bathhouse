@@ -18,6 +18,7 @@
       @if (other(); as ob) { <a class="btn btn-ghost" [routerLink]="['/banya', ob.id]">Перейти в {{ otherName() }} <span aria-hidden="true">→</span></a> }
     </section>
 
+    <closure-notices [bath]="banyaId()" [departments]="d.departments" />
     <nav aria-label="Группы отделений" class="jump">
       @for (g of groups(); track g.id) {
         <a [routerLink]="[]" [fragment]="g.id">{{ g.title }} <span class="accent">· {{ g.items.length }}</span></a>

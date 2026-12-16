@@ -111,7 +111,9 @@ export interface WPaymentSummary {
   paid_kopecks: number;
   attempts_unavailable?: true;
 }
-export interface WOrder extends Pick<import('./contract').Order, 'processing_until' | 'returned_seats' | 'refunded_kopecks'> {
+export interface WOrder extends Pick<import('./contract').Order,
+  'processing_until' | 'returned_seats' | 'refunded_kopecks' | 'staff_actor_id' | 'handoff_shift_id' | 'shift_id' | 'test_tender' |
+  'closure_reason' | 'closure_due_kopecks'> {
   deposit_paid_kopecks?: number;
   balance_due_kopecks?: number;
   balance_paid_at?: string;
@@ -193,6 +195,11 @@ export interface WHistoryEntry {
   actor_display_name?: string;
   details?: {
     action?: string;
+    previous_tender?: 'cash' | 'card';
+    contact?: import('./contract').ClosureContact['contact'];
+    seat_indices?: number[];
+    refund_kopecks?: number;
+    test_tender?: 'cash' | 'card';
     seat_index?: number;
     correction?: { seat_index: number; reason: string };
     comment?: string;

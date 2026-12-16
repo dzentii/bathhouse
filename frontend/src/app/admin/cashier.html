@@ -6,7 +6,7 @@
   @if (pending; as p) {
     <section>
       <b>Нужно уточнить результат операции · {{ bathName(p.bath) }}</b>
-      <button [disabled]="busy() || bath !== p.bath" (click)="retry()">Повторить исходный запрос</button>
+      <button [disabled]="busy() || !canRetry" (click)="retry()">Повторить исходный запрос</button>
     </section>
   }
   @if (bath) {
@@ -36,6 +36,36 @@
           </select></label
         >
       </div>
+    </section>
+    <section>
+      <div class="work-row">
+        <h2>Передано мне</h2>
+        <button [disabled]="busy() || incomingLoading" (click)="loadIncoming()">Обновить входящие</button>
+      </div>
+      @if (incomingLoading) {
+        <p role="status">Загружаем назначения…</p>
+      } @else if (incomingError) {
+        <p role="alert" class="work-error">Входящие оформления недоступны. Обновите список.</p>
+      } @else {
+        <div class="work-list">
+          @for (h of incoming; track h.order_id) {
+            <div class="work-row">
+              <div>
+                <strong>До {{ dt(h.expires_at) }} · {{ money(h.amount_kopecks) }}</strong>
+                <p>{{ bathName(h.bath_id) }} · {{ h.department_id }} · {{ h.order_id }}</p>
+                <small>Смена {{ h.shift_id }}</small>
+              </div>
+              <button [disabled]="busy() || !!pending" (click)="accept(h)">Принять оформление</button>
+            </div>
+          } @empty { <p>Нет входящих оформлений.</p> }
+        </div>
+        @if (incomingOffset || incoming.length === 20) {
+          <div class="work-row">
+            <button [disabled]="busy() || !incomingOffset" (click)="loadIncoming(incomingOffset - 20)">Назад</button>
+            <button [disabled]="busy() || incoming.length < 20" (click)="loadIncoming(incomingOffset + 20)">Далее</button>
+          </div>
+        }
+      }
     </section>
     <section>
       <h2>Оплата ручной брони</h2>
@@ -84,6 +114,12 @@
       </div>
       @if (order; as o) {
         <strong>{{ names[o.status] }} · {{ o.id }} · {{ money(o.amount_kopecks) }}</strong>
+        @if (o.closure_reason) { <p>Отмена по инициативе бани · {{o.closure_reason}}</p> }
+        @if (o.closure_due_kopecks) {
+          <a routerLink="/admin/closures" [queryParams]="{bath_id: o.quote.bath_id, order_id: o.id}">
+            К выдаче по аварийному закрытию · {{money(o.closure_due_kopecks)}}
+          </a>
+        }
         <p>
           {{ o.quote.department_name }} · {{ dt(o.quote.starts_at) }} — {{ dt(o.quote.ends_at) }} ·
           {{ seats(o.quote) }}
@@ -94,6 +130,12 @@
           }
         </p>
         @if (o.status === 'held') {
+          @if (o.handoff_shift_id) {
+            <p>Ожидает принятия. Пока другой кассир не принял резерв, вы можете завершить продажу или освободить места.</p>
+          }
+          @if (admin) {
+            <a [routerLink]="['/admin/orders', o.id]">Управлять передачей резерва</a>
+          }
           <p>
             Удержание до {{ dt(o.expires_at!) }} · {{ remaining ? 'осталось ' + remaining + ' с' : 'срок вышел' }}
           </p>
@@ -105,14 +147,14 @@
             >
               Подтвердить · {{ names[tender] }}
             </button>
-            <button [disabled]="busy() || !!pending" (click)="finish(o, true)">Освободить</button>
+            <button [disabled]="busy() || !remaining || !!pending" (click)="finish(o, true)">Освободить</button>
           </div>
         }
         @if (o.returned_seats?.length) {
           <p>
             Возвращены места
             @for (index of o.returned_seats; track index) {
-              {{ o.quote.resources[index - 1].label }} (№{{ index }})
+              {{ o.quote.mode === 'info' ? 'весь пропуск' : (o.quote.resources.at(index - 1)?.label ?? index) }} (№{{ index }})
             }
             · возврат {{ money(o.refunded_kopecks ?? 0) }}
           </p>
@@ -174,6 +216,9 @@
                 </select></label
               >
             </div>
+            @if (counterCheckFailed) {
+              <p class="work-error" role="alert">Не удалось проверить аварийные закрытия. Зарезервированные для кассы места останутся заблокированными до обновления.</p>
+            }
             <details>
               <summary>Занятость за день · {{ occupancy.length }}</summary>
               @for (i of occupancy; track i.id) {

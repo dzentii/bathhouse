@@ -1,5 +1,19 @@
 <div class="work">
+  @if (admin && order.bookingSource === 'cashier') {
+    <cash-operations class="work" [order]="order" [blocked]="busy() || !!pendingRefund" (reload)="cashChanged($event)" />
+  }
   <work-status [page]="this" />
+  @if (order.closureReason || closureDue) {
+    <section>
+      <h2>Отмена по инициативе бани</h2>
+      <p>{{order.closureReason}}</p>
+      @if (closureDue) {
+        <a routerLink="/admin/closures" [queryParams]="{bath_id: order.banya.id, order_id: order.id}">
+          Перейти к назначенному возврату · {{money(closureDue)}}
+        </a>
+      }
+    </section>
+  }
   @if (admin && pendingRefund) {
     <section>
       <p>Ответ на возврат не получен. Повторите исходный запрос для проверки результата.</p>
@@ -51,7 +65,7 @@
       } @else if (!groups.length) {
         <p>Возврат всех оставшихся мест.</p>
       }
-      <button [disabled]="busy() || ((part || groups.length) && !indices.length)" (click)="estimate()">
+      <button [disabled]="busy() || cash()?.locked || ((part || groups.length) && !indices.length)" (click)="estimate()">
         Рассчитать возврат
       </button>
       @if (preview; as p) {
@@ -84,7 +98,7 @@
             ></textarea>
           </label>
         </div>
-        <button class="primary" [disabled]="busy() || !validReason" (click)="confirmRefund()">
+        <button class="primary" [disabled]="busy() || cash()?.locked || !validReason" (click)="confirmRefund()">
           Подтвердить возврат
         </button>
       }
@@ -128,7 +142,7 @@
         {{ statuses[a.status] }} · {{ money(a.amount_kopecks) }}
       </p>
     }
-    <button [disabled]="busy()" (click)="refresh()">Обновить сверку</button>
+    <button [disabled]="busy() || cash()?.locked" (click)="refresh()">Обновить сверку</button>
     @if (order.linkStatus; as status) {
       <p>Ссылка на оплату · {{ links[status] }}</p>
       @if (status === 'pending') {
@@ -174,7 +188,7 @@
       }}<textarea maxlength="1000" [(ngModel)]="text"></textarea>
     </label>
     <div class="work-row">
-      <button [disabled]="busy() || !text.trim()" (click)="action('notes')">Добавить в историю</button>
+      <button [disabled]="busy() || cash()?.locked || !text.trim()" (click)="action('notes')">Добавить в историю</button>
       @if (replaces) {
         <button (click)="replaces = undefined; text = ''">Отменить исправление</button>
       }

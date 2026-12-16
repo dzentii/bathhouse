@@ -44,7 +44,9 @@ export class AdminOrderPage {
   private support = viewChild(OrderSupport);
   dirty(): boolean {
     const support = this.support();
-    return !!((this.cancellation() && this.reason.trim()) || support?.comment.trim() || support?.text.trim() || support?.reason.trim());
+    const cash = support?.cash();
+    return !!((this.cancellation() && this.reason.trim()) || support?.comment.trim() || support?.text.trim() ||
+      support?.reason.trim() || cash?.reason.trim() || cash?.pending || cash?.busy());
   }
   @HostListener('window:beforeunload', ['$event']) leave(e: BeforeUnloadEvent) {
     if (this.dirty()) e.preventDefault();

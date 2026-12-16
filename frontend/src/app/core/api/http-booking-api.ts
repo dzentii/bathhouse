@@ -1,4 +1,6 @@
 import { refundReason } from '../finance';
+import { contactResults } from '../closures';
+import type { ClosurePublic } from './contract';
 import { Provider, PaymentPart, WalkStatus } from './extended';
 import { owesBalance, paymentDeadline, paymentAmount } from '../payments';
 import { CheckoutStore } from '../checkout.store';
@@ -153,7 +155,8 @@ export function toApiError(e: unknown): ApiError {
       if (code === 'session_capacity') return { code:'conflict', conflictKind:'capacity', message:'Недостаточно вместимости для всей группы. Выберите другой сеанс.' };
       if (code === 'payment_in_progress') return { code:'conflict', conflictKind:'payment', message };
       if (code === 'request_in_progress') return { code: 'network', message };
-      if (code === 'resource_unavailable' || code === 'counter_reserved' || code === 'layout_pending') return { code: 'conflict', message, conflictKind: 'resource', conflictSeats: body?.error?.details?.resource_ids };
+      if (['resource_unavailable', 'sales_closed', 'counter_reserved', 'layout_pending'].includes(code))
+        return { code: 'conflict', message, conflictKind: 'resource', conflictSeats: body?.error?.details?.resource_ids };
       if (code === 'price_changed') return { code: 'conflict', message, conflictKind: 'price' };
       if (code === 'version_conflict' || code === 'idempotency_conflict') {
         return { code: 'conflict', message, conflictKind: code === 'version_conflict' ? 'version' : 'idempotency' };
@@ -204,7 +207,11 @@ export class HttpBookingApi extends BookingApi {
     let p = new HttpParams({ encoder: STRICT_CODEC });
     for (const [k, v] of Object.entries(params ?? {})) if (v !== undefined && v !== '') p = p.set(k, String(v));
     return this.http
-      .get<T>(this.base + path, { timeout: 18000, params: p, headers: this.headers({ token }) })
+      .get<T>(this.base + path, {
+        timeout: 18000, params: p, headers: this.headers({ token }),
+        ...(token || path.startsWith('/tickets/') || path === '/closures' ? { cache: 'no-store' as const } : {}),
+        ...(path === '/closures' ? { credentials: 'omit' as const } : {}),
+      })
       .pipe(catchError((e) => throwError(() => toApiError(e))));
   }
   private send<T>(
@@ -236,12 +243,15 @@ export class HttpBookingApi extends BookingApi {
   }
   private invalidate(prefix: string): void { for (const k of [...this.cache.keys()]) if (k.startsWith(prefix)) this.cache.delete(k); }
 
-  private pages<T>(path: string, offset = 0): Observable<T[]> {
-    return this.get<WList<T>>(path, { limit: 100, offset }).pipe(
+  override getClosures(bathId: string, departmentId?: string) {
+    return this.pages<ClosurePublic>('/closures', 0, { bath_id: bathId, department_id: departmentId });
+  }
+  private pages<T>(path: string, offset = 0, query: Record<string, string | undefined> = {}): Observable<T[]> {
+    return this.get<WList<T>>(path, { ...query, limit: 100, offset }).pipe(
       switchMap(({ items, limit }) =>
         items.length < limit || !limit
           ? of(items)
-          : this.pages<T>(path, offset + limit).pipe(map((rest) => [...items, ...rest])),
+          : this.pages<T>(path, offset + limit, query).pipe(map((rest) => [...items, ...rest])),
       ),
     );
   }
@@ -940,7 +950,7 @@ export class HttpBookingApi extends BookingApi {
       ),
       switchMap((s) =>
         this.get<WProfile>('/admin/me', undefined, s.access_token).pipe(
-          map((p) => ({ token: s.access_token, profile: p, name: p.employee.display_name || p.employee.username })),
+          map((p) => ({ token: s.access_token, csrf: s.csrf_token, profile: p, name: p.employee.display_name || p.employee.username })),
         ),
       ),
     );
@@ -1023,13 +1033,22 @@ export class HttpBookingApi extends BookingApi {
       unavailable?: true;
     };
     return forkJoin({
-      o: this.get<WOrder>(`/admin/orders/${id}`, undefined, token),
+      // Capture the server clock when the order arrives, even if history is slow.
+      o: this.get<WOrder>(`/admin/orders/${id}`, undefined, token).pipe(
+        map((o) => ({
+          ...this.view(o, adminStatus(o)),
+          staffActorId: o.staff_actor_id,
+          handoffShiftId: o.handoff_shift_id,
+          shiftId: o.shift_id,
+          testTender: o.test_tender,
+        })),
+      ),
       h: this.get<History>(`/admin/orders/${id}/history`, { limit: 100 }, token).pipe(
         catchError(() => of<History>({ items: [], unavailable: true })),
       ),
     }).pipe(
       map(({ o, h }) => ({
-        ...this.view(o, adminStatus(o)),
+        ...o,
         enteredSeats: usedPasses(h.items),
         historyCursor:
           h.next_before && h.next_before_id ? { before: h.next_before, before_id: h.next_before_id } : undefined,
@@ -1422,7 +1441,8 @@ function seatReturns(q: WQuote, returned: number[] = []) {
     originalSeats,
     returnedSeats: returned,
     returnedLabels,
-    fullyReturned: originalSeats.length > 0 && returnedLabels.length === originalSeats.length,
+    fullyReturned: (q.mode === 'info' && returned.includes(1)) ||
+      (originalSeats.length > 0 && returnedLabels.length === originalSeats.length),
   };
 }
 
@@ -1437,6 +1457,8 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     id: o.id,
     version: o.version,
     bookingSource: o.booking_source,
+    closureReason: o.closure_reason,
+    closureDue: o.closure_due_kopecks,
     serverTime: o.server_time,
     visitDeadline: new Date(Date.parse(visit.ends_at) + skew).toISOString(),
     paidAmount: o.payment?.paid_kopecks,
@@ -1469,7 +1491,7 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     paymentStatus: o.payment?.status,
     paymentAttemptsUnavailable: o.payment?.attempts_unavailable,
     createdAt: o.created_at,
-    ticketToken: returns.fullyReturned ? undefined : ticket || undefined,
+    ticketToken: o.status === 'confirmed' && !returns.fullyReturned ? ticket || undefined : undefined,
     history: [],
   };
 }
@@ -1520,6 +1542,19 @@ function usedPasses(history: WHistoryEntry[]) {
 }
 
 export function historyText(h: WHistoryEntry): string {
+  if (h.action === 'order.facility_cancelled') {
+    const seats = h.details?.seat_indices;
+    return ['Отмена по инициативе бани', seats?.length ? 'места ' + seats.join(', ') : '',
+      h.details?.refund_kopecks != null ? formatMoney(h.details.refund_kopecks) : ''].filter(Boolean).join(' · ');
+  }
+  if (h.action === 'order.closure_contact')
+    return 'Связь по отмене посещения' + (h.details?.contact ? ' · ' + contactResults[h.details.contact] : '');
+  if (h.action === 'order.tender_corrected') {
+    const tender = { cash: 'наличные', card: 'карта' };
+    const { previous_tender, test_tender, reason } = h.details ?? {};
+    const change = previous_tender && test_tender && tender[previous_tender] + ' → ' + tender[test_tender];
+    return ['Исправлен способ расчёта', change, reason].filter(Boolean).join(' · ');
+  }
   if (h.action === 'order.recovered') {
     // В записях до API 1.31 не было поля action.
     switch (h.details?.action || 'expire_hold') {
@@ -1534,6 +1569,11 @@ export function historyText(h: WHistoryEntry): string {
   const known: Record<string, string> = {
     'order.link_created':'Создана ссылка на оплату','order.link_claimed':'Ссылка открыта покупателем','order.link_revoked':'Ссылка отозвана',
     'order.cashier_confirmed':'Кассовая продажа подтверждена',
+    'order.cashier_held': 'Создан кассовый резерв',
+    'order.cashier_released': 'Кассир освободил резерв',
+    'order.cashier_offered': 'Предложена передача резерва',
+    'order.cashier_withdrawn': 'Передача резерва отозвана',
+    'order.cashier_accepted': 'Кассир принял резерв',
     'order.cancellation_requested':'Покупатель запросил отмену','order.cancellation_reviewed':'Заявка на отмену рассмотрена',
     'order.created': 'Создан черновик заказа',
     'order.updated': 'Черновик изменён',
@@ -1560,6 +1600,7 @@ export function historyText(h: WHistoryEntry): string {
     const {seat_index, reason} = h.details.correction;
     return [label, seat_index ? 'Проход №' + seat_index : 'Вся группа', reason].filter(Boolean).join(' · ');
   }
+  if (h.action.startsWith('order.cashier_') && h.details?.reason) return label + ' · ' + h.details.reason;
   return h.action.startsWith('order.staff_') && h.details?.reason ? `${label}. Причина: ${h.details.reason}` : label;
 }
 

@@ -78,6 +78,9 @@
           }
         </p>
       } @else if (canClose(s)) {
+        @if (s.actor_id !== me.id) {
+          <p>Пересчитайте наличные и укажите причину закрытия. Смена и все её операции останутся у сотрудника.</p>
+        }
         <div class="work-row">
           <label
             >Фактические наличные, ₽<input
@@ -108,7 +111,11 @@
             @if (r.seat_index) {
               · проход №{{ r.seat_index }}
             }
-            · {{ r.order_id }} · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
+            ·
+            @if (admin && (r.kind ?? 'ticket') === 'ticket') {
+              <a [routerLink]="['/admin/orders', r.order_id]">{{ r.order_id }}</a>
+            } @else { {{ r.order_id }} }
+            · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
             {{ shiftMoney(r.amount_kopecks) }}
           </div>
         } @empty {

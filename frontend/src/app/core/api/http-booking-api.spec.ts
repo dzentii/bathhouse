@@ -1,13 +1,14 @@
-import { provideRouter } from '@angular/router';
+import { provideRouter, Router } from '@angular/router';
 import { AdminAuth, staffInterceptor } from '../admin-auth.service';
 import { BookingApi } from './booking-api';
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN_ORDER_PAGE_SIZE, OrderView, SaunaSelection } from '../models';
 import { saunaLastDate, addDays, todayEkb } from '../format';
+import { owesBalance } from '../payments';
 import { historyText, HttpBookingApi, toApiError } from './http-booking-api';
 
 describe('Order history and report errors', () => {
@@ -100,16 +101,43 @@ describe('HttpBookingApi', () => {
   it('finishes sign-in before cancelling old staff requests and selects the role home', async () => {
     const auth = TestBed.inject(AdminAuth);
     const login = firstValueFrom(auth.login('qa', 'password'));
-    http.expectOne('/api/v1/admin/sessions').flush({ access_token: 'new-token' });
+    http.expectOne('/api/v1/admin/sessions').flush({ access_token: 'new-token', csrf_token: 'session-csrf' });
     http.expectOne('/api/v1/admin/me').flush({
       employee: { active: true, id: 'id', role: 'cashier', bath_ids: [1] }, session_id: 'new-session',
     });
     try {
       expect(await login).toBe(true);
       expect(auth.home()).toBe('cashier');
+      const client = TestBed.inject(HttpClient);
+      const write = firstValueFrom(client.post('/api/v1/admin/cashier/holds/id/accept', {}));
+      const req = http.expectOne('/api/v1/admin/cashier/holds/id/accept');
+      expect(req.request.headers.get('X-CSRF-Token')).toBe('session-csrf');
+      req.flush({});
+      await write;
+      const publicWrite = firstValueFrom(client.post('/api/v1/quotes', {}));
+      const quote = http.expectOne('/api/v1/quotes');
+      expect(quote.request.headers.has('X-CSRF-Token')).toBe(false);
+      quote.flush({});
+      await publicWrite;
     } finally {
       sessionStorage.removeItem('sb-admin-session');
     }
+  });
+
+  it('clears the staff session and pending receipt when a blocked cashier loses access', async () => {
+    const auth = TestBed.inject(AdminAuth);
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    auth.session.set({ token: 'revoked', name: 'Кассир', csrf: 'old-csrf' });
+    sessionStorage.setItem('sb-staff:operation', 'pending');
+    const client = TestBed.inject(HttpClient);
+    const result = firstValueFrom(client.get('/api/v1/admin/cashier/holds/id', {
+      headers: { Authorization: 'Bearer revoked' },
+    }));
+    http.expectOne('/api/v1/admin/cashier/holds/id').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await expect(result).rejects.toHaveProperty('status', 401);
+    expect(auth.session()).toBeNull();
+    expect(sessionStorage.getItem('sb-staff:operation')).toBeNull();
+    expect(navigate).toHaveBeenCalledWith(['/admin/login'], { queryParams: { expired: 1 } });
   });
 
   it('uses the Ekaterinburg month boundary and inclusive advance window', () => {
@@ -168,6 +196,43 @@ describe('HttpBookingApi', () => {
     http.expectOne(path).flush(o);
     expect((await read).result).toBe('pending');
   });
+  it('reads every public closure page without sending credentials or reusing the response', async () => {
+    const read = firstValueFrom(api.getClosures('1', 'hall'));
+    const url = '/api/v1/closures?bath_id=1&department_id=hall&limit=100&offset=';
+    const first = http.expectOne(url + '0');
+    expect(first.request.headers.has('Authorization')).toBe(false);
+    expect(first.request.credentials).toBe('omit');
+    expect(first.request.cache).toBe('no-store');
+    const bath = { bath_id: 1, department_id: '', public_reason: 'Ремонт' };
+    const hall = { ...bath, department_id: 'hall', public_reason: 'Проверка' };
+    first.flush({ items: [bath], limit: 1 });
+    http.expectOne(url + '1').flush({ items: [hall], limit: 100 });
+    expect(await read).toEqual([bath, hall]);
+    const updated = firstValueFrom(api.getClosures('1'));
+    http.expectOne('/api/v1/closures?bath_id=1&limit=100&offset=0').flush({ items: [], limit: 100 });
+    expect(await updated).toEqual([]);
+  });
+
+  it('invalidates a returned whole pass and keeps the reason and exact desk amount', async () => {
+    const read = firstValueFrom(api.getOrder('paid', 'access'));
+    const req = http.expectOne('/api/v1/orders/paid');
+    expect(req.request.cache).toBe('no-store');
+    req.flush({ ...wireOrder, id: 'paid', quote: { ...wireOrder.quote, mode: 'info', resources: [] },
+      returned_seats: [1], ticket_url: '/ticket/old', closure_reason: 'Ремонт', closure_due_kopecks: 32101 });
+    expect(await read).toMatchObject({
+      closureReason: 'Ремонт', closureDue: 32101, fullyReturned: true, ticketToken: undefined, canRequest: false,
+    });
+  });
+
+  it('does not request the remaining sauna payment after a full emergency refund of the deposit', async () => {
+    const read = firstValueFrom(api.getOrder('paid', 'access'));
+    http.expectOne('/api/v1/orders/paid').flush({ ...wireOrder, id: 'paid', booking_source: 'web',
+      deposit_paid_kopecks: 125000, balance_due_kopecks: 125000, refunded_kopecks: 125000, closure_reason: 'Ремонт' });
+    const order = await read;
+    expect(order).toMatchObject({ fullyReturned: true, refunded: 125000, ticketToken: undefined });
+    expect(owesBalance(order)).toBe(false);
+  });
+
   it('uses original indices after refunds, suppresses group QR and closes fully returned tickets',async()=>{
     const visit={...wireOrder.quote,mode:'session',resources:[{id:'b',label:'20'},{id:'a',label:'3'}]};
     const ticket=firstValueFrom(api.getTicket('opaque'));
@@ -356,6 +421,27 @@ describe('HttpBookingApi', () => {
     expect(await result).toMatchObject({ bookingSource: 'phone', status: 'confirmed', version: 1, paidAt: undefined, ticketToken: undefined });
   });
 
+  it('maps cashier details and uses server time for a handoff deadline', async () => {
+    const result = firstValueFrom(api.adminOrder('staff-token', 'staff-order'));
+    const now = Date.now();
+    http.expectOne('/api/v1/admin/orders/staff-order').flush({
+      ...wireOrder, booking_source: 'cashier', status: 'held', staff_actor_id: 'a', handoff_shift_id: 'next',
+      server_time: '2000-01-01T00:00:00Z', expires_at: '2000-01-01T00:02:00Z',
+    });
+    http.expectOne((r) => r.url.endsWith('/history')).flush({ items: [
+      { action: 'order.cashier_offered', created_at: startsAt, details: { reason: 'Перерыв' } },
+      { action: 'order.tender_corrected', created_at: endsAt, details: {
+        previous_tender: 'cash', test_tender: 'card', reason: 'Ошибка кассира',
+      } },
+    ] });
+    const o = await result;
+    expect(o).toMatchObject({ staffActorId: 'a', handoffShiftId: 'next' });
+    expect(Date.parse(o.holdExpiresAt!)).toBeGreaterThanOrEqual(now + 120000);
+    expect(Date.parse(o.holdExpiresAt!)).toBeLessThanOrEqual(Date.now() + 120000);
+    expect(o.history[0].text).toContain('Перерыв');
+    expect(o.history[1].text).toContain('наличные → карта · Ошибка кассира');
+  });
+
   it('removes only the corrected entry when checking which passes have been used', async () => {
     const result = firstValueFrom(api.adminOrder('staff-token', 'staff-order'));
     http.expectOne('/api/v1/admin/orders/staff-order').flush(wireOrder);
@@ -419,7 +505,7 @@ describe('HttpBookingApi', () => {
   });
 
   it('distinguishes a new price from a conflicting resource on a move', async () => {
-    for (const [serverCode, conflictKind] of [['price_changed', 'price'], ['resource_unavailable', 'resource']]) {
+    for (const [serverCode, conflictKind] of [['price_changed', 'price'], ['resource_unavailable', 'resource'], ['sales_closed', 'resource']]) {
       const request = firstValueFrom(api.rescheduleStaffBooking('staff-token', staffOrder, sauna, 'Причина', 250000, serverCode));
       const checked = expect(request).rejects.toMatchObject({ code: 'conflict', conflictKind });
       http.expectOne('/api/v1/admin/orders/staff-order/reschedule').flush({ error: { code: serverCode } }, { status: 409, statusText: 'Conflict' });

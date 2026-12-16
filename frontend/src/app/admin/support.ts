@@ -1,4 +1,5 @@
-import { Component, Input, output, OnChanges } from '@angular/core';
+import { Component, Input, output, OnChanges, viewChild } from '@angular/core';
+import { CashOperations } from './order/cash-operations';
 import { Workspace, controls } from './workspace';
 import { StaffError } from '../core/api/staff';
 import { requireShift } from './shifts';
@@ -10,10 +11,20 @@ import { RefundPreview, History } from '../core/api/contract';
 import { OrderView } from '../core/models';
 import { historyText } from '../core/api/http-booking-api';
 import { WHistoryEntry } from '../core/api/wire';
-@Component({ selector: 'order-support', imports: [...controls, ReconciliationView], templateUrl: './support.html' })
+@Component({
+  selector: 'order-support',
+  imports: [...controls, ReconciliationView, CashOperations],
+  templateUrl: './support.html',
+})
 export class OrderSupport extends Workspace implements OnChanges {
   @Input({ required: true }) order!: OrderView;
   reload = output<void>();
+  readonly cash = viewChild(CashOperations);
+  cashChanged(kind: 'order' | 'tender') {
+    this.recalculate = kind === 'tender' || !!this.preview;
+    this.preview = undefined;
+    this.reload.emit();
+  }
   balance?: OrderSettlement;
   refundReason: RefundReason = 'customer_request';
   comment = '';
@@ -49,11 +60,15 @@ export class OrderSupport extends Workspace implements OnChanges {
   pendingRefund?: Refund;
   private recalculate = false;
   private currentId = '';
+  get closureDue() {
+    return this.balance?.closure_due_kopecks ?? this.order.closureDue ?? 0;
+  }
   get refundable() {
     const entered = this.order.enteredSeats ?? [];
     const legacyFamily = !this.groups.length && this.order.guests.children.length > 0;
     return (
       this.admin &&
+      !this.closureDue &&
       !entered.includes(0) &&
       !(legacyFamily && entered.length) &&
       this.balance?.state !== 'review' &&
@@ -103,6 +118,13 @@ export class OrderSupport extends Workspace implements OnChanges {
     } catch (e) {
       if (e instanceof StaffError && !e.uncertain) {
         this.pendingRefund = undefined;
+        if (e.code === 'closure_refund_due') {
+          this.preview = undefined;
+          await this.router.navigate(['/admin/closures'], {
+            queryParams: { bath_id: this.order.banya.id, order_id: this.order.id },
+          });
+          throw new Error('Сначала завершите назначенный возврат в аварийных закрытиях.');
+        }
         if (e.code === 'family_group_required' || e.code === 'group_review') {
           this.preview = undefined;
           throw new Error(
@@ -122,11 +144,13 @@ export class OrderSupport extends Workspace implements OnChanges {
     }
   }
   estimate() {
+    if (this.cash()?.locked) return;
     this.run(() => this.refundRequest(() => this.calculate()));
   }
   confirmRefund() {
     const preview = this.preview;
-    if (!this.refundable || !this.validReason || !preview || this.busy() || this.pendingRefund) return;
+    if (!this.refundable || !this.validReason || !preview || this.busy() || this.pendingRefund || this.cash()?.locked)
+      return;
     if (
       !confirm(
         'Вернуть ' +
@@ -242,6 +266,7 @@ export class OrderSupport extends Workspace implements OnChanges {
     this.refresh();
   }
   override refresh() {
+    if (this.cash()?.locked && !this.cash()?.awaitingOrder) return;
     this.run(async () => {
       this.unavailable = false;
       await Promise.all([
@@ -259,7 +284,7 @@ export class OrderSupport extends Workspace implements OnChanges {
         ) {
           await this.calculate();
           this.note.set('Данные изменились. Проверьте новый расчёт и подтвердите возврат ещё раз.');
-        } else {
+        } else if (this.indices.length || this.part) {
           this.part = false;
           this.indices = [];
           this.note.set('Состав заказа изменился. Проверьте доступные места.');
@@ -292,6 +317,7 @@ export class OrderSupport extends Workspace implements OnChanges {
     });
   }
   action(name: string) {
+    if (this.cash()?.locked) return;
     if (name === 'recover' && (!this.expired || !confirm('Завершить резерв ' + this.order.id + '?'))) return;
     if (name === 'revoke-link' && !confirm('Отозвать ссылку на заказ ' + this.order.id + '?')) return;
     this.run(

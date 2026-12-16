@@ -2,12 +2,13 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { AdminAuth } from '../core/admin-auth.service';
 import { BookingApi } from '../core/api/booking-api';
 import { Staff } from '../core/api/staff';
 import { Order, Shift } from '../core/api/contract';
+import { IncomingHold } from '../core/api/extended';
 import { Page } from './cashier';
 
 describe('Cashier screen', () => {
@@ -21,7 +22,7 @@ describe('Cashier screen', () => {
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: BookingApi, useValue: { clearCache() {} } },
+        { provide: BookingApi, useValue: { clearCache() {}, getClosures: vi.fn() } },
         {
           provide: AdminAuth,
           useValue: {
@@ -37,12 +38,45 @@ describe('Cashier screen', () => {
     http = TestBed.inject(HttpTestingController);
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     sessionStorage.removeItem('sb-staff:operation');
     http.verify();
   });
-  async function screen() {
+  const inbox = base + 'cashier/handoffs?limit=20&offset=0';
+  const assigned: IncomingHold = {
+    order_id: 'incoming',
+    version: 3,
+    shift_id: 'mine',
+    bath_id: 1,
+    department_id: 'hall',
+    expires_at: '2026-01-01T00:05:00Z',
+    amount_kopecks: 24000,
+  };
+  const accepted = {
+    id: 'incoming',
+    status: 'held',
+    version: 4,
+    amount_kopecks: 24000,
+    department_id: 'hall',
+    server_time: '2026-01-01T00:00:00Z',
+    expires_at: assigned.expires_at,
+    quote: {
+      bath_id: 1,
+      department_name: 'Зал',
+      starts_at: '2026-01-02T00:00:00Z',
+      ends_at: '2026-01-02T01:00:00Z',
+      resources: [],
+      guests: [],
+    },
+  };
+  function refreshOwn(items: unknown[] = []) {
+    http.expectOne(base + 'cashier/holds?limit=100&offset=0').flush({ items, limit: 100 });
+    http.expectOne(base + 'cashier/shifts?bath_id=1&status=open&limit=100&offset=0').flush({ items: [], limit: 100 });
+  }
+  async function screen(incoming: IncomingHold[] = []) {
     const fixture = TestBed.createComponent(Page);
     fixture.detectChanges();
+    http.expectOne(inbox).flush({ items: incoming, limit: 20 });
     http.expectOne(base + 'baths?limit=100&offset=0').flush({ items: [{ id: 1, name: 'Баня' }], limit: 100 });
     await fixture.whenStable();
     http.expectOne(base + 'baths/1/departments?limit=100&offset=0').flush({ items: [], limit: 100 });
@@ -70,6 +104,147 @@ describe('Cashier screen', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it('never unlocks a counter seat under an overlapping closure or when closures cannot be checked', async () => {
+    const c = (await screen()).componentInstance;
+    c.dep = 'hall';
+    c.day = '2099-12-19';
+    c.config = { counter_resource_ids: ['a', 'b'] } as NonNullable<Page['config']>;
+    const times = { starts_at: c.day + 'T09:00:00+05:00', ends_at: c.day + 'T11:00:00+05:00' };
+    const closure = { ...times, bath_id: 1, mode: 'pause' as const, public_reason: 'Ремонт', department_id: 'hall', resource_id: 'a' };
+    const get = vi.mocked(TestBed.inject(BookingApi).getClosures);
+    get.mockReturnValueOnce(of([closure, { ...closure, department_id: '', resource_id: '' }]))
+      .mockReturnValueOnce(of([closure, { ...closure, resource_id: '', starts_at: times.ends_at, ends_at: c.day + 'T12:00:00+05:00' }]))
+      .mockReturnValueOnce(throwError(() => new Error('offline')));
+    const read = async () => {
+      const request = c.times();
+      http.expectOne(r => r.url.startsWith('/api/v1/departments/hall/availability?')).flush({
+        server_time: '2099-12-18T10:00:00Z',
+        items: [{ ...times, resources: ['a','b'].map(id => ({ id, state: 'blocked' })) }],
+      });
+      http.expectOne(r => r.url.startsWith(base + 'departments/hall/occupancy?')).flush({ items: [], limit: 100 });
+      await request;
+      return c.slots[0].resources.map(r => r.state);
+    };
+    expect(await read()).toEqual(['blocked', 'blocked']);
+    expect(get).toHaveBeenCalledWith('1', 'hall');
+    expect(await read()).toEqual(['blocked', 'free']);
+    expect(await read()).toEqual(['blocked', 'blocked']);
+    expect(c.counterCheckFailed).toBe(true);
+  });
+  it('accepts the earliest hold only after confirmation, replays a lost reply and never takes payment', async () => {
+    const f = await screen([{ ...assigned, order_id: 'later', expires_at: '2026-01-01T00:09:00Z' }, assigned]);
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.incoming[0]).toEqual(assigned);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    const url = base + 'cashier/holds/incoming/accept';
+    c.accept(c.incoming[0]);
+    http.expectNone(url);
+    c.accept(c.incoming[0]);
+    c.accept(c.incoming[0]);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    const first = http.expectOne({ method: 'POST', url });
+    expect(first.request.body).toEqual({ action: 'accept', version: 3, shift_id: 'mine' });
+    first.error(new ProgressEvent('offline'));
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.retry();
+    const retry = http.expectOne(url);
+    expect(retry.request.headers.get('X-Idempotency-Key')).toBe(first.request.headers.get('X-Idempotency-Key'));
+    retry.flush({ action: 'accept', version: 4, order_id: 'incoming' });
+    await f.whenStable();
+    http.expectOne(inbox).flush({ items: [] });
+    http.expectOne(base + 'cashier/holds/incoming').flush(accepted);
+    await f.whenStable();
+    refreshOwn([accepted]);
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.order?.status).toBe('held');
+    expect(c.remaining).toBeGreaterThan(290);
+    expect(c.incoming).toEqual([]);
+    expect(c.pending).toBeUndefined();
+    http.expectNone(base + 'cashier/holds/incoming/confirm');
+  });
+  it.each([404, 409])('refreshes both lists after a competing accept (%s)', async (status) => {
+    const f = await screen([assigned]);
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    c.accept(c.incoming[0]);
+    http
+      .expectOne(base + 'cashier/holds/incoming/accept')
+      .flush({ error: { code: 'handoff_unavailable' } }, { status, statusText: 'Conflict' });
+    await f.whenStable();
+    http.expectOne(inbox).flush({ items: [] });
+    refreshOwn([accepted]);
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.incoming).toEqual([]);
+    expect(c.holds[0].id).toBe('incoming');
+    expect(c.pending).toBeUndefined();
+    expect(c.error()).toContain('Назначение');
+  });
+  it('switches to the assigned bath and uses its shift when accepting from another bath', async () => {
+    const f = await screen([{ ...assigned, bath_id: 2, shift_id: 'there' }]);
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    c.accept(c.incoming[0]);
+    const req = http.expectOne(base + 'cashier/holds/incoming/accept');
+    expect(req.request.body.shift_id).toBe('there');
+    expect(c.pending?.bath).toBe(2);
+    req.flush({ action: 'accept', version: 4, order_id: 'incoming' });
+    await f.whenStable();
+    const other = { ...accepted, quote: { ...accepted.quote, bath_id: 2 } };
+    http.expectOne(inbox).flush({ items: [] });
+    http.expectOne(base + 'cashier/holds/incoming').flush(other);
+    await f.whenStable();
+    http.expectOne(base + 'baths/2/departments?limit=100&offset=0').flush({ items: [] });
+    await f.whenStable();
+    http
+      .expectOne(base + 'cashier/shifts?bath_id=2&status=open&limit=100&offset=0')
+      .flush({ items: [{ id: 'there', actor_id: 'actor', bath_id: 2, opened_at: other.server_time }] });
+    http.expectOne(base + 'cashier/holds?limit=100&offset=0').flush({ items: [other] });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.bath).toBe(2);
+    expect(c.shift?.id).toBe('there');
+    expect(c.order?.id).toBe('incoming');
+  });
+  it('refreshes on tab return even with unsaved buyer input and removes a transferred card', async () => {
+    const f = await screen();
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.name = 'Тест';
+    c.dirty = true;
+    c.order = accepted as unknown as Order;
+    document.dispatchEvent(new Event('visibilitychange'));
+    http.expectOne(inbox).flush({ items: [assigned] });
+    refreshOwn();
+    await f.whenStable();
+    http.expectOne(base + 'cashier/holds/incoming').flush({}, { status: 404, statusText: 'Not Found' });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    expect(c.order).toBeUndefined();
+    expect(c.incoming).toHaveLength(1);
+    expect(c.name).toBe('Тест');
+  });
+  it('drops the old hold and the pending create receipt on hold_transferred', async () => {
+    const f = await screen();
+    const c = f.componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.order = accepted as unknown as Order;
+    c.submit('cashier/holds', { hold_minutes: 10 });
+    const url = base + 'cashier/holds';
+    http.expectOne(url).error(new ProgressEvent('offline'));
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.retry();
+    http.expectOne(url).flush({ error: { code: 'hold_transferred' } }, { status: 409, statusText: 'Conflict' });
+    await f.whenStable();
+    http.expectOne(inbox).flush({ items: [] });
+    http.expectOne(url + '?limit=100&offset=0').flush({ items: [] });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.retry();
+    expect(c.pending).toBeUndefined();
+    expect(c.order).toBeUndefined();
+    expect(c.error()).toContain('другому кассиру');
+    http.expectNone(url);
+  });
   it('prices children only with a child tariff and counts every guest towards capacity', async () => {
     const c = (await screen()).componentInstance;
     c.walk = {
@@ -86,12 +261,12 @@ describe('Cashier screen', () => {
     c.walk.policy.child_kopecks = 0;
     expect(c.walkTotal).toBe(20000);
     expect(c.validGroup).toBe(true);
-    c.walk.policy.full_from_age=10;
-    c.walk.policy.child_from_age=5;
-    c.walk.policy.max_minors_per_adult=2;
+    c.walk.policy.full_from_age = 10;
+    c.walk.policy.child_from_age = 5;
+    c.walk.policy.max_minors_per_adult = 2;
     expect(c.walkTotal).toBe(10000);
     expect(c.validGroup).toBe(false);
-    c.walk.policy.max_minors_per_adult=0;
+    c.walk.policy.max_minors_per_adult = 0;
     expect(c.validGroup).toBe(true);
     c.walk.available = 3;
     expect(c.validGroup).toBe(false);

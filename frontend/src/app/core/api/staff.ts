@@ -57,7 +57,9 @@ export class Staff {
     if (write) headers['X-Idempotency-Key'] = key ?? this.retry.get(signature) ?? uuidv4();
     if (this.cooldown > Date.now())
       return throwError(() => new Error('Повторите через ' + Math.ceil((this.cooldown - Date.now()) / 1000) + ' с.'));
-    return this.http.request<T>(method, url + (params ? '?' + params : ''), { headers, body, timeout: 18000 }).pipe(
+    return this.http.request<T>(method, url + (params ? '?' + params : ''), {
+      headers, body, timeout: 18000, ...(path.startsWith('closures') ? { cache: 'no-store' as const } : {}),
+    }).pipe(
       map((res) => {
         this.retry.delete(signature);
         if (this.auth.token !== token) throw new Error('Сессия изменена');

@@ -121,6 +121,15 @@
       <button class="btn btn-ghost btn-sm" (click)="reload()">Обновить билет</button>
     </section>
     }
+  } @else if (superseded() && !ticket.isLoading() && !ownerOrder.isLoading()) {
+    <section class="invalid">
+      <strong class="invalid-title">Билет изменён или отменён</strong>
+      @if (ownerOrder.hasValue()) {
+        <p>{{ownerOrder.value().closureReason}}</p>
+        <a [routerLink]="['/my-orders', ownerOrder.value().id]">Проверить заказ и возврат</a>
+      }
+      <button class="btn btn-ghost" (click)="reload()">Обновить билет</button>
+    </section>
   } @else if (ticket.error(); as e) {
     @if (notFound(e)) {
       <section class="invalid">

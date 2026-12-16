@@ -44,4 +44,8 @@ export class GuestPassPage {
   refresh() {
     if (!document.hidden && this.hasLink()) this.pass.reload();
   }
+  @HostListener('window:storage', ['$event'])
+  changed(event: StorageEvent) {
+    if (event.key === 'sb-refund' || event.key === 'sb-ticket-reissued') this.refresh();
+  }
 }

@@ -66,6 +66,65 @@
         Сохранить
       </button>
     </section>
+    @if (operations; as ops) {
+      <section>
+        <h2>Смены и резервы · {{ original?.display_name }}</h2>
+        <div class="work-row">
+          <label
+            >Баня
+            <select [(ngModel)]="workBath">
+              <option [ngValue]="0">Все бани</option>
+              @for (b of baths; track b.id) {
+                <option [ngValue]="b.id">{{ b.name }}</option>
+              }
+            </select>
+          </label>
+          <button (click)="loadOperations()" [disabled]="busy()">Обновить смены и резервы</button>
+        </div>
+        <div class="work-grid">
+          <div class="work-list">
+            <h3>Открытые смены</h3>
+            @if (ops.shifts() === null) {
+              <p role="alert" class="work-error">Данные о сменах недоступны.</p>
+            } @else if (ops.shifts() === undefined) {
+              <p role="status">Загружаем смены…</p>
+            } @else {
+              @for (s of openShifts; track s.id) {
+                <div>
+                  <a routerLink="/admin/shifts" [queryParams]="{ bath_id: s.bath_id, shift: s.id }">
+                    {{ bathName(s.bath_id) }} · {{ dt(s.opened_at) }} · {{ s.id }}
+                  </a>
+                </div>
+              } @empty {
+                <p>Открытых смен нет.</p>
+              }
+            }
+          </div>
+          <div class="work-list">
+            <h3>Незавершённые оформления</h3>
+            @if (ops.holds() === null) {
+              <p role="alert" class="work-error">Данные о резервах недоступны.</p>
+            } @else if (ops.holds() === undefined) {
+              <p role="status">Загружаем резервы…</p>
+            } @else {
+              @for (o of holds; track o.id) {
+                <div>
+                  <a [routerLink]="['/admin/orders', o.id]">
+                    {{ bathName(o.quote.bath_id) }} · {{ o.quote.department_name }} · {{ money(o.amount_kopecks) }}
+                    @if (o.expires_at) {
+                      · до {{ dt(o.expires_at) }}
+                    }
+                    · {{ o.id }}
+                  </a>
+                </div>
+              } @empty {
+                <p>Незавершённых оформлений нет.</p>
+              }
+            }
+          </div>
+        </div>
+      </section>
+    }
   }
   <div class="work-list">
     @for (e of rows; track e.id) {

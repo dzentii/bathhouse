@@ -1,5 +1,6 @@
 <app-site-header [activeBanya]="banyaId()" />
 <main class="container page">
+  <closure-notices [bath]="banyaId()" [department]="departmentId()" />
   @if (data.error(); as e) {
     <app-load-error [message]="msg(e)" (retry)="data.reload()" />
   }

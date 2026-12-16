@@ -24,6 +24,7 @@ export const sections: [string, string, Role[]][] = [
   ['orders', 'Заказы', main],
   ['cashier', 'Касса', sell],
   ['shifts', 'Смены', [...sell, 'accountant']],
+  ['closures', 'Аварийные закрытия', sell],
   ['visits', 'Посещения', [...manage, 'cashier', 'controller']],
   ['baths', 'Бани', [...manage, 'cashier', 'accountant']],
   ['departments', 'Отделения', manage],
@@ -42,7 +43,7 @@ export function allowed(role: Role, path: string, all: boolean) {
   return !!sections.find(([key]) => key === path.split('/')[0])?.[2].includes(role);
 }
 const KEY = 'sb-admin-session';
-type Session = { token: string; name: string; profile?: Profile };
+type Session = { token: string; name: string; csrf?: string; profile?: Profile };
 @Injectable({ providedIn: 'root' })
 export class AdminAuth {
   readonly ended = new Subject<void>();
@@ -76,7 +77,7 @@ export class AdminAuth {
   private restore(): Session | null {
     try {
       const t = JSON.parse(sessionStorage.getItem(KEY) || 'null');
-      return t?.token ? { token: t.token, name: t.name } : null;
+      return t?.token ? { token: t.token, name: t.name, csrf: t.csrf } : null;
     } catch {
       return null;
     }
@@ -87,7 +88,7 @@ export class AdminAuth {
   private save(s: Session) {
     this.session.set(s);
     try {
-      sessionStorage.setItem(KEY, JSON.stringify({ name: s.name, token: s.token }));
+      sessionStorage.setItem(KEY, JSON.stringify({ name: s.name, token: s.token, csrf: s.csrf }));
     } catch {}
   }
   login(login: string, password: string) {
@@ -121,7 +122,7 @@ export class AdminAuth {
             this.expired();
             return false;
           }
-          this.save({ token, name: e.display_name || e.username, profile });
+          this.save({ token, name: e.display_name || e.username, profile, csrf: this.session()?.csrf });
           return true;
         }),
       );
@@ -174,12 +175,18 @@ export const retryReadInterceptor: HttpInterceptorFn = (req, next) => {
   );
 };
 export const staffInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(environment.apiBaseUrl + '/admin/') || !req.headers.has('Authorization')) return next(req);
+  if (!req.url.startsWith(environment.apiBaseUrl + '/admin/') ||
+      req.url === environment.apiBaseUrl + '/admin/sessions') return next(req);
   const auth = inject(AdminAuth),
     token = req.headers.get('Authorization');
   // The profile fetched during login already uses the new token. Clearing the previous
   // session must only cancel requests that belong to that previous session.
-  if (token !== 'Bearer ' + auth.token) return next(req);
+  if (token && token !== 'Bearer ' + auth.token) return next(req);
+  const csrf = auth.session()?.csrf;
+  if (csrf && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    req = req.clone({ setHeaders: { 'X-CSRF-Token': csrf } });
+  }
+  if (!token) return next(req);
   return next(req).pipe(
     takeUntil(auth.ended),
     catchError((e: HttpErrorResponse) => {

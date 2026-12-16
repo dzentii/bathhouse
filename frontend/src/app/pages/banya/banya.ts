@@ -10,12 +10,13 @@ import { SiteFooter } from '../../shared/site-footer';
 import { Icon } from '../../shared/icon';
 import { LoadError } from '../../shared/load-error';
 import { MoneyPipe } from '../../shared/money.pipe';
+import { ClosureNotices } from '../../shared/closure-notices';
 
 interface Group { id: string; mode: VisitMode; title: string; text: string; items: Department[] }
 
 @Component({
   selector: 'app-banya',
-  imports: [RouterLink, SiteHeader, SiteFooter, Icon, LoadError, MoneyPipe],
+  imports: [RouterLink, SiteHeader, SiteFooter, Icon, LoadError, MoneyPipe, ClosureNotices],
   templateUrl: './banya.html',
   styleUrl: './banya.scss',
 })

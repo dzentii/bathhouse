@@ -58,8 +58,15 @@ export class TicketPage {
   readonly ticket = rxResource({ params: () => this.token(), stream: ({ params }) => this.api.getTicket(params) });
   /** PDF формирует сервер; ссылка содержит секретный токен — открываем, не логируем. */
   readonly orderId = history.state?.orderId as string | undefined;
+  readonly superseded = computed(() => {
+    if (!this.ticket.hasValue() || !this.ownerOrder.hasValue()) return false;
+    const ticket = this.ticket.value(), order = this.ownerOrder.value();
+    return ticket.id !== order.id || order.status !== 'confirmed' || order.fullyReturned ||
+      order.ticketToken !== this.token() || order.returnedSeats?.some((i) => !ticket.returnedSeats?.includes(i));
+  });
   readonly current = computed(() =>
-    this.ticket.hasValue() && !this.ticket.isLoading() ? this.ticket.value() : undefined,
+    this.ticket.hasValue() && !this.ticket.isLoading() && !this.ownerOrder.isLoading() && !this.superseded()
+      ? this.ticket.value() : undefined,
   );
   readonly passes = computed(() => this.current()?.seatPasses ?? []);
   readonly index = linkedSignal(() => {
@@ -95,6 +102,9 @@ export class TicketPage {
   }
   @HostListener('document:visibilitychange') refresh() {
     if (!document.hidden) this.reload();
+  }
+  @HostListener('window:pageshow', ['$event']) restored(event: PageTransitionEvent) {
+    if (event.persisted) this.refresh();
   }
   reload() {
     this.copied.set(false);

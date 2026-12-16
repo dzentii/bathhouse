@@ -1,4 +1,5 @@
-import {DestroyRef,HostListener, Component, computed, effect, inject, input, linkedSignal, signal, untracked } from '@angular/core';
+import {DestroyRef,HostListener, Component, computed, effect, inject, input, linkedSignal, signal, untracked, viewChild } from '@angular/core';
+import { ClosureNotices } from '../../shared/closure-notices';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
@@ -19,11 +20,12 @@ const DATE_LABELS: Record<DateStatus, string> = {
 
 @Component({
   selector: 'app-sauna',
-  imports: [RouterLink, SiteHeader, Notice, LoadError, MoneyPipe],
+  imports: [RouterLink, SiteHeader, Notice, LoadError, MoneyPipe, ClosureNotices],
   templateUrl: './sauna.html',
   styleUrl: './sauna.scss',
 })
 export class SaunaPage {
+  private readonly notices = viewChild(ClosureNotices);
   private api = inject(BookingApi);
   private store = inject(CheckoutStore);
   private router = inject(Router);
@@ -119,10 +121,24 @@ export class SaunaPage {
       this.api.clearCache();
       this.dept.reload();
       this.dates.reload();
+      this.day.reload();
     }
   }
 
   constructor() {
+    let lastConflict = '';
+    effect(() => {
+      const error = this.quote.error();
+      if (!error || asApiError(error).conflictKind !== 'resource') return;
+      const key = JSON.stringify(this.selection());
+      this.flash.set(asApiError(error).message);
+      if (key === lastConflict) return;
+      lastConflict = key;
+      untracked(() => {
+        this.notices()?.reload();
+        this.refresh();
+      });
+    });
     inject(DestroyRef).onDestroy(atMidnightEkb(() => this.refresh()));
     effect(() => {
       const guests = this.previous() ? this.draft?.guests : undefined;

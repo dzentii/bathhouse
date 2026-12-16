@@ -37,7 +37,7 @@ const sales = [
   { test_tender: 'card', kind: 'ticket', amount_kopecks: 20000 },
   { test_tender: 'card', kind: 'overtime', amount_kopecks: 755 },
   { test_tender: 'cash', kind: 'refund', amount_kopecks: -5000 },
-] as ShiftSale[];
+].map((row, i) => ({ ...row, order_id: String(i), confirmed_at: shift.opened_at })) as ShiftSale[];
 
 async function screen(role = 'cashier') {
   const api = {
@@ -60,6 +60,18 @@ async function screen(role = 'cashier') {
 
 describe('Cash shift reconciliation', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('requires an explicit count and comment for an owner closing another employee’s shift', async () => {
+    const { p, api } = await screen('owner');
+    api.get.mockResolvedValueOnce(shift);
+    p.open(shift);
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(p.actual).toBeNull();
+    expect(p.canClose(shift)).toBe(true);
+    p.actual = shift.expected_kopecks / 100;
+    expect(p.validClose(shift)).toBe(false);
+    p.comment = 'После блокировки';
+    expect(p.validClose(shift)).toBe(true);
+  });
   it('verifies signed journal entries against gross amounts and net totals by tender', () => {
     expect(verifySales(sales, shift)).toBe(true);
     expect(verifySales(sales, { ...shift, card_ticket_kopecks: 20755, card_overtime_kopecks: 0 })).toBe(false);

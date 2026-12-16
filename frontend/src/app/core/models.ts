@@ -174,6 +174,12 @@ export interface OrderView {
   id: string;
   version?: number;
   bookingSource?: 'web' | 'cashier' | StaffBookingChannel;
+  staffActorId?: string;
+  handoffShiftId?: string;
+  closureReason?: string;
+  closureDue?: number;
+  shiftId?: string;
+  testTender?: 'cash' | 'card';
   status: OrderStatus;
   banya: Banya;
   department: Department;

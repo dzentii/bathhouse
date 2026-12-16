@@ -111,6 +111,12 @@ export const routes: Routes = [
         title: 'Касса · админка',
       },
       {
+        path: 'closures',
+        canDeactivate: [checkChanges],
+        loadComponent: () => import('./admin/emergency').then((m) => m.Page),
+        title: 'Аварийные закрытия · админка',
+      },
+      {
         path: 'shifts',
         canDeactivate: [checkChanges],
         loadComponent: () => import('./admin/shifts').then((m) => m.Page),

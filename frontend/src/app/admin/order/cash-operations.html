@@ -1,0 +1,112 @@
+<work-status [page]="this" />
+@if (pending && !busy()) {
+  <section>
+    <p>Результат операции неизвестен. Проверьте его повтором исходного запроса.</p>
+    <button [disabled]="blocked" (click)="retry()">Повторить исходный запрос</button>
+  </section>
+} @else if (order.status === 'held') {
+  <section>
+    <h2>Передача кассового резерва</h2>
+    @if (remaining) {
+      <p>Ответственный · {{ order.staffActorId || 'не указан' }}</p>
+      <strong>Осталось {{ remaining }} с · {{ money(order.quote.total) }}</strong>
+      @if (order.handoffShiftId) {
+        <p class="work-note">
+          Ожидает принятия
+          @if (target; as s) { · {{ s.actor_name || s.actor_id }} · открыта {{ dt(s.opened_at) }} }
+          · смена {{ order.handoffShiftId }}
+        </p>
+        @if (targets && !target) {
+          <p>Смены нет среди открытых. Отзовите передачу перед выбором другой смены.</p>
+        }
+        <p>До принятия действующий кассир может завершить продажу или освободить места.</p>
+      } @else if (!order.staffActorId) {
+        <p>Не удалось определить ответственного. Обновите заказ.</p>
+      } @else if (targets?.length) {
+        <label
+          >Смена получателя
+          <select [(ngModel)]="selected" [disabled]="disabled">
+            <option value="">Выберите открытую смену</option>
+            @for (s of targets; track s.id) {
+              <option [value]="s.id">{{ s.actor_name || s.actor_id }} · {{ dt(s.opened_at) }} · {{ s.id }}</option>
+            }
+          </select>
+        </label>
+        @if (target; as s) {
+          <small>{{ s.actor_name || s.actor_id }} · открыта {{ dt(s.opened_at) }} · {{ s.id }}</small>
+        }
+      } @else if (targets) {
+        <p>В этой бане нет открытых смен других сотрудников.</p>
+      }
+      <p>
+        Получатель должен войти в систему и принять резерв до истечения срока. Открытая смена не гарантирует доступ.
+        Цена и срок резерва сохраняются.
+      </p>
+    } @else {
+      <p>Срок резерва истёк. Передача недоступна.</p>
+    }
+  </section>
+} @else if (order.status === 'confirmed' && order.testTender) {
+  <section>
+    <h2>Кассовая продажа билета</h2>
+    <p>{{ money(order.quote.total) }} · {{ names[order.testTender] }}</p>
+    @if (order.shiftId) {
+      <a routerLink="/admin/shifts" [queryParams]="{ bath_id: order.banya.id, shift: order.shiftId }">
+        Журнал смены · {{ order.shiftId }}
+      </a>
+    }
+    @if (shift; as s) {
+      <p>
+        {{ s.closed_at ? 'Смена закрыта' : 'Смена открыта' }} · операций {{ s.count }} · наличные
+        {{ shiftMoney(s.cash_kopecks) }} · карта {{ shiftMoney(s.card_kopecks) }} · в кассе
+        {{ shiftMoney(s.expected_kopecks) }}
+      </p>
+    }
+    @if (journal) {
+      <p>{{ journal }}</p>
+    }
+    @if (canCorrect && !correction) {
+      <button (click)="prepareCorrection()" [disabled]="disabled">Исправить способ расчёта</button>
+    }
+  </section>
+}
+@if (loadError) {
+  <p role="alert" class="work-error">Данные о сменах недоступны.</p>
+}
+@if (!pending && (correction || (remaining && order.staffActorId && (order.handoffShiftId || targets?.length)))) {
+  <section>
+    @if (correction; as c) {
+      <h3>Исправить способ расчёта</h3>
+      <strong
+        >{{ money(c.expected_amount_kopecks) }} · {{ names[order.testTender!] }} → {{ names[c.test_tender] }}</strong
+      >
+      <p>Исправление изменит учёт в смене и способ будущего возврата. Билет останется действительным.</p>
+    }
+    <label
+      >Причина {{ correction ? 'исправления' : order.handoffShiftId ? 'отзыва' : 'передачи' }}
+      <textarea rows="2" required [(ngModel)]="reason" [disabled]="disabled"></textarea>
+      <small [class.work-error]="reason && !validReason"
+        >От 3 до 500 символов в одну строку. Не указывайте ФИО, контакты и другие персональные данные.</small
+      >
+    </label>
+    <div class="work-row">
+      @if (correction) {
+        <button class="primary" [disabled]="disabled || !validReason" (click)="correct()">
+          Подтвердить исправление
+        </button>
+        <button [disabled]="disabled" (click)="resetForm()">Отмена</button>
+      } @else {
+        <button
+          class="primary"
+          [disabled]="disabled || !validReason || (!order.handoffShiftId && !target)"
+          (click)="handoff()"
+        >
+          {{ order.handoffShiftId ? 'Отозвать передачу' : 'Предложить передачу' }}
+        </button>
+      }
+    </div>
+  </section>
+}
+@if (!pending && (order.status === 'held' || loadError)) {
+  <button [disabled]="disabled" (click)="reloadOrder()">Обновить заказ и смены</button>
+}

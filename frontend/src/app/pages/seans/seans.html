@@ -11,6 +11,8 @@
 
   @if (flash(); as f) { <app-notice class="mt-24" kind="error" title="Выбор нужно изменить">{{ f }}</app-notice> }
 
+  <closure-notices [bath]="banyaId()" [department]="departmentId()" [start]="visit()?.[0]" [end]="visit()?.[1]"
+    [resources]="avail.hasValue() ? avail.value().scheme.plan?.layout?.resources : undefined" (changed)="refresh()" />
   <section aria-label="Дата" class="block">
     <span class="label-caps">Дата · продажа на {{ policy()?.advanceDays ?? 7 }} дн. вперёд</span>
     @if (dates.error()) { <app-load-error (retry)="dates.reload()" /> }

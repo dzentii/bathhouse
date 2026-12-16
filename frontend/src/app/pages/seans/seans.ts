@@ -1,6 +1,7 @@
 import {agePolicy, groupError, policyText} from '../../core/family';
 import {SeatMap} from '../../shared/seat-map';
-import {DestroyRef, HostListener, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import {DestroyRef, HostListener, Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { ClosureNotices } from '../../shared/closure-notices';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { of } from 'rxjs';
@@ -15,11 +16,13 @@ import { MoneyPipe } from '../../shared/money.pipe';
 
 @Component({
   selector: 'app-seans',
-  imports: [SeatMap, RouterLink, SiteHeader, Notice, LoadError, MoneyPipe],
+  imports: [SeatMap, RouterLink, SiteHeader, Notice, LoadError, MoneyPipe, ClosureNotices],
   templateUrl: './seans.html',
   styleUrl: './seans.scss',
 })
 export class SeansPage {
+  private readonly notices = viewChild(ClosureNotices);
+  readonly visit = computed(() => this.sessionId()?.split('|'));
   private api = inject(BookingApi);
   private store = inject(CheckoutStore);
   private router = inject(Router);
@@ -146,7 +149,10 @@ export class SeansPage {
       this.flash.set(asApiError(err).message);
       if (key !== lastConflict) {
         lastConflict = key;
-        untracked(() => this.refresh());
+        untracked(() => {
+          this.notices()?.reload();
+          this.refresh();
+        });
       }
     });
     // Восстанавливаем прежний выбор этого отделения (например, после «Изменить выбор»).

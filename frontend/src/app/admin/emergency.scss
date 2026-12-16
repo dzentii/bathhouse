@@ -1,0 +1,33 @@
+fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.target {
+  background: var(--surface-hover);
+  padding-inline: 12px;
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 12px;
+}
+.totals span {
+  display: grid;
+  gap: 6px;
+  background: var(--bg);
+  padding: 12px;
+}
+.impacts {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+details p,
+details label {
+  margin-bottom: 12px;
+}

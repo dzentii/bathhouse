@@ -14,6 +14,9 @@ import {
  * Ошибки приходят как ApiError (см. models.ts) через throwError.
  */
 export abstract class BookingApi {
+  getClosures(bathId: string, departmentId?: string): Observable<import('./contract').ClosurePublic[]> {
+    return of([]);
+  }
   shareGuestPass(orderId: string, seatIndex: number, orderToken: string): Observable<string> {
     return throwError(() => new Error('В деморежиме нет гостевых пропусков.'));
   }
@@ -88,7 +91,7 @@ export abstract class BookingApi {
   abstract myOrders(token: string): Observable<OrderView[]>;
 
   // Администратор
-  abstract adminLogin(login: string, password: string): Observable<{ token: string; name: string }>;
+  abstract adminLogin(login: string, password: string): Observable<{ token: string; name: string; csrf?: string }>;
   abstract adminLogout(token: string): Observable<void>;
   abstract adminBanyas(token: string, offset: number): Observable<{ items: AdminBanya[]; hasNext: boolean }>;
   abstract adminBanya(token: string, id: string): Observable<AdminBanya>;

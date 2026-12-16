@@ -13,6 +13,8 @@
   @if (dept.error(); as e) { <app-load-error class="mt-16" [message]="msg(e)" (retry)="dept.reload()" /> }
   @if (flash(); as f) { <app-notice class="mt-24" kind="error" title="Выбор нужно изменить">{{ f }}</app-notice> }
 
+  <closure-notices [bath]="banyaId()" [department]="departmentId()" [start]="selectedInterval()?.startsAt"
+    [end]="selectedInterval()?.endsAt" (changed)="refresh()" />
   <div class="split mt-32">
     <div class="main">
       <section class="card section">
