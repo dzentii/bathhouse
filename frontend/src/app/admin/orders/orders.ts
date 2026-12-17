@@ -1,5 +1,5 @@
 import { ActivatedRoute } from '@angular/router';
-import { issues } from '../operations';
+import { issues, issueKeys } from '../order-issues';
 import { OrderSearch } from '../../core/api/extended';
 import { compact } from '../../core/api/staff';
 import { HostListener, Component, computed, inject, signal } from '@angular/core';
@@ -39,7 +39,7 @@ export class AdminOrdersPage {
   private params = inject(ActivatedRoute).snapshot.queryParams;
   readonly demo = this.api.isDemo;
   readonly issueLabels = issues;
-  readonly issueKeys = Object.keys(issues) as (keyof typeof issues)[];
+  readonly issueKeys = issueKeys;
   readonly advanced = signal<OrderSearch>({ issue: this.issueKeys.find((k) => k === this.params['issue']) });
   extra: OrderSearch = {};
   filter(issue?: OrderSearch['issue']) {

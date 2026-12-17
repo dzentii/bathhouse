@@ -1,8 +1,9 @@
 <div class="work">
   <h1 class="admin-h1">Сводка по баням</h1>
-  <work-scope [p]="this" [all]="true" [departments]="false" (changed)="refresh()" /><button (click)="refresh()">
-    Обновить
-  </button>
+  <div class="work-row">
+    <work-scope [p]="this" [all]="true" [departments]="false" (changed)="refresh()" />
+    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
+  </div>
   <work-status [page]="this" />
   @for (r of rows; track r.bath_id) {
     <section>
@@ -12,6 +13,19 @@
         {{ r.inside_guests ?? '—' }} · превышений {{ r.overdue }} · билетов без входа
         {{ r.awaiting_entry }}
       </p>
+      <div class="balances">
+        <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: 'balance_due' }">
+          {{ labels.balance_due }} <strong>{{ r.balance_due ?? '—' }}</strong>
+        </a>
+        @if (r.balance_overdue != null) {
+          <div class="subset">
+            <span>Из них</span>
+            <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: 'balance_overdue' }">
+              {{ labels.balance_overdue }} <strong>{{ r.balance_overdue }}</strong>
+            </a>
+          </div>
+        }
+      </div>
       <div class="work-row">
         @for (k of keys; track k) {
           <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: k }"
@@ -25,6 +39,8 @@
       </div>
     </section>
   } @empty {
-    Нет данных
+    @if (!busy() && !error() && baths.length) {
+      <p>Нет данных</p>
+    }
   }
 </div>

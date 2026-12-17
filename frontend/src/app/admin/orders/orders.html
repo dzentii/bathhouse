@@ -4,7 +4,9 @@
 <p>Контакты покупателя и действующий билет доступны в карточке заказа.</p>
 <div class="work-row"><a routerLink="/admin/cashier" [queryParams]="{link:1,bath_id:banyaId(),department_id:departmentId()}">Новый заказ по ссылке</a>
 @for(k of issueKeys;track k){<button [attr.aria-pressed]="advanced().issue===k" (click)="filter(advanced().issue===k?undefined:k)">{{issueLabels[k]}}</button>}</div>
-@if(advanced().issue){<p>Проверьте карточку и историю заказа перед действием.</p>}
+@if(advanced().issue==='balance_overdue'){
+  <p>Посещение уже должно было начаться. Аванс сохранён, билет не выдан. Откройте заказ для проверки.</p>
+} @else if(advanced().issue){<p>Проверьте карточку и историю заказа перед действием.</p>}
 <div class="work-row">
 <label>Номер с билета<input [(ngModel)]="extra.ticket_id"></label>
 <label>ID места<input [(ngModel)]="extra.resource_id"></label>

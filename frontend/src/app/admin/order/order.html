@@ -49,6 +49,7 @@
         <dt>Зафиксировано</dt><dd class="strong">{{ o.quote.total | money }} (полная)</dd>
         @if(o.paidAmount!=null){<dt>Принято до возвратов</dt><dd>{{o.paidAmount|money}}</dd>}
         @if(o.depositPaid){<dt>Аванс</dt><dd>{{o.depositPaid|money}}</dd>}
+        @if(o.balanceDue && !o.fullyReturned){<dt>Остаток к оплате</dt><dd>{{o.balanceDue|money}}</dd>}
         @if(o.balancePaidAt){<dt>Доплата</dt><dd>{{time(o.balancePaidAt)}}</dd>}
         <dt>Тестовая оплата</dt>
         <dd>

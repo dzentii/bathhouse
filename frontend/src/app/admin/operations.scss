@@ -1,0 +1,26 @@
+.balances {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--surface-hover);
+}
+.balances a {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--green-dark);
+  text-underline-offset: 3px;
+}
+.balances strong {
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+}
+.subset {
+  border-left: 2px solid var(--line-strong);
+  padding-left: 14px;
+}
+.subset span {
+  font-size: 14px;
+  color: var(--text-2);
+}

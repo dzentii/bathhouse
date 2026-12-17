@@ -1,32 +1,54 @@
-import { Component } from '@angular/core';
+import { Component, HostListener } from '@angular/core';
 import { controls, Workspace } from './workspace';
-import { OperationCounts } from '../core/api/contract';
-export const issues = {
-  balance_due: 'Есть остаток к оплате',
-  refund_overdue: 'Возврат без сверки от 10 минут',
-  expired_hold: 'Просроченный резерв',
-  allocation_mismatch: 'Расхождение мест',
-  payment_mismatch: 'Расхождение оплаты',
-  cancellation_requested: 'Заявка на отмену',
-};
-@Component({ imports: controls, templateUrl: './operations.html' })
+import type { OperationCounts, OperationsSummary } from '../core/api/contract';
+import { StaffError } from '../core/api/staff';
+import { hasBathAccess } from '../core/staff-access';
+import { issueKeys, issues } from './order-issues';
+
+@Component({ imports: controls, templateUrl: './operations.html', styleUrl: './operations.scss' })
 export class Page extends Workspace {
   rows: OperationCounts[] = [];
-  labels = issues;
-  keys = Object.keys(issues) as (keyof typeof issues)[];
+  readonly labels = issues;
+  readonly keys = issueKeys.filter((k) => k !== 'balance_due' && k !== 'balance_overdue');
+
   constructor() {
     super();
-    this.run(async () => {
-      await this.initScope(true);
-      await this.fetch();
-    });
+    this.refresh();
   }
-  async fetch() {
-    this.rows = (
-      await this.api.get<{ items: Page['rows'] }>('operations', { bath_id: this.bath || undefined })
-    ).items;
+
+  // The summary is scoped to a bath and needs no department catalogue.
+  override async loadDeps() {}
+
+  @HostListener('window:focus')
+  onFocus() {
+    if (!document.hidden) this.refresh();
   }
+
   override refresh() {
-    this.run(() => this.fetch());
+    return this.run(async () => {
+      this.rows = [];
+      try {
+        if (!this.scopeReady) await this.initScope(true);
+        const bath = this.bath;
+        if (!this.baths.length) return;
+        const result = await this.api.get<OperationsSummary>('operations', { bath_id: bath || undefined });
+        const employee = this.auth.employee();
+        if (!employee || this.life.destroyed) return;
+        this.rows = result.items.filter(
+          (r) => (!bath || bath === r.bath_id) && hasBathAccess(employee, r.bath_id),
+        );
+      } catch (e) {
+        if (e instanceof StaffError) {
+          if (e.status === 503)
+            throw new Error('Сводка не обновилась. Сервис временно недоступен. Повторите позже.');
+          if ([401, 403, 404].includes(e.status)) {
+            this.scopeReady = false;
+            this.baths = [];
+            throw new Error('Нет доступа к сводке. Проверьте права на выбранную баню.');
+          }
+        }
+        throw e;
+      }
+    });
   }
 }

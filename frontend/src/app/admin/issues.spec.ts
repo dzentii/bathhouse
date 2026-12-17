@@ -49,6 +49,43 @@ describe('Staff diagnostics', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([true, false])(
+    'keeps only the overdue balance for one order across pages (overdue first %s)',
+    async (overdueFirst) => {
+      const due = { ...row, code: 'balance_due', action: 'review' } as const;
+      const overdue = { ...row, code: 'balance_overdue', action: 'review' } as const;
+      const other = { ...due, order_id: 'other' };
+      const { p, el, api, idle } = await screen(
+        { ...empty, items: [overdueFirst ? overdue : due, row, other], next_after_id: 'next' },
+        { ...empty, items: [overdueFirst ? due : overdue] },
+      );
+      expect(p.rows).toEqual([overdue, row, other]);
+      const card = el.querySelector('article')!;
+      expect(card.textContent).toContain('Только просмотр');
+      expect(card.querySelector('a[href="/admin/orders/test-order"]')).not.toBeNull();
+      expect(card.querySelector('button')).toBeNull();
+      api.get.mockResolvedValueOnce({ ...empty, items: [due] });
+      p.refresh();
+      await idle();
+      expect(p.rows).toEqual([due]);
+      expect(el.textContent).not.toContain('balance_overdue');
+      expect(api.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not expose previous findings when the next page is forbidden', async () => {
+    const { p, api, el, idle } = await screen(first);
+    api.get
+      .mockResolvedValueOnce({ ...first, next_after_id: 'next' })
+      .mockRejectedValueOnce(new StaffError(403, '', 'Нет доступа', false));
+    p.refresh();
+    await idle();
+    expect(p.rows).toEqual([]);
+    expect(el.querySelector('article')).toBeNull();
+    expect(el.textContent).not.toContain('Проблем нет');
+    expect(p.next).toBeUndefined();
+  });
+
   it('follows empty pages, accumulates scanned objects and remembers a partial payment check', async () => {
     const { p, api, el, idle } = await screen(
       { ...empty, complete: false, scanned: 50, next_after_id: 'cursor' },

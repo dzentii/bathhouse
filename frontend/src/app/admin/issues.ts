@@ -9,6 +9,7 @@ import type {
 import { StaffError } from '../core/api/staff';
 import { uuidv4 } from '../core/format';
 import { controls, dirtyGuard, Workspace } from './workspace';
+import { issues } from './order-issues';
 
 type Scope = 'orders' | 'shifts' | 'catalog';
 type Issue = IntegrityIssues['items'][number];
@@ -40,7 +41,7 @@ const titles: Record<Issue['code'], string> = {
   refund_overdue: 'Возврат требует повторной сверки',
   resource_missing: 'Ресурс заказа отсутствует в схеме',
   balance_due: 'Остаток к оплате',
-  balance_overdue: 'Срок доплаты истёк',
+  balance_overdue: issues.balance_overdue,
   ticket_missing: 'В заказе отсутствует билет',
   ticket_mismatch: 'Данные билета расходятся',
   invalid_active_visit: 'Открытый проход не соответствует заказу',
@@ -71,6 +72,7 @@ export class Page extends Workspace {
   scope: Scope = 'orders';
   orderId = String(this.params['order_id'] || '');
   rows: Issue[] = [];
+  private readonly balanceIndex = new Map<string, number>();
   scanned = 0;
   incomplete = false;
   finished = false;
@@ -146,6 +148,7 @@ export class Page extends Workspace {
   private clear() {
     this.cancel();
     this.rows = [];
+    this.balanceIndex.clear();
     this.shown = limit;
     this.scanned = 0;
     this.incomplete = this.finished = false;
@@ -161,6 +164,25 @@ export class Page extends Workspace {
     if (this.next && !this.selected) this.run(() => this.scan());
   }
 
+  private append(row: Issue) {
+    if (row.code !== 'balance_due' && row.code !== 'balance_overdue') {
+      this.rows.push(row);
+      return;
+    }
+
+    // Both findings describe the same balance. Keep its position across cursor pages.
+    const balance: Issue = { ...row, action: 'review' };
+    if (row.order_id) {
+      const index = this.balanceIndex.get(row.order_id);
+      if (index !== undefined) {
+        if (row.code === 'balance_overdue') this.rows[index] = balance;
+        return;
+      }
+      this.balanceIndex.set(row.order_id, this.rows.length);
+    }
+    this.rows.push(balance);
+  }
+
   private async scan() {
     this.checking = true;
     this.stop = false;
@@ -169,7 +191,7 @@ export class Page extends Workspace {
         const page = await this.api.get<IntegrityIssues>(endpoint, this.query(this.next));
         if (this.life.destroyed) return;
         this.scanned += page.scanned;
-        this.rows.push(...page.items);
+        for (const item of page.items) this.append(item);
         this.incomplete ||= !page.complete;
         const cursor = this.scope === 'catalog' || this.orderId.trim() ? undefined : page.next_after_id;
         if (cursor && cursor === this.next) {
@@ -181,7 +203,7 @@ export class Page extends Workspace {
       } while (this.next && !this.stop);
       this.finished = !this.next;
     } catch (e) {
-      if (e instanceof StaffError && e.status === 404) this.clear();
+      if (e instanceof StaffError && [401, 403, 404].includes(e.status)) this.clear();
       throw e;
     } finally {
       this.checking = false;
@@ -295,7 +317,7 @@ export class Page extends Workspace {
       await this.reload(row);
     } catch (e) {
       if (!(e instanceof StaffError)) throw e;
-      if (e.status === 404) {
+      if ([401, 403, 404].includes(e.status)) {
         this.clear();
         throw new Error('Объект больше недоступен. Повторите проверку.');
       }
