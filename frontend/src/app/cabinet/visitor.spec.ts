@@ -1,0 +1,168 @@
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { VisitorAction, VisitorApi, passwordValid } from './visitor-api';
+import { VisitorCode } from './code';
+import { CheckoutStore } from '../core/checkout.store';
+import { HistoryPage } from './history';
+
+describe('Visitor cabinet', () => {
+  let http: HttpTestingController;
+  let api: VisitorApi;
+  const phone = '+79990000001';
+  const id = '7d1e0759-866e-43df-ae12-b3a31931a953';
+  const session = { id, token: 'visitor-only', recovery_key: 'backup-only' };
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), VisitorAction],
+    });
+    http = TestBed.inject(HttpTestingController);
+    api = TestBed.inject(VisitorApi);
+  });
+  afterEach(() => {
+    api.state.clear();
+    vi.useRealTimers();
+    http.verify();
+  });
+
+  it('counts password bytes in UTF-8', () => {
+    expect(passwordValid('я'.repeat(5))).toBe(false);
+    expect(passwordValid('я'.repeat(6))).toBe(true);
+    expect(passwordValid('я'.repeat(36))).toBe(true);
+    expect(passwordValid('я'.repeat(37))).toBe(false);
+  });
+
+  it('keeps secrets out of persistent storage and drops checkout state on a remote logout', () => {
+    const store = TestBed.inject(CheckoutStore);
+    api.state.start(session, phone);
+    store.saveAccess('guest', 'guest-only');
+    store.useVisitor(id);
+    expect(store.access(id)).toBe(session.token);
+    expect(store.guestAccess(id)).toBeNull();
+    expect(store.access('guest')).toBe('guest-only');
+    expect(JSON.stringify(localStorage)).not.toMatch(/guest-only|visitor-only|backup-only/);
+    expect(JSON.stringify(sessionStorage)).not.toContain('backup-only');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'sb-visitor-changed', newValue: 'changed' }));
+    expect(api.state.token).toBe('');
+    expect(store.access(id)).toBeNull();
+    expect(store.access('guest')).toBeNull();
+  });
+
+  it('replays a lost request with its frozen body, key and bearer, expiring after three minutes', async () => {
+    vi.useFakeTimers();
+    api.state.start(session, phone);
+    const action = TestBed.inject(VisitorAction);
+    const body = { name: 'Мария' };
+    const path = '/api/v1/visitor/profile';
+    const sent = action.send('visitor/profile', body, vi.fn());
+    const req = http.expectOne(path);
+    expect(req.request.headers.get('Authorization')).toBe('Bearer visitor-only');
+    const key = req.request.headers.get('X-Idempotency-Key');
+    expect(key).toMatch(/^[a-f\d]{8}-(?:[a-f\d]{4}-)4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/);
+    req.error(new ProgressEvent('error'));
+    await sent;
+    body.name = 'Другое имя';
+    const retry = action.pending()!();
+    const replay = http.expectOne(path);
+    expect(replay.request.headers.get('X-Idempotency-Key')).toBe(key);
+    expect(replay.request.headers.get('Authorization')).toBe('Bearer visitor-only');
+    expect(replay.request.body).toEqual({ name: 'Мария' });
+    replay.flush({}, { status: 503, statusText: 'Unavailable', headers: { 'Retry-After': '4' } });
+    await retry;
+    expect(action.waiting()).toBe(4);
+    vi.advanceTimersByTime(180001);
+    await action.pending()!();
+    http.expectNone(path);
+    expect(action.pending()).toBeNull();
+  });
+
+  it('scopes proof to the order and purpose, preserves leading zeroes, and expires proof', async () => {
+    vi.useFakeTimers();
+    api.state.start(session, phone);
+    const f = TestBed.createComponent(VisitorCode);
+    f.componentRef.setInput('phone', phone);
+    f.componentRef.setInput('purpose', 'claim');
+    f.componentRef.setInput('orderId', id);
+    const code = f.componentInstance;
+    const sent = code.send();
+    const req = http.expectOne('/api/v1/visitor/codes');
+    expect(req.request.headers.get('Authorization')).toBe('Bearer visitor-only');
+    expect(req.request.body).toEqual({ phone, purpose: 'claim', order_id: id });
+    req.flush({ challenge_id: id });
+    await sent;
+    expect(code.wait()).toBe(60);
+    code.code = '001234';
+    const verify = code.verify();
+    const checked = http.expectOne('/api/v1/visitor/verify');
+    expect(checked.request.body).toEqual({ challenge_id: id, code: '001234' });
+    expect(checked.request.headers.has('Authorization')).toBe(false);
+    checked.flush({ proof: 'verified' });
+    await verify;
+    expect(code.proof()).toBe('verified');
+    f.componentRef.setInput('orderId', 'another');
+    expect(code.proof()).toBe('');
+    f.componentRef.setInput('orderId', id);
+    vi.advanceTimersByTime(180000);
+    expect(code.proof()).toBe('');
+    expect(code.wait()).toBe(0);
+    const resend = code.send();
+    const next = http.expectOne('/api/v1/visitor/codes');
+    expect(next.request.headers.get('X-Idempotency-Key')).not.toBe(
+      req.request.headers.get('X-Idempotency-Key'),
+    );
+    next.flush({ challenge_id: 'new' });
+    await resend;
+  });
+
+  it('distinguishes a failed proof from an expired session', async () => {
+    api.state.start(session, phone);
+    const request = api.request('visitor/phone', 'POST', {}, 'key');
+    http.expectOne('/api/v1/visitor/phone').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await Promise.resolve();
+    http
+      .expectOne('/api/v1/visitor/me')
+      .flush({
+        id,
+        name: '',
+        phone,
+        sessions: [{ id: 'active', current: true, expires_at: new Date(Date.now() + 3600000).toISOString() }],
+      });
+    await expect(request).rejects.toMatchObject({ status: 401 });
+    expect(api.state.token).toBe(session.token);
+    const expired = api.me();
+    http.expectOne('/api/v1/visitor/me').flush({}, { status: 401, statusText: 'Unauthorized' });
+    await expect(expired).rejects.toMatchObject({ status: 401 });
+    expect(api.state.current()).toBeNull();
+  });
+
+  it('resets filters to the first page and refuses actions on a stale order', async () => {
+    api.state.start(session, phone);
+    const f = TestBed.createComponent(HistoryPage);
+    const history = f.componentInstance;
+    const url = '/api/v1/cabinet/orders?limit=25&offset=0';
+    http.expectOne(url).flush({ items: [], has_more: true });
+    await f.whenStable();
+    const next = history.load(25);
+    http.expectOne(url.slice(0, -1) + '25').flush({ items: [], has_more: false });
+    await next;
+    history.department = 'room';
+    history.filter();
+    expect(history.offset).toBe(0);
+    const list = history.load();
+    const row = { order_id: id, status: 'held', version: 3, booking_source: 'web', actions: ['release'] };
+    http.expectOne(url + '&department_id=room').flush({ items: [row], has_more: false });
+    await list;
+    const action = history.act(history.page()!.items[0], 'release');
+    http
+      .expectOne('/api/v1/cabinet/orders?order_id=' + id + '&limit=1&offset=0')
+      .flush({ items: [{ ...row, version: 4, actions: [] }], has_more: false });
+    await f.whenStable();
+    http.expectOne(url + '&department_id=room').flush({ items: [], has_more: false });
+    await action;
+    http.expectNone((req) => req.method === 'POST');
+    expect(history.page()?.items).toHaveLength(0);
+  });
+});

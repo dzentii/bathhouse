@@ -28,3 +28,11 @@ export function forgetClaim(id: string) {
     sessionStorage.removeItem(prefix + id);
   } catch {}
 }
+export function clearClaims() {
+  memory.clear();
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith(prefix)) sessionStorage.removeItem(key);
+    }
+  } catch {}
+}

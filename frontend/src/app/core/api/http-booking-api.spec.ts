@@ -1,6 +1,7 @@
 import { provideRouter, Router } from '@angular/router';
 import { AdminAuth, staffInterceptor } from '../admin-auth.service';
 import { BookingApi } from './booking-api';
+import { CheckoutStore } from '../checkout.store';
 import { HttpClient, HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -122,6 +123,18 @@ describe('HttpBookingApi', () => {
     } finally {
       sessionStorage.removeItem('sb-admin-session');
     }
+  });
+
+  it('keeps the employee signed in when the recovery details are denied by Identity', async () => {
+    const auth = TestBed.inject(AdminAuth);
+    auth.session.set({ token: 'employee', name: 'Владелец' });
+    const url = '/api/v1/admin/visitor-recovery';
+    const result = firstValueFrom(TestBed.inject(HttpClient).post(url, {}, {
+      headers: { Authorization: 'Bearer employee' },
+    }));
+    http.expectOne(url).flush({ error: { code: 'visitor_denied' } }, { status: 401, statusText: 'Unauthorized' });
+    await expect(result).rejects.toHaveProperty('status', 401);
+    expect(auth.token).toBe('employee');
   });
 
   it('clears the staff session and pending receipt when a blocked cashier loses access', async () => {
@@ -693,6 +706,50 @@ describe('HttpBookingApi', () => {
     expect(req.request.body).not.toHaveProperty('guardian_seats');
     req.flush({ ...wireOrder.quote, mode: 'session', resources });
     await auto;
+  });
+
+  it('creates a visitor order without a guest credential, replaying the same request after 503', async () => {
+    const store = TestBed.inject(CheckoutStore);
+    store.visitor.start({ id: 'owner', token: 'visitor-only' }, '+79990000001');
+    const buyer = { name: 'Другой покупатель', phone: '+79990000002' };
+    const create = () => firstValueFrom(api.createHold(sauna, { adults: 2, children: [] }, buyer, 250000, 'key', store.visitor.token));
+    try {
+      const sent = create();
+      const original = http.expectOne('/api/v1/cabinet/orders');
+      original.flush({}, { status: 503, statusText: 'Unavailable' });
+      await expect(sent).rejects.toMatchObject({ code: 'network' });
+      const result = create();
+      const replay = http.expectOne('/api/v1/cabinet/orders');
+      expect(replay.request.body).toEqual(original.request.body);
+      expect(replay.request.body.buyer).toEqual(buyer);
+      expect(replay.request.headers.get('X-Idempotency-Key')).toBe('key');
+      expect(replay.request.headers.get('Authorization')).toBe('Bearer visitor-only');
+      replay.flush({ order: { ...wireOrder, id: 'owned', status: 'draft' } });
+      const hold = http.expectOne('/api/v1/orders/owned/hold');
+      expect(hold.request.headers.get('Authorization')).toBe('Bearer visitor-only');
+      hold.flush({ order: { ...wireOrder, id: 'owned', status: 'held' } });
+      await result;
+      expect(store.isVisitorOrder('owned')).toBe(true);
+      expect(store.guestAccess('owned')).toBeNull();
+      http.expectNone('/api/v1/orders');
+    } finally { store.visitor.clear(); }
+  });
+
+  it('checks payment history before replaying an interrupted visitor payment', async () => {
+    const store = TestBed.inject(CheckoutStore);
+    store.visitor.start({ id: 'me', token: 'visitor' }, '+79990000001');
+    store.useVisitor('owned');
+    const url = '/api/v1/orders/owned';
+    sessionStorage.setItem('sb-payment:owned', JSON.stringify({ key: 'saved', body: {}, previousAttemptId: 'old' }));
+    try {
+      const checked = firstValueFrom(api.checkPayment('owned', 'visitor'));
+      http.expectOne(r => r.method === 'GET' && r.url === url + '/payments')
+        .flush({ items: [{ id: 'current', status: 'pending' }] });
+      http.expectOne(url + '/payments/current').flush({ id: 'current', status: 'declined' });
+      http.expectOne(url).flush({ ...wireOrder, id: 'owned', status: 'held' });
+      expect((await checked).paymentId).toBe('current');
+      http.expectNone(r => r.method === 'POST');
+    } finally { store.visitor.clear(); }
   });
 
   it('recovers a lost payment response without extending the original reservation', async () => {

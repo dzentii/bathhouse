@@ -427,6 +427,46 @@ describe('Cashier screen', () => {
     http.expectOne(base + 'cashier/holds?limit=100&offset=0').flush({ items: [], limit: 100 });
     await f.whenStable();
   });
+  it('recovers the original walk-in receipt after reload with Catalog down and a 503 retry', async () => {
+    const path = 'walkins/info/sales';
+    const op = {
+      path, key: 'original-key', actor: 'actor', bath: 1,
+      body: { shift_id: 'mine', version: 1, guests: [{ age: 30, count: 1 }], test_tender: 'cash', expected_amount_kopecks: 10000 },
+    };
+    sessionStorage.setItem('sb-staff:operation', JSON.stringify(op));
+    const f = TestBed.createComponent(Page);
+    const page = f.componentInstance;
+    f.detectChanges();
+    http.expectOne(inbox).flush({ items: [], limit: 20 });
+    http.expectOne(base + 'baths?limit=100&offset=0').flush({}, { status: 503, statusText: 'Unavailable' });
+    await vi.waitFor(() => expect(page.busy()).toBe(false));
+    expect(page.canRetry).toBe(true);
+    page.retry();
+    const first = http.expectOne(base + path);
+    first.flush({}, { status: 503, statusText: 'Unavailable' });
+    await vi.waitFor(() => expect(page.busy()).toBe(false));
+    page.submit(path, { shift_id: 'wrong' });
+    http.expectNone(base + path);
+    page.retry();
+    const replay = http.expectOne(base + path);
+    for (const req of [first.request, replay.request]) {
+      expect(req.headers.get('X-Idempotency-Key')).toBe(op.key);
+      expect(req.headers.get('Authorization')).toBe('Bearer staff');
+      expect(req.body).toEqual(op.body);
+    }
+    replay.flush({ ...accepted, status: 'confirmed', id: 'walk-in', ticket_url: '/tickets/one', shift_id: 'mine' });
+    await f.whenStable();
+    http.expectOne(base + 'cashier/shifts/mine').flush({
+      id: 'mine', count: 1, opened_at: accepted.server_time,
+      opening_kopecks: 0, cash_kopecks: 10000, card_kopecks: 0, expected_kopecks: 10000,
+    });
+    await f.whenStable();
+    http.expectOne(base + 'cashier/holds?limit=100&offset=0').flush({ items: [], limit: 100 });
+    await f.whenStable();
+    expect(page.ticketToken).toBe('one');
+    expect(page.shift?.count).toBe(1);
+    expect(sessionStorage.getItem('sb-staff:operation')).toBeNull();
+  });
   it('never sends a public ticket token to verification', async () => {
     const f = await screen();
     f.componentInstance.verify('https://localhost/ticket/bearer');

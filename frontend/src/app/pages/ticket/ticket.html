@@ -67,7 +67,11 @@
                     } @else if (passGuestCount(o, 0) > 1) {
                       <p>Это общий пропуск на всю группу. Всем гостям нужно прийти вместе.</p>
                     }
-                    <p>До первого входа можно <a [routerLink]="['/my-orders', o.id]">перевыпустить весь билет</a>. После этого разошлите новые ссылки всем получателям.</p>
+                    @if (embedded()) {
+                      <p>До первого входа билет можно перевыпустить в списке покупок. Тогда потребуется передать новые ссылки всем гостям.</p>
+                    } @else {
+                      <p>До первого входа можно <a [routerLink]="['/my-orders', o.id]">перевыпустить весь билет</a>. После этого разошлите новые ссылки всем получателям.</p>
+                    }
                     <div class="cluster">
                       @if (canShare) { <button class="btn btn-primary btn-sm" (click)="sendPass(false)">Поделиться</button> }
                       <button class="btn btn-ghost btn-sm" (click)="sendPass(true)">Скопировать ссылку</button>

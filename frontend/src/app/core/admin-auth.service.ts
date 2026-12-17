@@ -193,7 +193,9 @@ export const staffInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
     takeUntil(auth.ended),
     catchError((e: HttpErrorResponse) => {
-      if (e.status === 401 && token === 'Bearer ' + auth.token) auth.expired();
+      const visitorDenied = req.url === environment.apiBaseUrl + '/admin/visitor-recovery' &&
+        e.error?.error?.code === 'visitor_denied';
+      if (e.status === 401 && !visitorDenied && token === 'Bearer ' + auth.token) auth.expired();
       return throwError(() => e);
     }),
   );

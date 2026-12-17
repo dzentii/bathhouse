@@ -7,23 +7,27 @@ import localeRu from '@angular/common/locales/ru';
 
 import { routes } from './app.routes';
 import { BookingApi } from './core/api/booking-api';
-import { DemoBookingApi } from './core/api/demo-booking-api';
 import { HttpBookingApi } from './core/api/http-booking-api';
 import { environment } from '../environments/environment';
 
 registerLocaleData(localeRu);
 
-export const appConfig: ApplicationConfig = {
-  providers: [
-    provideBrowserGlobalErrorListeners(),
-    provideRouter(
-      routes,
-      withComponentInputBinding(),
-      withInMemoryScrolling({ anchorScrolling: 'enabled', scrollPositionRestoration: 'top' }),
-    ),
-    { provide: LOCALE_ID, useValue: 'ru' },
-    provideHttpClient(withFetch(), withInterceptors([staffInterceptor, retryReadInterceptor])),
-    // Источник данных выбирается в src/environments: бекенд MVP или демо-данные в браузере.
-    { provide: BookingApi, useClass: environment.api === 'demo' ? DemoBookingApi : HttpBookingApi },
-  ],
-};
+export async function appConfig(): Promise<ApplicationConfig> {
+  const api =
+    environment.api === 'demo'
+      ? (await import('./core/api/demo-booking-api')).DemoBookingApi
+      : HttpBookingApi;
+  return {
+    providers: [
+      provideBrowserGlobalErrorListeners(),
+      provideRouter(
+        routes,
+        withComponentInputBinding(),
+        withInMemoryScrolling({ anchorScrolling: 'enabled', scrollPositionRestoration: 'top' }),
+      ),
+      { provide: LOCALE_ID, useValue: 'ru' },
+      provideHttpClient(withFetch(), withInterceptors([staffInterceptor, retryReadInterceptor])),
+      { provide: BookingApi, useClass: api },
+    ],
+  };
+}

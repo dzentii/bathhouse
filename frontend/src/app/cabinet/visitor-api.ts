@@ -8,7 +8,9 @@ import type { VisitorProfile } from '../core/api/contract';
 
 export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const phonePattern = /^\+[1-9]\d{9,14}$/;
-export function phoneNumber(value: string) { return value.replace(/[\s()-]/g, ''); }
+export function phoneNumber(value: string) {
+  return value.replace(/[\s()-]/g, '');
+}
 export function passwordValid(value: string) {
   const size = new TextEncoder().encode(value).length;
   return size >= 12 && size <= 72;
@@ -18,15 +20,28 @@ export function passwordValid(value: string) {
 export class VisitorApi {
   readonly state = inject(VisitorState);
   private readonly http = inject(HttpClient);
-  async request<T>(path: string, method = 'GET', body?: unknown, key?: string, token = this.state.token): Promise<T> {
-    const headers: Record<string,string> = {};
+  async request<T>(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    key?: string,
+    token = this.state.token,
+  ): Promise<T> {
+    const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = 'Bearer ' + token;
-    if (key) headers['X-Idempotency-Key'] = key;
+    if (method === 'POST' || method === 'PATCH') headers['X-Idempotency-Key'] = key || uuidv4();
     try {
-      const value = await firstValueFrom(this.http.request<T>(method, environment.apiBaseUrl + '/' + path, {
-        body, headers, credentials: 'omit', cache: 'no-store', timeout: 18000, redirect: 'error',
-        referrerPolicy: 'no-referrer',
-      }));
+      const value = await firstValueFrom(
+        this.http.request<T>(method, environment.apiBaseUrl + '/' + path, {
+          body,
+          headers,
+          credentials: 'omit',
+          cache: 'no-store',
+          timeout: 18000,
+          redirect: 'error',
+          referrerPolicy: 'no-referrer',
+        }),
+      );
       if (token && token !== this.state.token) throw new Error('Сеанс изменён.');
       return value;
     } catch (e) {
@@ -50,15 +65,23 @@ export class VisitorApi {
 export function failure(e: unknown) {
   if (!(e instanceof HttpErrorResponse)) return 'Не удалось обновить данные. Повторите проверку.';
   switch (e.status) {
-    case 400: case 422: return 'Проверьте введённые данные.';
-    case 401: return 'Проверьте код и данные подтверждения. При необходимости запросите новый код.';
-    case 403: return 'Действие недоступно.';
-    case 404: return 'Заказ или данные для привязки недоступны.';
-    case 409: return 'Данные изменились. Проверьте актуальные сведения перед повтором.';
-    case 429: return 'Превышен лимит запросов. Повторите позже.';
-    default: return e.error?.error?.code === 'delivery_disabled'
-      ? 'Доставка кодов отключена. Повторите позже.'
-      : 'Сервис временно недоступен. Повторите позже.';
+    case 400:
+    case 422:
+      return 'Проверьте введённые данные.';
+    case 401:
+      return 'Проверьте код и данные подтверждения. При необходимости запросите новый код.';
+    case 403:
+      return 'Действие недоступно.';
+    case 404:
+      return 'Заказ или данные для привязки недоступны.';
+    case 409:
+      return 'Данные изменились. Проверьте актуальные сведения перед повтором.';
+    case 429:
+      return 'Превышен лимит запросов. Повторите позже.';
+    default:
+      return e.error?.error?.code === 'delivery_disabled'
+        ? 'Доставка кодов отключена. Повторите позже.'
+        : 'Сервис временно недоступен. Повторите позже.';
   }
 }
 
@@ -76,7 +99,10 @@ export class VisitorAction {
   private timer?: ReturnType<typeof setInterval>;
   constructor() {
     const sub = this.api.state.ended.subscribe(() => this.reset());
-    this.life.onDestroy(() => { sub.unsubscribe(); this.reset(); });
+    this.life.onDestroy(() => {
+      sub.unsubscribe();
+      this.reset();
+    });
   }
   reset() {
     clearInterval(this.timer);
@@ -98,15 +124,25 @@ export class VisitorAction {
     this.timer = setInterval(tick, 1000);
   }
 
-  send<T>(path: string, payload: object, done: (value: T) => void | Promise<void>, options: {
-    public?: boolean; method?: 'POST'|'PATCH'; failed?: (status: number) => void;
-  } = {}) {
+  send<T>(
+    path: string,
+    payload: object,
+    done: (value: T) => void | Promise<void>,
+    options: {
+      public?: boolean;
+      method?: 'POST' | 'PATCH';
+      failed?: (status: number) => void;
+    } = {},
+  ) {
     if (this.locked()) return;
     const body = structuredClone(payload);
     const token = options.public ? '' : this.api.state.token;
-    if (!token && !options.public) { this.api.state.logout(); return; }
+    if (!token && !options.public) {
+      this.api.state.logout();
+      return;
+    }
     const key = uuidv4();
-    const deadline = path.startsWith('visitor/') ? Date.now()+180000 : Infinity;
+    const deadline = path.startsWith('visitor/') ? Date.now() + 180000 : Infinity;
     const execute = async () => {
       if (this.busy() || this.waiting() || this.life.destroyed) return;
       if (Date.now() >= deadline || (token && token !== this.api.state.token)) {
@@ -128,12 +164,18 @@ export class VisitorAction {
         const status = e instanceof HttpErrorResponse ? e.status : 0;
         this.status.set(status);
         this.message.set(failure(e));
-        if (e instanceof HttpErrorResponse && [429,503].includes(status)) this.wait(e);
-        const uncertain = !received && (status === 0 || status >= 500 ||
-          (e instanceof HttpErrorResponse && e.error?.error?.code === 'request_in_progress'));
+        if (e instanceof HttpErrorResponse && [429, 503].includes(status)) this.wait(e);
+        const uncertain =
+          !received &&
+          (status === 0 ||
+            status >= 500 ||
+            (status === 429 && this.pending() === execute) ||
+            (e instanceof HttpErrorResponse && e.error?.error?.code === 'request_in_progress'));
         this.pending.set(uncertain ? execute : null);
         if (!uncertain) options.failed?.(status);
-      } finally { this.busy.set(false); }
+      } finally {
+        this.busy.set(false);
+      }
     };
     return execute();
   }
@@ -142,9 +184,15 @@ export class VisitorAction {
 @Component({
   selector: 'visitor-status',
   template: `
-    @if (action.busy()) { <small role="status">Выполняем запрос…</small> }
-    @if (action.message()) { <p class="work-error" role="alert">{{action.message()}}</p> }
-    @if (action.waiting()) { <small>Повтор через {{action.waiting()}} с</small> }
+    @if (action.busy()) {
+      <small role="status">Выполняем запрос…</small>
+    }
+    @if (action.message()) {
+      <p class="work-error" role="alert">{{ action.message() }}</p>
+    }
+    @if (action.waiting()) {
+      <small>Повтор через {{ action.waiting() }} с</small>
+    }
     @if (action.pending(); as retry) {
       <p>Ответ не подтверждён. Повторите исходный запрос без изменения данных.</p>
       <button [disabled]="action.busy() || !!action.waiting()" (click)="retry()">Повторить запрос</button>
@@ -152,4 +200,6 @@ export class VisitorAction {
   `,
   styles: ':host {display:contents}',
 })
-export class VisitorStatus { readonly action = inject(VisitorAction); }
+export class VisitorStatus {
+  readonly action = inject(VisitorAction);
+}

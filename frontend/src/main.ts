@@ -6,5 +6,6 @@ import { App } from './app/app';
 
 captureGuestLink();
 captureClaim();
-bootstrapApplication(App, appConfig)
-  .catch((err) => console.error(err));
+appConfig()
+  .then((config) => bootstrapApplication(App, config))
+  .catch(() => console.error('Не удалось запустить приложение.'));

@@ -2,19 +2,36 @@
   <button type="button" (click)="send()" [disabled]="disabled() || !valid() || !!wait() || action.locked()">
     {{ active() ? 'Получить новый код' : 'Получить код' }}
   </button>
-  @if(wait()){<small>Повторная отправка через {{ wait() }} с</small>}
+  @if (wait()) {
+    <small>Повторная отправка через {{ wait() }} с</small>
+  }
 </div>
-<small>Код действует 3 минуты. Новый код отменяет предыдущий для этого номера. До 5 отправок за 15 минут с интервалом 60 секунд. После 5 ошибок проверка блокируется на 15 минут.</small>
-@if(active()){
-  @if(!remaining()){ <p class="work-error">Срок действия истёк. Запросите новый код.</p> }
-  @else if (proof()){<p class="work-note">Номер подтверждён. Осталось {{remaining()}} с</p>}
-  @else {
+<small
+  >Код действует 3 минуты. Новый код отменяет предыдущий для этого номера. До 5 отправок за 15 минут с
+  интервалом 60 секунд. После 5 ошибок проверка блокируется на 15 минут.</small
+>
+@if (active()) {
+  @if (!remaining()) {
+    <p class="work-error">Срок действия истёк. Запросите новый код.</p>
+  } @else if (proof()) {
+    <p class="work-note">Номер подтверждён. Осталось {{ remaining() }} с</p>
+  } @else {
     <div class="work-row">
-      <label>Код из 6 цифр · осталось {{remaining()}} с
-        <input type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" [(ngModel)]="code"
-          [disabled]="disabled()||action.locked()" [attr.aria-invalid]="!!code && !digits.test(code) || action.status()===401" />
+      <label
+        >Код из 6 цифр · осталось {{ remaining() }} с
+        <input
+          type="text"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          maxlength="6"
+          [(ngModel)]="code"
+          [disabled]="disabled() || action.locked()"
+          [attr.aria-invalid]="(!!code && !digits.test(code)) || action.status() === 401"
+        />
       </label>
-      <button (click)="verify()" [disabled]="disabled()||action.locked()||!digits.test(code)">Подтвердить код</button>
+      <button (click)="verify()" [disabled]="disabled() || action.locked() || !digits.test(code)">
+        Подтвердить код
+      </button>
     </div>
   }
 }

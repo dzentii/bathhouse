@@ -10,130 +10,252 @@ import { AttachOrder } from './attach';
 import { CabinetQuote, RepeatOrder, buyerData } from './repeat';
 import { VisitorAction, VisitorStatus, failure, uuid } from './visitor-api';
 
-type Row=CabinetPage['items'][number];
-type Action=Row['actions'][number];
-const tabs={orders:'Заказы',visits:'Посещения',tickets:'Билеты',payments:'Платежи',refunds:'Возвраты'};
-type Tab=keyof typeof tabs;
+type Row = CabinetPage['items'][number];
+type Action = Row['actions'][number];
+const tabs = {
+  orders: 'Заказы',
+  visits: 'Посещения',
+  tickets: 'Билеты',
+  payments: 'Платежи',
+  refunds: 'Возвраты',
+};
+type Tab = keyof typeof tabs;
 
 @Component({
-  imports:[RouterLink,FormsModule,VisitorStatus,AttachOrder,RepeatOrder,CabinetQuote,TicketPage],
-  providers:[VisitorAction],templateUrl:'./history.html',styleUrl:'./history.scss',
+  imports: [RouterLink, FormsModule, VisitorStatus, AttachOrder, RepeatOrder, CabinetQuote, TicketPage],
+  providers: [VisitorAction],
+  templateUrl: './history.html',
+  styleUrl: './history.scss',
 })
 export class HistoryPage {
-  private readonly route=inject(ActivatedRoute);
-  private readonly router=inject(Router);
-  private readonly store=inject(CheckoutStore);
-  private readonly life=inject(DestroyRef);
-  readonly action=inject(VisitorAction);
-  readonly api=this.action.api;
-  readonly repeat=viewChild(RepeatOrder);
-  readonly tabs=tabs;
-  readonly keys=Object.keys(tabs) as Tab[];
-  readonly money=formatMoney; readonly date=dateTimeEkb;
-  readonly statuses:Record<string,string>={draft:'Черновик',held:'Удерживается',released:'Освобождён',expired:'Истёк',confirmed:'Подтверждён'};
-  readonly kinds={order:'Заказ',visit:'Проход',ticket:'Билет',refund:'Возврат',deposit:'Аванс',balance:'Доплата остатка',overtime:'Сверхурочное время'};
-  readonly sources:Record<string,string>={web:'Сайт',cashier:'Касса',phone:'Телефон',front_desk:'Стойка'};
-  readonly buttons:Record<Action,string>={read:'Подробнее',edit:'Изменить покупателя',hold:'Удержать места',release:'Освободить',pay:'Оплатить',pay_balance:'Доплатить',request_cancellation:'Запросить отмену',ticket:'Открыть билет',share_pass:'Передать пропуск',reissue_ticket:'Перевыпустить билет',repeat_quote:'Повторить посещение'};
-  readonly uuid=uuid;
-  tab:Tab=this.route.snapshot.queryParams['tab']==='tickets'?'tickets':'orders';
-  orderId:string=this.route.snapshot.queryParams['order_id']||'';
-  department='';status='';offset=0;limit=25;
-  readonly page=signal<CabinetPage|null>(null);
-  readonly loading=signal(false);
-  readonly error=signal('');
-  readonly notice=signal('');
-  readonly detail=signal<{row:Row;order?:Order;action:Action}|null>(null);
-  readonly ticket=signal<{token:string;share:boolean}|null>(null);
-  readonly blocked=signal('');
-  name='';phone='';
-  private sequence=0;
-  constructor(){void this.load();}
-  get locked(){return this.loading()||this.action.locked()||!!this.repeat()?.action.locked();}
-  get buyer(){return buyerData(this.name,this.phone);}
-  close(){this.detail.set(null);this.ticket.set(null);this.name=this.phone='';}
-  filter(){
-    this.offset=0;this.notice.set('');this.page.set(null);this.close();this.error.set('');
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly store = inject(CheckoutStore);
+  private readonly life = inject(DestroyRef);
+  readonly action = inject(VisitorAction);
+  readonly api = this.action.api;
+  readonly repeat = viewChild(RepeatOrder);
+  readonly tabs = tabs;
+  readonly keys = Object.keys(tabs) as Tab[];
+  readonly money = formatMoney;
+  readonly date = dateTimeEkb;
+  readonly statuses: Record<string, string> = {
+    draft: 'Черновик',
+    held: 'Удерживается',
+    released: 'Освобождён',
+    expired: 'Истёк',
+    confirmed: 'Подтверждён',
+  };
+  readonly kinds = {
+    order: 'Заказ',
+    visit: 'Проход',
+    ticket: 'Билет',
+    refund: 'Возврат',
+    deposit: 'Аванс',
+    balance: 'Доплата остатка',
+    overtime: 'Сверхурочное время',
+  };
+  readonly sources: Record<string, string> = {
+    web: 'Сайт',
+    cashier: 'Касса',
+    phone: 'Телефон',
+    front_desk: 'Стойка',
+  };
+  readonly buttons: Record<Action, string> = {
+    read: 'Подробнее',
+    edit: 'Изменить покупателя',
+    hold: 'Удержать места',
+    release: 'Освободить',
+    pay: 'Оплатить',
+    pay_balance: 'Доплатить',
+    request_cancellation: 'Запросить отмену',
+    ticket: 'Открыть билет',
+    share_pass: 'Передать пропуск',
+    reissue_ticket: 'Перевыпустить билет',
+    repeat_quote: 'Повторить посещение',
+  };
+  readonly uuid = uuid;
+  tab: Tab = this.route.snapshot.queryParams['tab'] === 'tickets' ? 'tickets' : 'orders';
+  orderId = this.route.snapshot.queryParamMap.get('order_id') || '';
+  department = '';
+  status = '';
+  offset = 0;
+  limit = 25;
+  readonly page = signal<CabinetPage | null>(null);
+  readonly loading = signal(false);
+  readonly error = signal('');
+  readonly notice = signal('');
+  readonly detail = signal<{ row: Row; order?: Order; action: Action } | null>(null);
+  readonly ticket = signal<{ token: string; share: boolean } | null>(null);
+  readonly blocked = signal(new Set<string>());
+  name = '';
+  phone = '';
+  private sequence = 0;
+  constructor() {
+    void this.load();
   }
-  async load(offset=0,tab=this.tab){
-    this.filter();this.offset=offset;this.tab=tab;
-    if(this.orderId&&!uuid.test(this.orderId.trim())){this.error.set('Проверьте номер заказа.');return;}
-    const seq=++this.sequence;
-    const params=new URLSearchParams({limit:String(this.limit),offset:String(offset)});
-    if(this.orderId.trim())params.set('order_id',this.orderId.trim());
-    if(this.department.trim())params.set('department_id',this.department.trim());
-    if(this.status)params.set('status',this.status);
+  get locked() {
+    return this.loading() || this.action.locked() || !!this.repeat()?.action.locked();
+  }
+  get buyer() {
+    return buyerData(this.name, this.phone);
+  }
+  close() {
+    this.detail.set(null);
+    this.ticket.set(null);
+    this.name = this.phone = '';
+  }
+  filter() {
+    this.offset = 0;
+    this.notice.set('');
+    this.page.set(null);
+    this.close();
+    this.error.set('');
+  }
+  async load(offset = 0, tab = this.tab) {
+    this.filter();
+    this.offset = offset;
+    this.tab = tab;
+    if (this.orderId && !uuid.test(this.orderId.trim())) {
+      this.error.set('Проверьте номер заказа.');
+      return;
+    }
+    const seq = ++this.sequence;
+    const params = new URLSearchParams({ limit: String(this.limit), offset: String(offset) });
+    if (this.orderId.trim()) params.set('order_id', this.orderId.trim());
+    if (this.department.trim()) params.set('department_id', this.department.trim());
+    if (this.status) params.set('status', this.status);
     this.loading.set(true);
-    try{
-      const data=await this.api.request<CabinetPage>('cabinet/'+tab+'?'+params);
-      if(seq===this.sequence)this.page.set(data);
-    }catch(e){if(seq===this.sequence)this.error.set(failure(e));}
-    finally{if(seq===this.sequence)this.loading.set(false);}
+    try {
+      const data = await this.api.request<CabinetPage>('cabinet/' + tab + '?' + params);
+      if (seq === this.sequence) this.page.set(data);
+    } catch (e) {
+      if (seq === this.sequence) this.error.set(failure(e));
+    } finally {
+      if (seq === this.sequence) this.loading.set(false);
+    }
   }
-  clear(){this.orderId=this.department=this.status='';void this.load();}
-  async added(id:string){
-    this.department=this.status='';this.orderId=id;
-    await this.load(0,'orders');
+  clear() {
+    this.orderId = this.department = this.status = '';
+    void this.load();
+  }
+  async added(id: string) {
+    this.department = this.status = '';
+    this.orderId = id;
+    await this.load(0, 'orders');
     this.notice.set('Заказ добавлен в кабинет.');
   }
-  async act(row:Row,action:Action,save=false){
-    if(this.locked||!row.actions.includes(action))return;
-    const id=row.order_id,kind=action==='ticket'||action==='share_pass'?'tickets':'orders';
-    const buyer=this.buyer;
-    if(save&&!buyer)return;
-    this.action.reset();this.error.set('');this.notice.set('');this.loading.set(true);
-    if(!save)this.close();
-    try{
-      const fresh=(await this.api.request<CabinetPage>('cabinet/'+kind+'?order_id='+encodeURIComponent(id)+'&limit=1&offset=0')).items[0];
-      if(!fresh||fresh.order_id!==id||fresh.version!==row.version||!fresh.actions.includes(action)){
-        await this.changed();return;
+  async act(row: Row, action: Action, save = false) {
+    if (this.locked || !row.actions.includes(action) || this.blocked().has(row.order_id + action)) return;
+    const id = row.order_id,
+      kind = action === 'ticket' || action === 'share_pass' ? 'tickets' : 'orders';
+    const buyer = this.buyer;
+    if (save && !buyer) return;
+    this.action.reset();
+    this.error.set('');
+    this.notice.set('');
+    this.loading.set(true);
+    if (!save) this.close();
+    try {
+      const fresh = (
+        await this.api.request<CabinetPage>(
+          'cabinet/' + kind + '?order_id=' + encodeURIComponent(id) + '&limit=1&offset=0',
+        )
+      ).items[0];
+      if (
+        !fresh ||
+        fresh.order_id !== id ||
+        fresh.version !== row.version ||
+        !fresh.actions.includes(action)
+      ) {
+        await this.changed();
+        return;
       }
-      const path='orders/'+encodeURIComponent(id);
-      let order:Order|undefined;
-      if(fresh.booking_source==='web'&&fresh.actions.includes('read')){
-        order=await this.api.request<Order>(path);
-        if(order.id!==id||order.version!==fresh.version){await this.changed();return;}
+      const path = 'orders/' + encodeURIComponent(id);
+      let order: Order | undefined;
+      if (fresh.booking_source === 'web' && fresh.actions.includes('read')) {
+        order = await this.api.request<Order>(path);
+        if (order.id !== id || order.version !== fresh.version) {
+          await this.changed();
+          return;
+        }
         this.store.useVisitor(id);
       }
-      if(this.life.destroyed)return;
-      if(action==='ticket'||action==='share_pass'){
-        const token=fresh.actions.includes('ticket')&&fresh.ticket_url?.match(/\/tickets\/([a-zA-Z0-9_-]+)$/)?.[1];
-        if(!token){await this.changed();return;}
-        this.ticket.set({token,share:!!order&&fresh.actions.includes('share_pass')});
-        window.scrollTo(0,0);
+      if (this.life.destroyed) return;
+      if (action === 'ticket' || action === 'share_pass') {
+        const token =
+          fresh.actions.includes('ticket') && fresh.ticket_url?.match(/\/tickets\/([a-zA-Z0-9_-]+)$/)?.[1];
+        if (!token) {
+          await this.changed();
+          return;
+        }
+        this.ticket.set({ token, share: !!order && fresh.actions.includes('share_pass') });
+        window.scrollTo(0, 0);
         return;
       }
-      if(action==='repeat_quote'||action==='read'||(action==='edit'&&!save)){
-        this.name=String(order?.buyer?.name||'');this.phone=String(order?.buyer?.phone||'');
-        this.detail.set({row:fresh,order,action});
-        window.scrollTo(0,0);
+      if (action === 'repeat_quote' || action === 'read' || (action === 'edit' && !save)) {
+        this.name = String(order?.buyer?.name || '');
+        this.phone = String(order?.buyer?.phone || '');
+        this.detail.set({ row: fresh, order, action });
+        window.scrollTo(0, 0);
         return;
       }
-      if(!order)return;
-      if(action==='pay'||action==='pay_balance'){await this.router.navigate(['/payment',id]);return;}
-      const prompts={
-        request_cancellation:'Отправить заявку на отмену? Возврат не производится автоматически.',
-        reissue_ticket:'Заменить билет? Все старые QR, ссылки и пропуска станут недействительны.',
-        release:'Освободить места и завершить оформление?',
-        hold:'Удержать места по текущей цене '+formatMoney(order.amount_kopecks)+'?'
+      if (!order) return;
+      if (action === 'pay' || action === 'pay_balance') {
+        await this.router.navigate(['/payment', id]);
+        return;
+      }
+      const prompts = {
+        request_cancellation: 'Отправить заявку на отмену? Возврат не производится автоматически.',
+        reissue_ticket: 'Заменить билет? Все старые QR, ссылки и пропуска станут недействительны.',
+        release: 'Освободить места и завершить оформление?',
+        hold: 'Удержать места по текущей цене ' + formatMoney(order.amount_kopecks) + '?',
       };
-      if(action!=='edit'&&!confirm(prompts[action]))return;
-      const suffix={edit:'',hold:'/hold',release:'/release',request_cancellation:'/cancellation-request',reissue_ticket:'/reissue-ticket'}[action];
-      const body=action==='edit'?{version:order.version,buyer}:action==='hold'||action==='release'?{}:{version:order.version};
-      await this.action.send<{price_changed?:boolean}>(path+suffix,body,async result=>{
-        if(action==='reissue_ticket'){try{localStorage.setItem('sb-ticket-reissued',String(Date.now()));}catch{}}
-        await this.load(this.offset);
-        this.notice.set(result?.price_changed?'Цена изменилась. Проверьте сумму перед оплатой.':'Заказ обновлён.');
-      },{method:action==='edit'?'PATCH':'POST',failed:s=>this.failed(s,row,action)});
-    }catch(e){
+      if (action !== 'edit' && !confirm(prompts[action])) return;
+      const suffix = {
+        edit: '',
+        hold: '/hold',
+        release: '/release',
+        request_cancellation: '/cancellation-request',
+        reissue_ticket: '/reissue-ticket',
+      }[action];
+      const body =
+        action === 'edit'
+          ? { version: order.version, buyer }
+          : action === 'hold' || action === 'release'
+            ? {}
+            : { version: order.version };
+      await this.action.send<{ price_changed?: boolean }>(
+        path + suffix,
+        body,
+        async (result) => {
+          if (action === 'reissue_ticket') {
+            try {
+              localStorage.setItem('sb-ticket-reissued', String(Date.now()));
+            } catch {}
+          }
+          await this.load(this.offset);
+          this.notice.set(
+            result?.price_changed ? 'Цена изменилась. Проверьте сумму перед оплатой.' : 'Заказ обновлён.',
+          );
+        },
+        { method: action === 'edit' ? 'PATCH' : 'POST', failed: (s) => this.failed(s, row, action) },
+      );
+    } catch (e) {
       this.error.set(failure(e));
-      if(e instanceof HttpErrorResponse)this.failed(e.status,row,action);
-    }finally{this.loading.set(false);}
+      if (e instanceof HttpErrorResponse) this.failed(e.status, row, action);
+    } finally {
+      this.loading.set(false);
+    }
   }
-  private failed(status:number,row:Row,action:Action){
-    if(status===403){this.blocked.set(row.order_id+action);this.close();}
-    if(status===404||status===409)void this.changed();
+  private failed(status: number, row: Row, action: Action) {
+    if (status === 403) {
+      this.blocked.update((previous) => new Set(previous).add(row.order_id + action));
+      this.close();
+    }
+    if (status === 404 || status === 409) void this.changed();
   }
-  private async changed(){
+  private async changed() {
     await this.load(this.offset);
     this.notice.set('Список обновлён. Проверьте доступные действия и актуальные данные.');
   }

@@ -15,6 +15,7 @@ describe('Staff operations', () => {
       expect(allowed(role, 'issues', true)).toBe(false);
       expect(allowed(role, 'orders/:orderId', true)).toBe(false);
       expect(allowed(role, 'employees', true)).toBe(false);
+      expect(allowed(role, 'visitor-recovery', true)).toBe(false);
     }
     for (const role of ['owner', 'admin'] as const) {
       expect(allowed(role, 'issues', false)).toBe(true);
@@ -26,6 +27,8 @@ describe('Staff operations', () => {
     expect(allowed('controller', 'reports', true)).toBe(false);
     expect(allowed('admin', 'baths/new', false)).toBe(false);
     expect(allowed('owner', 'employees', true)).toBe(true);
+    expect(allowed('owner', 'visitor-recovery', true)).toBe(true);
+    expect(allowed('admin', 'visitor-recovery', true)).toBe(false);
     expect(allowed('manager', 'departments', false)).toBe(true);
     expect(allowed('cashier', 'schedule', false)).toBe(true);
     expect(allowed('accountant', 'shifts', false)).toBe(true);

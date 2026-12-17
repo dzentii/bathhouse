@@ -50,6 +50,7 @@ export class TicketPage {
   readonly token = input.required<string>();
   readonly embedded = input(false);
   readonly allowShare = input(true);
+  private readonly shareDenied = signal(false);
   private store = inject(CheckoutStore);
   readonly owner = computed(() => {
     const id = this.current()?.id;
@@ -128,7 +129,7 @@ export class TicketPage {
   });
   readonly transferable = computed(() => {
     const order = this.ownerOrder.hasValue() && !this.ownerOrder.isLoading() ? this.ownerOrder.value() : undefined;
-    return this.allowShare() && !!order && order.id === this.owner() && canTransfer(order, this.token());
+    return this.allowShare() && !this.shareDenied() && !!order && order.id === this.owner() && canTransfer(order, this.token());
   });
   readonly seatIndex = computed(() => this.pass()?.seat_index ?? 0);
   readonly passGuestCount = passGuestCount;
@@ -148,12 +149,22 @@ export class TicketPage {
     this.transfer.set(request);
     this.transferError.set('');
     try {
+      if (this.embedded()) {
+        const latest = await firstValueFrom(this.api.getOrder(id, token));
+        if (this.transfer() !== request || token !== this.store.access(id)) return;
+        if (latest.version !== this.ownerOrder.value()?.version || !canTransfer(latest, this.token())) {
+          this.reload();
+          this.transferError.set('Заказ изменился. Проверьте обновлённый билет перед передачей.');
+          return;
+        }
+      }
       const secret = await firstValueFrom(this.api.shareGuestPass(id, this.seatIndex(), token));
       if (this.transfer() === request) this.transfer.set({ url: guestLink(secret) });
     } catch (e) {
       if (this.transfer() !== request) return;
       this.transfer.set(undefined);
       const error = asApiError(e);
+      if (error.code === 'forbidden') this.shareDenied.set(true);
       if (error.conflictKind === 'guest_pass') {
         this.reload();
         this.transferError.set('Этот пропуск уже нельзя передать. Проверьте обновлённый билет.');

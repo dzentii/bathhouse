@@ -1,81 +1,133 @@
-@if(ticket();as t){
+@if (ticket(); as t) {
   <button class="btn btn-ghost" (click)="close()">← К покупкам</button>
-  <app-ticket [token]="t.token" [embedded]="true" [allowShare]="t.share"/>
+  <app-ticket [token]="t.token" [embedded]="true" [allowShare]="t.share" />
 } @else {
-<div class="work">
-  <div class="heading"><h2>Мои покупки</h2><a class="btn btn-primary" routerLink="/">Новая покупка</a></div>
-  <small>Время Екатеринбурга · Все расчёты тестовые</small>
-  <visitor-status/>
-  @if(error()){<p role="alert" class="work-error">{{error()}}</p>}
-  @if(notice()){<p role="status" class="work-note">{{notice()}}</p>}
-  @if(detail();as d){
-    <button [disabled]="locked" (click)="close()">← К списку</button>
-    <p>Заказ {{d.row.order_id}}</p>
-    @if(d.action==='repeat_quote'){
-      <repeat-order [id]="d.row.order_id" (added)="added($event)"/>
-    } @else if(d.order;as o) {
-      <section [class.invalid]="action.status()===400">
-        <cabinet-quote [quote]="o.quote"/>
-        @if(o.expires_at&&o.status==='held'){<p>Удержание до {{date(o.expires_at)}}</p>}
-        @if(o.balance_due_kopecks){<p>К доплате {{money(o.balance_due_kopecks)}}</p>}
-        @if(o.cancellation_requested_at){<p>Заявка на отмену отправлена {{date(o.cancellation_requested_at)}}</p>}
-        @if(d.action==='edit'){
-          <label>Имя покупателя<input [(ngModel)]="name" [disabled]="locked"></label>
-          <label>Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="locked"></label>
-          <button class="primary" [disabled]="locked||!buyer" (click)="act(d.row,'edit',true)">Сохранить изменения</button>
-        } @else {
-          <p>Покупатель · {{name||'Данные недоступны'}} {{phone}}</p>
-          @if(o.payment){<a [routerLink]="['/result',o.id]">Проверить попытку оплаты</a>}
-        }
-      </section>
+  <div class="work">
+    <div class="heading">
+      <h2>Мои покупки</h2>
+      <a class="btn btn-primary" routerLink="/">Новая покупка</a>
+    </div>
+    <small>Время Екатеринбурга · Все расчёты тестовые</small>
+    <visitor-status />
+    @if (error()) {
+      <p role="alert" class="work-error">{{ error() }}</p>
     }
-  } @else {
-    <attach-order (added)="added($event)"/>
-    <nav class="work-row" aria-label="История покупок">
-      @for(t of keys;track t){<button [disabled]="locked" [attr.aria-pressed]="tab===t" (click)="load(0,t)">{{tabs[t]}}</button>}
-    </nav>
-    <section>
-      <div class="work-row">
-        <label>Статус заказа<select [(ngModel)]="status" [disabled]="locked" (ngModelChange)="filter()">
-          <option value="">Любой</option>
-          @for(s of ['draft','held','confirmed','expired','released'];track s){<option [value]="s">{{statuses[s]}}</option>}
-        </select></label>
-        <label>Код отделения<input [(ngModel)]="department" [disabled]="locked" (ngModelChange)="filter()"></label>
-        <label>Номер заказа<input [(ngModel)]="orderId" [disabled]="locked" (ngModelChange)="filter()" [attr.aria-invalid]="!!orderId&&!uuid.test(orderId.trim())"></label>
-        <button class="primary" [disabled]="locked" (click)="load()">Показать</button>
-        <button [disabled]="locked" (click)="clear()">Сбросить</button>
-      </div>
-    </section>
-    @if(loading()){<p role="status">Обновляем покупки…</p>}
-    @if(page();as data){
-      @for(row of data.items;track $index){
-        <article>
-          <div class="heading"><strong>{{kinds[row.kind]}} · {{date(row.at)}}</strong><strong>{{money(row.amount_kopecks)}}</strong></div>
-          <p>{{statuses[row.status]||row.status}} · {{sources[row.booking_source]||row.booking_source}}</p>
-          <p>{{date(row.starts_at)}} — {{date(row.ends_at)}}</p>
-          <small>Заказ {{row.order_id}} · Отделение {{row.department_id}}</small>
-          @if(row.kind==='visit'||row.seat_index){
-            <p>{{row.seat_index?'Место № '+row.seat_index:'Общий билет'}}
-              @if(row.kind==='visit'){ · {{row.exited_at?'Выход '+date(row.exited_at):'Выход ещё не отмечен'}} }
-            </p>
+    @if (notice()) {
+      <p role="status" class="work-note">{{ notice() }}</p>
+    }
+    @if (detail(); as d) {
+      <button [disabled]="locked" (click)="close()">← К списку</button>
+      <p>Заказ {{ d.row.order_id }}</p>
+      @if (d.action === 'repeat_quote') {
+        <repeat-order [id]="d.row.order_id" (added)="added($event)" />
+      } @else if (d.order; as o) {
+        <section [class.invalid]="action.status() === 400">
+          <cabinet-quote [quote]="o.quote" />
+          @if (o.expires_at && o.status === 'held') {
+            <p>Удержание до {{ date(o.expires_at) }}</p>
           }
-          <div class="work-row">
-            @for(a of row.actions;track a){
-              @if(buttons[a]&&blocked()!==row.order_id+a&&(a!=='ticket'||row.ticket_url)){
-                <button [class.primary]="a==='pay'||a==='pay_balance'||a==='ticket'" [disabled]="locked" (click)="act(row,a)">{{buttons[a]}}</button>
-              }
+          @if (o.balance_due_kopecks) {
+            <p>К доплате {{ money(o.balance_due_kopecks) }}</p>
+          }
+          @if (o.cancellation_requested_at) {
+            <p>Заявка на отмену отправлена {{ date(o.cancellation_requested_at) }}</p>
+          }
+          @if (d.action === 'edit') {
+            <label>Имя покупателя<input [(ngModel)]="name" [disabled]="locked" /></label>
+            <label>Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="locked" /></label>
+            <button class="primary" [disabled]="locked || !buyer" (click)="act(d.row, 'edit', true)">
+              Сохранить изменения
+            </button>
+          } @else {
+            <p>Покупатель · {{ name || 'Данные недоступны' }} {{ phone }}</p>
+            @if (o.payment) {
+              <a [routerLink]="['/result', o.id]">Проверить попытку оплаты</a>
             }
-          </div>
-        </article>
-      } @empty {<p>По выбранным условиям записей нет.</p>}
-      @if(offset||data.has_more){
+          }
+        </section>
+      }
+    } @else {
+      <attach-order (added)="added($event)" />
+      <nav class="work-row" aria-label="История покупок">
+        @for (t of keys; track t) {
+          <button [disabled]="locked" [attr.aria-pressed]="tab === t" (click)="load(0, t)">
+            {{ tabs[t] }}
+          </button>
+        }
+      </nav>
+      <section>
         <div class="work-row">
-          <button [disabled]="locked||!offset" (click)="load(offset-limit)">Назад</button>
-          <p>Страница {{1+offset/limit}}</p>
-          <button [disabled]="locked||!data.has_more" (click)="load(offset+limit)">Далее</button>
+          <label
+            >Статус заказа<select [(ngModel)]="status" [disabled]="locked" (ngModelChange)="filter()">
+              <option value="">Любой</option>
+              @for (s of ['draft', 'held', 'confirmed', 'expired', 'released']; track s) {
+                <option [value]="s">{{ statuses[s] }}</option>
+              }
+            </select></label
+          >
+          <label
+            >Код отделения<input [(ngModel)]="department" [disabled]="locked" (ngModelChange)="filter()"
+          /></label>
+          <label
+            >Номер заказа<input
+              [(ngModel)]="orderId"
+              [disabled]="locked"
+              (ngModelChange)="filter()"
+              [attr.aria-invalid]="!!orderId && !uuid.test(orderId.trim())"
+          /></label>
+          <button class="primary" [disabled]="locked" (click)="load()">Показать</button>
+          <button [disabled]="locked" (click)="clear()">Сбросить</button>
         </div>
+      </section>
+      @if (loading()) {
+        <p role="status">Обновляем покупки…</p>
+      }
+      @if (page(); as data) {
+        @for (row of data.items; track $index) {
+          <article>
+            <div class="heading">
+              <strong>{{ kinds[row.kind] }} · {{ date(row.at) }}</strong
+              ><strong>{{ money(row.amount_kopecks) }}</strong>
+            </div>
+            <p>
+              {{ statuses[row.status] || row.status }} ·
+              {{ sources[row.booking_source] || row.booking_source }}
+            </p>
+            <p>{{ date(row.starts_at) }} — {{ date(row.ends_at) }}</p>
+            <small>Заказ {{ row.order_id }} · Отделение {{ row.department_id }}</small>
+            @if (row.kind === 'visit' || row.seat_index) {
+              <p>
+                {{ row.seat_index ? 'Место № ' + row.seat_index : 'Общий билет' }}
+                @if (row.kind === 'visit') {
+                  · {{ row.exited_at ? 'Выход ' + date(row.exited_at) : 'Выход ещё не отмечен' }}
+                }
+              </p>
+            }
+            <div class="work-row">
+              @for (a of row.actions; track a) {
+                @if (buttons[a] && !blocked().has(row.order_id + a) && (a !== 'ticket' || row.ticket_url)) {
+                  <button
+                    [class.primary]="a === 'pay' || a === 'pay_balance' || a === 'ticket'"
+                    [disabled]="locked"
+                    (click)="act(row, a)"
+                  >
+                    {{ buttons[a] }}
+                  </button>
+                }
+              }
+            </div>
+          </article>
+        } @empty {
+          <p>По выбранным условиям записей нет.</p>
+        }
+        @if (offset || data.has_more) {
+          <div class="work-row">
+            <button [disabled]="locked || !offset" (click)="load(offset - limit)">Назад</button>
+            <p>Страница {{ 1 + offset / limit }}</p>
+            <button [disabled]="locked || !data.has_more" (click)="load(offset + limit)">Далее</button>
+          </div>
+        }
       }
     }
-  }
-</div>
+  </div>
 }

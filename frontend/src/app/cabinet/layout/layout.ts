@@ -21,7 +21,7 @@ export class CabinetLayout {
   @HostListener('document:visibilitychange')
   async refresh() {
     if (this.demo || document.hidden || !this.auth.token || this.action.locked()) return;
-    try { await this.action.api.me(); }
+    try { await this.action.api.me(); this.action.message.set(''); }
     catch (e) { this.action.message.set(failure(e)); }
   }
   async logout() {

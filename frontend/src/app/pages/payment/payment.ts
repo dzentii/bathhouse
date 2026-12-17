@@ -5,6 +5,7 @@ import { readClaim, forgetClaim } from '../../core/claim';
 import { HostListener, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { of, switchMap, throwError } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { ApiError, OrderView, TestPaymentOutcome } from '../../core/models';
@@ -210,13 +211,23 @@ export class PaymentPage {
       return;
     this.releasing.set(true);
     this.releaseError.set(null);
-    this.api.releaseHold(o.id, this.token, this.releaseKey).subscribe({
+    const token = this.token;
+    const latest = this.store.isVisitorOrder(o.id) ? this.api.getOrder(o.id, token) : of(o);
+    latest.pipe(
+      switchMap((order) => {
+        if (order.version !== o.version || order.status !== 'held' || token !== this.token) {
+          return throwError(() => ({ code: 'conflict', message: 'Заказ изменился. Сверьте его перед освобождением мест.' }));
+        }
+        return this.api.releaseHold(o.id, token, this.releaseKey);
+      }),
+    ).subscribe({
       next: () => {
         const s = o.selection;
         this.router.navigate(['/banya', s.banyaId, s.departmentId, s.kind === 'session' ? 'seans' : 'sauna']);
       },
       error: (e: unknown) => {
         this.releasing.set(false);
+        if (asApiError(e).code === 'conflict') this.order.reload();
         this.releaseError.set(asApiError(e).message);
       },
     });

@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { Subject } from 'rxjs';
 import type { VisitorProfile, VisitorSession } from './api/contract';
 import { uuidv4 } from './format';
+import { clearClaims } from './claim';
 
 const KEY = 'sb-visitor';
 const CHANGE = 'sb-visitor-changed';
@@ -21,7 +22,9 @@ export class VisitorState {
       const account = JSON.parse(sessionStorage.getItem(KEY) || 'null') as Account | null;
       if (account?.token && account.expires > Date.now()) this.save(account);
       else if (account) this.clear();
-    } catch { this.clear(); }
+    } catch {
+      this.clear();
+    }
     const changed = (event: StorageEvent) => {
       if (event.key === CHANGE && this.current()) this.clear(true);
     };
@@ -32,11 +35,15 @@ export class VisitorState {
     });
   }
 
-  get token() { return this.current()?.token || ''; }
+  get token() {
+    return this.current()?.token || '';
+  }
 
   private save(value: Account) {
     this.account.set(value);
-    try { sessionStorage.setItem(KEY, JSON.stringify(value)); } catch {}
+    try {
+      sessionStorage.setItem(KEY, JSON.stringify(value));
+    } catch {}
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.clear(true), Math.max(0, value.expires - Date.now()));
   }
@@ -49,14 +56,22 @@ export class VisitorState {
 
   update(me: VisitorProfile) {
     const current = this.current();
-    const session = me.sessions.find(s => s.current);
+    const session = me.sessions.find((s) => s.current);
     if (!current || current.id !== me.id || !session) return;
-    this.save({ ...current, session: session.id, name: me.name, phone: me.phone, expires: Date.parse(session.expires_at) });
+    this.save({
+      ...current,
+      session: session.id,
+      name: me.name,
+      phone: me.phone,
+      expires: Date.parse(session.expires_at),
+    });
   }
 
   private broadcast() {
     // Only invalidate other tabs. Never transfer tokens or profile fields between them.
-    try { localStorage.setItem(CHANGE, uuidv4()); } catch {}
+    try {
+      localStorage.setItem(CHANGE, uuidv4());
+    } catch {}
   }
 
   logout() {
@@ -67,11 +82,16 @@ export class VisitorState {
   clear(redirect = false) {
     clearTimeout(this.timer);
     this.account.set(null);
+    clearClaims();
     this.ended.next();
     try {
       sessionStorage.removeItem(KEY);
       for (const key of Object.keys(sessionStorage)) {
-        if (/^sb-(visitor:|payment:|claimed:|draft-operation$|checkout-v2$|price-changes$|order-access$)/.test(key))
+        if (
+          /^sb-(visitor:|payment:|claimed:|draft-operation$|checkout-v2$|price-changes$|order-access$)/.test(
+            key,
+          )
+        )
           sessionStorage.removeItem(key);
       }
     } catch {}
