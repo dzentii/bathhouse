@@ -3,6 +3,7 @@ import { CanActivateFn, Router } from '@angular/router';
 import { Observable, tap } from 'rxjs';
 import { BookingApi } from './api/booking-api';
 import { CustomerProfile, CustomerSession } from './models';
+import { VisitorState } from './visitor-session';
 
 const KEY = 'sb-customer-session';
 
@@ -15,20 +16,24 @@ export class CustomerAuth {
   private api = inject(BookingApi);
   private router = inject(Router);
 
-  readonly session = signal<CustomerSession | null>(this.restore());
-  readonly isLoggedIn = computed(() => this.session() !== null);
-  readonly profile = computed(() => this.session()?.profile ?? null);
+  readonly visitor = inject(VisitorState);
+  readonly session = signal<CustomerSession | null>(this.api.isDemo ? this.restore() : null);
+  readonly isLoggedIn = computed(() => !!this.token);
+  readonly profile = computed(() => {
+    const me = this.visitor.current();
+    return !this.api.isDemo && me ? { firstName: me.name, lastName: '', phone: me.phone } : this.session()?.profile ?? null;
+  });
   readonly displayName = computed(() => this.profile()?.firstName || 'Кабинет');
 
-  get token(): string { return this.session()?.token ?? ''; }
+  get token(): string { return this.api.isDemo ? this.session()?.token ?? '' : this.visitor.token; }
 
   private restore(): CustomerSession | null {
-    try { const raw = localStorage.getItem(KEY); return raw ? (JSON.parse(raw) as CustomerSession) : null; } catch { return null; }
+    try { const raw = sessionStorage.getItem(KEY); return raw ? (JSON.parse(raw) as CustomerSession) : null; } catch { return null; }
   }
 
   private persist(s: CustomerSession | null): void {
     this.session.set(s);
-    try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* хранилище недоступно */ }
+    try { s ? sessionStorage.setItem(KEY, JSON.stringify(s)) : sessionStorage.removeItem(KEY); } catch { /* хранилище недоступно */ }
   }
 
   verify(phone: string, code: string): Observable<CustomerSession> {

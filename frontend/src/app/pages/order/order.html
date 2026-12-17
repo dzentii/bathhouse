@@ -87,7 +87,7 @@
           <span class="note">Номер телефона не открывает доступ к билету.</span>
           @if (!api.supportsCabinet) {
           } @else if (customer.isLoggedIn()) {
-            <span class="note">Билет появится в личном кабинете.</span>
+            <span class="note">Билет появится в вашем кабинете. Можно указать имя и телефон другого покупателя.</span>
           } @else {
             <span class="note">Есть личный кабинет? <a [routerLink]="['/cabinet/login']" [queryParams]="{ returnUrl: '/order' }">Войдите</a> — имя и телефон подставятся, а билет сохранится в кабинете. Покупать без входа тоже можно.</span>
           }

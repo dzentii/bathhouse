@@ -21,6 +21,7 @@ const main: Role[] = ['owner', 'admin'],
 export const sections: [string, string, Role[]][] = [
   ['today', 'Сегодня', [...manage, 'cashier']],
   ['operations', 'Сводка', main],
+  ['issues', 'Проблемы', main],
   ['orders', 'Заказы', main],
   ['cashier', 'Касса', sell],
   ['shifts', 'Смены', [...sell, 'accountant']],
@@ -36,6 +37,7 @@ export const sections: [string, string, Role[]][] = [
   ['reports', 'Отчёты', [...main, 'accountant']],
   ['logs', 'Журналы', manage],
   ['employees', 'Сотрудники', ['owner']],
+  ['visitor-recovery', 'Восстановление посетителя', ['owner']],
   ['profile', 'Профиль', Object.keys(roles) as Role[]],
 ];
 export function allowed(role: Role, path: string, all: boolean) {

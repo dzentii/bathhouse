@@ -1,0 +1,256 @@
+@let p = data();
+@let t = p.turnover;
+@let a = p.attendance;
+<small>Рассчитано {{ dt(p.calculated_at) }} · Екатеринбург</small>
+<h3>Оборот по дате операции</h3>
+<dl class="totals">
+  <div>
+    <dt>Поступления</dt>
+    <dd>{{ money(t.gross_kopecks) }}</dd>
+  </div>
+  <div>
+    <dt>Возвраты</dt>
+    <dd>{{ money(t.refunded_kopecks) }}</dd>
+  </div>
+  <div class="net">
+    <dt>Итого</dt>
+    <dd>{{ money(t.net_kopecks) }}</dd>
+  </div>
+  <div>
+    <dt>Сайт</dt>
+    <dd>{{ money(t.web_net_kopecks) }}</dd>
+  </div>
+  <div>
+    <dt>Наличные</dt>
+    <dd>{{ money(t.cash_net_kopecks) }}</dd>
+  </div>
+  <div>
+    <dt>Карта</dt>
+    <dd>{{ money(t.card_net_kopecks) }}</dd>
+  </div>
+</dl>
+<p>
+  Поступления включают доплаты за время {{ money(t.overtime_kopecks) }}. Удержания
+  {{ money(t.withheld_kopecks) }} уже учтены в итоге.
+</p>
+<p>
+  Кассовые операции с верной привязкой к сменам <strong>{{ money(t.shift_net_kopecks) }}</strong>
+</p>
+@if (t.unmatched_count > 0) {
+  <p class="work-error" role="alert">
+    Ошибки привязки к смене · операций {{ t.unmatched_count }} · итог {{ money(t.unmatched_net_kopecks) }}
+  </p>
+}
+<details>
+  <summary>Операции по группам · {{ p.movements.length }}</summary>
+  @if (p.movements.length) {
+    <report-pager #movements [rows]="p.movements" />
+    <div class="table-wrap" tabindex="0">
+      <table class="table" aria-label="Группы операций">
+        <thead>
+          <tr>
+            <th>Дата</th>
+            <th>Баня / отделение</th>
+            <th>Смена</th>
+            <th>Метод</th>
+            <th>Вид / причина</th>
+            <th>Операций</th>
+            <th>Поступления</th>
+            <th>Возвраты</th>
+            <th>Удержано</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (m of movements.visible(); track $index) {
+            <tr [class.invalid]="!m.valid_shift">
+              <td data-label="Дата">{{ m.date }}</td>
+              <td data-label="Баня / отделение">
+                {{ bath(m.bath_id) }}<small>{{ unit(m.department_id) }}</small>
+              </td>
+              <td data-label="Смена">
+                @if (m.shift_id) {
+                  <a routerLink="/admin/shifts" [queryParams]="{ bath_id: m.bath_id, shift: m.shift_id }">{{
+                    m.shift_id
+                  }}</a>
+                } @else {
+                  —
+                }
+                @if (!m.valid_shift) {
+                  <strong>Ошибка привязки</strong>
+                }
+              </td>
+              <td data-label="Метод">{{ names[m.method] || m.method }}</td>
+              <td data-label="Вид / причина">
+                {{ kinds[m.kind] || m.kind }}
+                @if (m.reason) {
+                  <small>{{ reason(m.reason) }}</small>
+                }
+              </td>
+              <td data-label="Операций" class="amount">{{ m.count }}</td>
+              <td data-label="Поступления" class="amount">{{ money(m.gross_kopecks) }}</td>
+              <td data-label="Возвраты" class="amount">{{ money(m.refunded_kopecks) }}</td>
+              <td data-label="Удержано" class="amount">{{ money(m.withheld_kopecks) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p>Операций за период нет.</p>
+  }
+</details>
+@if (showShifts()) {
+  <details>
+    <summary>Закрытые смены · {{ p.closed_shifts.length }}</summary>
+    <p>На дату закрытия учтена вся смена, включая остаток на открытии и операции до полуночи.</p>
+    @if (p.closed_shifts.length) {
+      <report-pager #shifts [rows]="p.closed_shifts" />
+      <div class="table-wrap" tabindex="0">
+        <table class="table" aria-label="Закрытые смены">
+          <thead>
+            <tr>
+              <th>Баня</th>
+              <th>Смена</th>
+              <th>Закрыта</th>
+              <th>Ожидалось</th>
+              <th>В кассе</th>
+              <th>Разница</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (s of shifts.visible(); track s.shift_id) {
+              <tr>
+                <td data-label="Баня">{{ bath(s.bath_id) }}</td>
+                <td data-label="Смена">
+                  <a routerLink="/admin/shifts" [queryParams]="{ bath_id: s.bath_id, shift: s.shift_id }">{{
+                    s.shift_id
+                  }}</a>
+                </td>
+                <td data-label="Закрыта">{{ dt(s.closed_at) }}</td>
+                <td data-label="Ожидалось" class="amount">{{ money(s.expected_kopecks) }}</td>
+                <td data-label="В кассе" class="amount">{{ money(s.actual_kopecks) }}</td>
+                <td data-label="Разница" class="amount" [class.invalid]="s.difference_kopecks !== 0">
+                  {{ s.difference_kopecks < 0 ? 'Недостача' : s.difference_kopecks > 0 ? 'Излишек' : '' }}
+                  {{ money(s.difference_kopecks) }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p>Нет закрытых смен.</p>
+    }
+  </details>
+}
+<h3>Посещения по дате начала</h3>
+<dl class="totals">
+  <div>
+    <dt>Ожидалось гостей</dt>
+    <dd>{{ a.expected_guests }}</dd>
+  </div>
+  <div>
+    <dt>Вошли</dt>
+    <dd>{{ a.entered_guests }}</dd>
+  </div>
+  <div>
+    <dt>Внутри</dt>
+    <dd>{{ a.inside_guests }}</dd>
+  </div>
+  <div>
+    <dt>Опоздали</dt>
+    <dd>{{ a.late_guests }}</dd>
+  </div>
+  <div>
+    <dt>Не пришли</dt>
+    <dd>{{ a.no_show_guests }}</dd>
+  </div>
+  <div>
+    <dt>Сверх времени, чел.-мин</dt>
+    <dd>{{ minutes(a.overtime_guest_seconds) }}</dd>
+  </div>
+</dl>
+<p>
+  Забронировано ресурсов <strong>{{ a.reserved_resources }}</strong
+  >. Неявки рассчитываются после окончания сеанса или аренды.
+</p>
+<details>
+  <summary>Сеансы и загрузка · {{ p.sessions.length }}</summary>
+  <p>
+    Для отделений без выбора мест показаны дни. Размер схемы указан на момент расчёта. За прошлые дни могут
+    быть доступны только интервалы с заказами.
+  </p>
+  @if (p.sessions.length) {
+    <report-pager #sessions [rows]="p.sessions" />
+    <div class="table-wrap" tabindex="0">
+      <table class="table" aria-label="Посещения и загрузка">
+        <thead>
+          <tr>
+            <th>Баня / отделение</th>
+            <th>Режим / интервал</th>
+            <th>Резерв ресурсов</th>
+            <th>Размер схемы</th>
+            <th>Ожидалось</th>
+            <th>Вошли</th>
+            <th>Внутри</th>
+            <th>Опоздали</th>
+            <th>Не пришли</th>
+            <th>Сверх, чел.-мин</th>
+            <th>Освобождено</th>
+            <th>Резерв истёк</th>
+            <th>Отменил сотрудник</th>
+            <th>Отмена баней</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (s of sessions.visible(); track $index) {
+            <tr>
+              <td data-label="Баня / отделение">
+                {{ bath(s.bath_id) }}<small>{{ unit(s.department_id) }}</small>
+              </td>
+              <td data-label="Режим / интервал">
+                {{ names[s.mode] || s.mode }}
+                <small>{{
+                  s.mode === 'info' ? day(s.starts_at) : dt(s.starts_at) + ' — ' + dt(s.ends_at)
+                }}</small>
+              </td>
+              <td data-label="Резерв ресурсов">{{ s.reserved_resources }}</td>
+              <td data-label="Размер схемы">{{ s.reference_resources }}</td>
+              <td data-label="Ожидалось">{{ s.expected_guests }}</td>
+              <td data-label="Вошли">{{ s.entered_guests }}</td>
+              <td data-label="Внутри">{{ s.inside_guests }}</td>
+              <td data-label="Опоздали">{{ s.late_guests }}</td>
+              <td data-label="Не пришли">{{ s.no_show_guests }}</td>
+              <td data-label="Сверх, чел.-мин">{{ minutes(s.overtime_guest_seconds) }}</td>
+              <td data-label="Освобождено">{{ s.released_orders }}</td>
+              <td data-label="Резерв истёк">{{ s.expired_holds }}</td>
+              <td data-label="Отменил сотрудник">{{ s.staff_cancellations }}</td>
+              <td data-label="Отмена баней">{{ s.facility_orders }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p>Нет интервалов за период.</p>
+  }
+</details>
+<h3>Освобождения и отмены</h3>
+<div class="work-row">
+  <span
+    >Освобождённые заказы <b>{{ a.released_orders }}</b></span
+  >
+  <span
+    >Истёкшие резервы <b>{{ a.expired_holds }}</b></span
+  >
+  <span
+    >Отмены сотрудником <b>{{ a.staff_cancellations }}</b></span
+  >
+  <span
+    >Отмены баней <b>{{ a.facility_orders }}</b></span
+  >
+</div>
+<small
+  >Один заказ может попасть в несколько категорий. Причины возвратов указаны в операциях, подробности ручных
+  отмен доступны в истории заказа при наличии прав.</small
+>

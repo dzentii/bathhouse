@@ -224,7 +224,7 @@ export class OrderPage {
     this.error.set(null);
     this.api.createHold(d.selection, d.guests, buyer, q.total, this.idemKey.key, this.customer.token || undefined).subscribe({
       next: (r) => {
-        this.store.saveAccess(r.order.id, r.accessToken);
+        if (!this.customer.isLoggedIn() || this.api.isDemo) this.store.saveAccess(r.order.id, r.accessToken);
         this.router.navigate(['/payment', r.order.id]);
       },
       error: (e: unknown) => {

@@ -42,6 +42,7 @@ export class ResultPage {
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
   readonly orderId = input.required<string>();
+  readonly inCabinet = computed(() => this.store.isVisitorOrder(this.orderId()));
   token: string | null = null;
   readonly dt = dateTimeEkb;
   readonly sending = signal(false);

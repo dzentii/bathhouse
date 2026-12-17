@@ -1,0 +1,40 @@
+<app-site-header />
+<main class="container work">
+  <h1>Кабинет посетителя</h1>
+  @if(backup();as saved){
+    <section>
+      <h2>Сохраните данные вне браузера</h2>
+      <p>Резервный ключ понадобится для сброса пароля. Скопируйте его сейчас. Повторно посмотреть ключ в кабинете нельзя.</p>
+      @if(mode==='reset'){<p>Прежний ключ и старые сеансы больше не действуют.</p>}
+      <strong>Идентификатор посетителя</strong><code>{{saved.id}}</code>
+      <strong>Резервный ключ</strong><code>{{saved.key}}</code>
+      <button class="primary" (click)="finish()">Я сохранил данные</button>
+    </section>
+  } @else if(action.api.state.current()){
+    <a [routerLink]="next">Продолжить</a>
+  } @else {
+    <div class="work-row">
+      @for(m of modes;track m){<button [attr.aria-pressed]="mode===m" [disabled]="action.locked()||code.action.locked()" (click)="code.clear();switch(m)">{{names[m]}}</button>}
+    </div>
+    <section [class.invalid]="action.status()===400">
+      @if(mode==='restore'){
+        <p>Сначала обратитесь к владельцу бани. После проверки личности и одобрения смены номера у вас будет 10 минут для входа с действующим паролем.</p>
+        <label>Идентификатор посетителя<input [(ngModel)]="id" [disabled]="action.locked()" [attr.aria-invalid]="!!id&&!uuid.test(id.trim())"></label>
+      }
+      <label>{{mode==='restore'?'Новый телефон':'Телефон'}} в международном формате
+        <input type="tel" autocomplete="tel" placeholder="+7 999 123-45-67" [(ngModel)]="phone" [disabled]="action.locked()||code.action.locked()" [attr.aria-invalid]="!!phone&&!phonePattern.test(normalize(phone))">
+      </label>
+      <visitor-code #code [purpose]="mode" [phone]="phone" [disabled]="action.locked()" />
+      @if(mode==='reset'){
+        <label>Резервный ключ<input type="password" autocomplete="off" [(ngModel)]="recovery" [disabled]="action.locked()"></label>
+      }
+      <label>{{mode==='reset'?'Новый пароль':'Пароль'}} · 12–72 байта UTF-8
+        <input type="password" [autocomplete]="mode==='register'||mode==='reset'?'new-password':'current-password'" [(ngModel)]="password" [disabled]="action.locked()" [attr.aria-invalid]="!!password&&!passwordValid(password)">
+      </label>
+      <visitor-status />
+      <button class="primary" [disabled]="action.locked()||!valid()||!code.proof()" (click)="submit(code)">{{titles[mode]}}</button>
+    </section>
+    <a [routerLink]="next==='/order'?'/order':'/'">Купить без регистрации</a>
+  }
+</main>
+<app-site-footer />

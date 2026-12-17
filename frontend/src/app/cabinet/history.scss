@@ -1,0 +1,8 @@
+.heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+h2{font-size:clamp(28px,4vw,40px)}
+article .heading{font-size:18px;color:var(--green-dark)}
+article .work-row{gap:8px}
+nav.work-row{gap:6px}
+nav button{flex:1}
+section label{flex:1 1 155px}
+@media print{ :host>button{display:none} }

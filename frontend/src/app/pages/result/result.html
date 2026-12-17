@@ -70,7 +70,11 @@
             @if (payment.isLoading()) {
               <p>Проверяем доступность билета…</p>
             } @else if (o?.ticketToken && o && o.status === 'confirmed' && !o.fullyReturned) {
-              <ticket-actions [order]="o" [now]="now()" (updated)="payment.set(fromOrder($event))" />
+              @if(inCabinet()){
+                <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{tab:'tickets',order_id:o.id}">Билет в кабинете</a>
+              } @else {
+                <ticket-actions [order]="o" [now]="now()" (updated)="payment.set(fromOrder($event))" />
+              }
             } @else if (!o?.fullyReturned) {
               <p class="note">Ссылка на билет недоступна.</p>
             }
@@ -150,7 +154,7 @@
         }
       }
       @if (o && (view() === 'success' || (balance(o) && view() === 'declined'))) {
-        @if (o.canRequest) {
+        @if (o.canRequest && !inCabinet()) {
           <button class="btn btn-ghost" (click)="cancel(o)" [disabled]="sending()">Запросить отмену</button>
         }
         @if (o.cancelledAt) {

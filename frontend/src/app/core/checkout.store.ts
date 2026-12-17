@@ -1,4 +1,5 @@
-import { Injectable, signal } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import { VisitorState } from './visitor-session';
 import { Buyer, Guests, Selection } from './models';
 import { restoreSelection } from './format';
 
@@ -20,7 +21,28 @@ function write(storage: () => Storage, key: string, value: unknown): void {
  */
 @Injectable({ providedIn: 'root' })
 export class CheckoutStore {
+  readonly visitor = inject(VisitorState);
   readonly draft = signal<Draft | null>(this.readDraft());
+  private readonly owned = signal(read<string[]>(() => sessionStorage, 'sb-visitor:orders') ?? []);
+  constructor() {
+    // Migrate existing guest purchases once, without leaving credentials in persistent storage.
+    const old = read<Record<string, string>>(() => localStorage, TOKENS);
+    if (old) {
+      write(() => sessionStorage, TOKENS, { ...old, ...read<object>(() => sessionStorage, TOKENS) });
+      try { localStorage.removeItem(TOKENS); } catch {}
+    }
+    this.visitor.ended.subscribe(() => {
+      this.owned.set([]);
+      this.claimed.set(new Map());
+      this.draft.set(null);
+    });
+  }
+  useVisitor(id: string) {
+    if (!this.visitor.token || this.owned().includes(id)) return;
+    this.owned.update(ids => [...ids, id]);
+    write(() => sessionStorage, 'sb-visitor:orders', this.owned());
+  }
+  isVisitorOrder(id: string) { return this.owned().includes(id); }
 
   private readDraft(): Draft | null {
     const saved = read<Draft>(() => sessionStorage, KEY);
@@ -52,20 +74,25 @@ export class CheckoutStore {
     this.claimed.update((items) => new Map(items).set(id, token));
   }
   saveAccess(orderId: string, token: string): void {
-    const all = read<Record<string, string>>(() => localStorage, TOKENS) ?? {};
+    if (!token || token === this.visitor.token) return;
+    const all = read<Record<string, string>>(() => sessionStorage, TOKENS) ?? {};
     all[orderId] = token;
-    write(() => localStorage, TOKENS, all);
+    write(() => sessionStorage, TOKENS, all);
   }
 
   savedOrders(): string[] {
-    const saved = read<Record<string, string>>(() => localStorage, TOKENS);
+    const saved = read<Record<string, string>>(() => sessionStorage, TOKENS);
     return Object.keys(saved ?? {}).filter(id => /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)).reverse();
   }
 
   access(orderId: string): string | null {
+    if (this.isVisitorOrder(orderId)) return this.visitor.token || null;
+    return this.guestAccess(orderId);
+  }
+  guestAccess(orderId: string): string | null {
     return this.claimed().get(orderId)
       ?? read<string>(() => sessionStorage, 'sb-claimed:' + orderId)
-      ?? (read<Record<string, string>>(() => localStorage, TOKENS) ?? {})[orderId]
+      ?? (read<Record<string, string>>(() => sessionStorage, TOKENS) ?? {})[orderId]
       ?? null;
   }
 }

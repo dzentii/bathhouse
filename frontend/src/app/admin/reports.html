@@ -1,6 +1,9 @@
 <div class="work">
   <h1 class="admin-h1">Отчёты</h1>
-  <p>Тестовая оплата · Екатеринбург. Визиты отнесены к дню начала, занятость распределена по дням.</p>
+  <p>
+    <strong>Тестовые расчёты</strong> · Время Екатеринбурга. Оборот учитывается по дате операции, посещения —
+    по дате начала визита.
+  </p>
   <work-scope [p]="this" [all]="true" [anyDep]="true" (changed)="change()" />
   <work-status [page]="this" />
   <div class="work-row no-print">
@@ -15,120 +18,154 @@
     <button [disabled]="busy() || !summary" (click)="save()">Сохранить снимок</button
     ><button (click)="print()">Печать</button>
   </div>
-  <details [open]="!!params['order_id']">
-    <summary>Реестр возвратов</summary>
-    <p>Период, баня и отделение выбраны выше. Итоги включают все страницы.</p>
-    <div class="work-row">
-      <label
-        >Номер заказа<input [(ngModel)]="refundOrder" [disabled]="busy()" (ngModelChange)="refunds = undefined"
-      /></label>
-      <button (click)="showRefunds()" [disabled]="busy() || !valid">Показать возвраты</button>
-    </div>
-    @if (refunds; as report) {
-      <strong
-        >Возвратов {{ report.count }} · Возвращено {{ money(report.refund_kopecks) }} · Удержано
-        {{ money(report.withheld_kopecks) }}</strong
-      >
-      @for (r of report.items; track $index) {
-        <section>
-          <strong>{{ dt(r.created_at) }} · Заказ {{ r.order_id }}</strong>
-          <p>
-            {{ bathName(r.bath_id) }} · {{ r.department_id }} · Сотрудник
-            {{ r.actor_id }}
-            @if (r.shift_id) {
-              · Смена {{ r.shift_id }}
-            }
-          </p>
-          <p>
-            {{ names[r.method] || r.method }} · Места {{ r.seat_indices.join(', ') || '—' }} ·
-            {{ refundReason(r.reason) }}
-            @if (r.comment) {
-              · {{ r.comment }}
-            }
-          </p>
-          <p>Возврат {{ money(r.refund_kopecks) }} · Удержание {{ money(r.withheld_kopecks) }}</p>
-          @if (r.reconciliation; as rec) {
-            <order-reconciliation [orderId]="r.order_id" [data]="rec" />
-          }
-          @if (admin) {
-            <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
-          }
-        </section>
-      } @empty {
-        <p>Возвратов нет.</p>
+  <div class="tools">
+    <details class="no-print">
+      <summary>Архив отчётов</summary>
+      <button [disabled]="busy()" (click)="history()">Показать снимки</button>
+      @for (a of archive; track a.id) {
+        <button [disabled]="busy()" [attr.aria-pressed]="a.id === saved?.snapshot?.id" (click)="show(a.id)">
+          {{ dt(a.saved_at) }} · {{ a.saved_by }} · {{ a.from }} — {{ a.to }} · бани
+          {{ a.bath_ids.join(', ') }}
+          {{ a.department_id ? ' · ' + a.department_id : '' }}
+        </button>
       }
-      <div class="work-row">
-        <button [disabled]="busy() || !refundOffset" (click)="showRefunds(refundOffset - limit)">Назад</button>
-        Страница {{ 1 + refundOffset / limit }}
-        <button
-          [disabled]="busy() || refundOffset + limit >= report.count || refundOffset >= 10000"
-          (click)="showRefunds(refundOffset + limit)"
-        >
-          Далее
-        </button>
-      </div>
-    }
-  </details>
-  <details>
-    <summary>Проблемы эквайринга</summary>
-    <p>Список по выбранной бане за всё время, по всем отделениям.</p>
-    <button (click)="showAcquiring()" [disabled]="busy()">Обновить список</button>
-    @if (acquiring; as report) {
-      @for (r of report.items; track r.payment_id) {
-        <section>
-          <strong>{{ issues[r.issue] || r.issue }} · {{ r.provider }}</strong>
-          <p>Заказ {{ r.order_id }} · Платёж {{ r.payment_id }} · {{ money(r.amount_kopecks) }}</p>
-          <p>
-            Задание на возврат {{ money(r.refund_target_kopecks) }} · Подтверждено банком
-            {{ money(r.bank_refunded_kopecks) }}
-          </p>
-          <p>
-            Создан {{ dt(r.created_at) }} · Следующая проверка {{ r.next_check_at ? dt(r.next_check_at) : '—' }} ·
-            Результат {{ r.last_result || '—' }}
-          </p>
-        </section>
-      } @empty {
-        <p>Проблем на этой странице нет.</p>
+      @if (cursor) {
+        <button [disabled]="busy()" (click)="history(true)">Ещё снимки</button>
       }
+    </details>
+    <details [open]="!!params['order_id']">
+      <summary>Реестр возвратов</summary>
+      <p>Период, баня и отделение выбраны выше. Итоги включают все страницы.</p>
       <div class="work-row">
-        <button [disabled]="busy() || !acquiringOffset" (click)="showAcquiring(acquiringOffset - limit)">
-          Назад
-        </button>
-        Страница {{ 1 + acquiringOffset / limit }}
-        <button
-          [disabled]="busy() || report.items.length < limit || acquiringOffset >= 10000"
-          (click)="showAcquiring(acquiringOffset + limit)"
-        >
-          Далее
-        </button>
+        <label
+          >Номер заказа<input
+            [(ngModel)]="refundOrder"
+            [disabled]="busy()"
+            (ngModelChange)="refunds = undefined"
+        /></label>
+        <button (click)="showRefunds()" [disabled]="busy() || !valid">Показать возвраты</button>
       </div>
-    }
-  </details>
-  @for (r of [summary, saved?.report]; track $index) {
+      @if (refunds; as report) {
+        <strong
+          >Возвратов {{ report.count }} · Возвращено {{ money(report.refund_kopecks) }} · Удержано
+          {{ money(report.withheld_kopecks) }}</strong
+        >
+        @for (r of report.items; track $index) {
+          <section>
+            <strong>{{ dt(r.created_at) }} · Заказ {{ r.order_id }}</strong>
+            <p>
+              {{ bathName(r.bath_id) }} · {{ r.department_id }} · Сотрудник
+              {{ r.actor_id }}
+              @if (r.shift_id) {
+                · Смена {{ r.shift_id }}
+              }
+            </p>
+            <p>
+              {{ names[r.method] || r.method }} · Места {{ r.seat_indices.join(', ') || '—' }} ·
+              {{ refundReason(r.reason) }}
+              @if (r.comment) {
+                · {{ r.comment }}
+              }
+            </p>
+            <p>Возврат {{ money(r.refund_kopecks) }} · Удержание {{ money(r.withheld_kopecks) }}</p>
+            @if (r.reconciliation; as rec) {
+              <order-reconciliation [orderId]="r.order_id" [data]="rec" />
+            }
+            @if (admin) {
+              <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
+            }
+          </section>
+        } @empty {
+          <p>Возвратов нет.</p>
+        }
+        <div class="work-row">
+          <button [disabled]="busy() || !refundOffset" (click)="showRefunds(refundOffset - limit)">
+            Назад
+          </button>
+          Страница {{ 1 + refundOffset / limit }}
+          <button
+            [disabled]="busy() || refundOffset + limit >= report.count || refundOffset >= 10000"
+            (click)="showRefunds(refundOffset + limit)"
+          >
+            Далее
+          </button>
+        </div>
+      }
+    </details>
+    <details>
+      <summary>Проблемы эквайринга</summary>
+      <p>Список по выбранной бане за всё время, по всем отделениям.</p>
+      <button (click)="showAcquiring()" [disabled]="busy()">Обновить список</button>
+      @if (acquiring; as report) {
+        @for (r of report.items; track r.payment_id) {
+          <section>
+            <strong>{{ issues[r.issue] || r.issue }} · {{ r.provider }}</strong>
+            <p>Заказ {{ r.order_id }} · Платёж {{ r.payment_id }} · {{ money(r.amount_kopecks) }}</p>
+            <p>
+              Задание на возврат {{ money(r.refund_target_kopecks) }} · Подтверждено банком
+              {{ money(r.bank_refunded_kopecks) }}
+            </p>
+            <p>
+              Создан {{ dt(r.created_at) }} · Следующая проверка
+              {{ r.next_check_at ? dt(r.next_check_at) : '—' }} · Результат {{ r.last_result || '—' }}
+            </p>
+          </section>
+        } @empty {
+          <p>Проблем на этой странице нет.</p>
+        }
+        <div class="work-row">
+          <button [disabled]="busy() || !acquiringOffset" (click)="showAcquiring(acquiringOffset - limit)">
+            Назад
+          </button>
+          Страница {{ 1 + acquiringOffset / limit }}
+          <button
+            [disabled]="busy() || report.items.length < limit || acquiringOffset >= 10000"
+            (click)="showAcquiring(acquiringOffset + limit)"
+          >
+            Далее
+          </button>
+        </div>
+      }
+    </details>
+  </div>
+  @for (r of [saved?.report, summary]; track $index) {
     @if (r) {
       <section>
-        <h2>
-          {{ $index ? 'Неизменяемый снимок' : 'Текущая сводка' }} ·
-          {{ 'date' in r ? r.date : r.from + ' — ' + r.to }}
-        </h2>
-        @if ($index && saved) {
+        <h2>{{ $first ? 'Неизменяемый снимок' : 'Текущая сводка' }} · {{ r.from }} — {{ r.to }}</h2>
+        @if ($first && saved) {
           <p>
             Сохранил {{ saved.snapshot.saved_by }} · {{ dt(saved.snapshot.saved_at) }} · бани
             {{ saved.snapshot.bath_ids.join(', ') }} · {{ saved.snapshot.department_id || 'Все отделения' }}
           </p>
+          <button (click)="saved = undefined">Закрыть снимок</button>
+        } @else {
+          <div class="work-row no-print">
+            <button (click)="accounting()" [disabled]="busy()">Скачать операции CSV</button>
+            <small>Текущие операции за выбранный период. Суммы в копейках.</small>
+          </div>
         }
-        @let t = r.totals;
-        <p>
-          Подтверждения · сайт {{ t.confirmed_web }} · телефон {{ t.confirmed_phone }} · стойка и касса
-          {{ t.confirmed_front_desk }}
-        </p>
-        <strong>Тестовая оплата сайта и кассы {{ money(t.test_paid_kopecks) }}</strong>
-        <p>Резервы {{ t.active_holds }} · отмены {{ t.cancelled_staff }}</p>
-        <p>
-          Занятость в секундах · бронь {{ t.confirmed_resource_seconds }} · удержания
-          {{ t.held_resource_seconds }} · блокировки {{ t.blocked_resource_seconds }}
-        </p>
-        @if ('days' in r) {
+        @if (r.performance; as performance) {
+          <report-performance
+            [data]="performance"
+            [departments]="r.departments"
+            [showShifts]="$first ? !saved?.snapshot?.department_id : !dep"
+          />
+        } @else {
+          <p class="work-note">Детализация отсутствует</p>
+        }
+        <details>
+          <summary>Бронирования и занятость по дням и отделениям</summary>
+          @let t = r.totals;
+          <p>
+            Подтверждения · сайт {{ t.confirmed_web }} · телефон {{ t.confirmed_phone }} · стойка и касса
+            {{ t.confirmed_front_desk }}
+          </p>
+          <strong>Оплата по дате визита до вычета возвратов {{ money(t.test_paid_kopecks) }}</strong>
+          <p>Резервы {{ t.active_holds }} · отмены {{ t.cancelled_staff }}</p>
+          <p>
+            Занятость в секундах · бронь {{ t.confirmed_resource_seconds }} · удержания
+            {{ t.held_resource_seconds }} · блокировки {{ t.blocked_resource_seconds }}
+          </p>
           @for (day of r.days; track day.date) {
             <p>
               {{ day.date }} · подтверждено
@@ -136,16 +173,16 @@
               {{ money(day.totals.test_paid_kopecks) }}
             </p>
           }
-        }
-        @for (d of r.departments; track d.department_id) {
-          <p>
-            {{ d.bath_name }} · {{ d.department_name }} · {{ money(d.test_paid_kopecks) }} · подтверждено
-            {{ d.confirmed_web + d.confirmed_phone + d.confirmed_front_desk }} · удержания {{ d.active_holds }} ·
-            отмены
-            {{ d.cancelled_staff }}
-          </p>
-        }
-        <button (click)="download(r)">Выгрузить CSV</button>
+          @for (d of r.departments; track d.department_id) {
+            <p>
+              {{ d.bath_name }} · {{ d.department_name }} · {{ money(d.test_paid_kopecks) }} · подтверждено
+              {{ d.confirmed_web + d.confirmed_phone + d.confirmed_front_desk }} · удержания
+              {{ d.active_holds }} · отмены
+              {{ d.cancelled_staff }}
+            </p>
+          }
+          <button (click)="download(r)">Скачать сводку по отделениям CSV</button>
+        </details>
       </section>
     }
   }
@@ -189,7 +226,10 @@
       <strong
         >Заказов {{ details.length }} · оплачено {{ money(paid) }}
         @if (!source && !status && summary) {
-          · {{ paid === summary.totals.test_paid_kopecks ? 'Суммы совпадают' : 'Проверьте расхождение со сводкой' }}
+          ·
+          {{
+            paid === summary.totals.test_paid_kopecks ? 'Суммы совпадают' : 'Проверьте расхождение со сводкой'
+          }}
         }
       </strong>
     }
@@ -198,7 +238,9 @@
     <h2>Продажи по моменту подтверждения</h2>
     <div class="work-row">
       <label>С<input type="datetime-local" [(ngModel)]="start" (change)="sales = undefined" /></label
-      ><label>До, не включая<input type="datetime-local" [(ngModel)]="end" (change)="sales = undefined" /></label>
+      ><label
+        >До, не включая<input type="datetime-local" [(ngModel)]="end" (change)="sales = undefined"
+      /></label>
       <button [disabled]="busy() || !saleRange" (click)="shift()">Сверить</button>
     </div>
     @if (!saleRange) {
@@ -222,18 +264,6 @@
           {{ money(s.amount_kopecks - (s.refunded_kopecks ?? 0)) }}
         </p>
       }
-    }
-  </section>
-  <section class="no-print">
-    <h2>Архив</h2>
-    <button [disabled]="busy()" (click)="history()">Показать снимки</button>
-    @for (a of archive; track a.id) {
-      <button (click)="show(a.id)">
-        {{ dt(a.saved_at) }} · {{ a.saved_by }} · {{ a.from }} — {{ a.to }} · бани {{ a.bath_ids.join(', ') }}
-      </button>
-    }
-    @if (cursor) {
-      <button (click)="history(true)">Ещё снимки</button>
     }
   </section>
 </div>

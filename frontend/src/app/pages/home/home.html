@@ -9,7 +9,7 @@
 
   @if (orders.length) {
     <details class="stack">
-      <summary class="link-btn">Мои заказы в этом браузере</summary>
+      <summary class="link-btn">Гостевые заказы в этой вкладке</summary>
       <p class="note">Выберите заказ, чтобы снова открыть билет или скачать PDF.</p>
       @for (id of orders; track id) {
         <p><a [routerLink]="['/my-orders', id]">{{id}}</a></p>

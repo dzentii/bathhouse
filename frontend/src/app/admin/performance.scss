@@ -1,0 +1,141 @@
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  font-variant-numeric: tabular-nums;
+}
+h3 {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font: 600 23px var(--serif);
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+  gap: 1px;
+  border: 1px solid var(--line);
+  background: var(--line);
+  div {
+    padding: 14px 16px;
+    background: var(--bg);
+  }
+  dt {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  dd {
+    margin: 6px 0 0;
+    font-weight: 600;
+    font-size: 21px;
+  }
+  .net {
+    background: var(--surface-hover);
+    color: var(--green-dark);
+  }
+}
+.table-wrap {
+  container-type: inline-size;
+}
+.table {
+  td,
+  th {
+    padding: 12px 9px;
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  th {
+    letter-spacing: 0.02em;
+  }
+  td {
+    font-size: 14px;
+    max-width: 24ch;
+    overflow-wrap: anywhere;
+  }
+  @container (min-width: 801px) {
+    td:has(small) {
+      min-width: 14ch;
+    }
+    td:first-child {
+      min-width: 12ch;
+    }
+  }
+  small,
+  strong {
+    display: block;
+    margin-top: 4px;
+  }
+  a {
+    display: inline-block;
+    width: 15ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--green-dark);
+  }
+  .amount {
+    white-space: nowrap;
+    text-align: right;
+  }
+  .invalid {
+    background: var(--error-bg);
+    color: var(--error-strong);
+  }
+}
+@container (max-width: 800px) {
+  .table {
+    display: block;
+    thead {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    tbody {
+      display: block;
+    }
+    tr {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 108px), 1fr));
+      gap: 12px;
+      padding: 14px;
+      break-inside: avoid;
+    }
+    tr + tr {
+      border-top: 2px solid var(--line);
+    }
+    tr td {
+      min-width: 0;
+      max-width: none;
+      text-align: left;
+      white-space: normal;
+      padding: 0;
+      border: 0;
+    }
+    td::before {
+      content: attr(data-label);
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+    a {
+      width: auto;
+    }
+    td:has(small),
+    td:has(a) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+@media (max-width: 600px) {
+  .totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    div {
+      padding: 10px;
+    }
+    dd {
+      font-size: 17px;
+    }
+  }
+}

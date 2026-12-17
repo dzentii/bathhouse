@@ -6,7 +6,7 @@ import { owesBalance, paymentDeadline, paymentAmount } from '../payments';
 import { CheckoutStore } from '../checkout.store';
 import { Injectable, inject } from '@angular/core';
 import { HttpBackend, HttpClient, HttpErrorResponse, HttpHeaders, HttpParameterCodec, HttpParams } from '@angular/common/http';
-import { Observable, catchError, defer, firstValueFrom, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, tap, throwError, timeout, toArray } from 'rxjs';
+import { Observable, catchError, defer, firstValueFrom, forkJoin, from, map, mergeMap, of, shareReplay, switchMap, takeUntil, tap, throwError, timeout, toArray } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { BookingApi } from './booking-api';
 import {
@@ -44,6 +44,7 @@ const STRICT_CODEC: HttpParameterCodec = {
 interface PriceChange { previous: number; confirmed: boolean }
 interface SavedPayment {
   key: string;
+  previousAttemptId?: string;
   body: WPaymentRequest;
   paymentId?: string;
   finished?: boolean;
@@ -202,7 +203,12 @@ export class HttpBookingApi extends BookingApi {
   private base = environment.apiBaseUrl;
 
   readonly isDemo = false;
-  readonly supportsCabinet = false;
+  readonly supportsCabinet = true;
+
+  constructor() {
+    super();
+    this.checkout.visitor.ended.subscribe(() => this.payments.clear());
+  }
 
   ticketPdfUrl(ticketToken: string): string | null { return `${this.base}/tickets/${encodeURIComponent(ticketToken)}/pdf`; }
 
@@ -214,6 +220,16 @@ export class HttpBookingApi extends BookingApi {
     if (opts.key) h = h.set('X-Idempotency-Key', opts.key);
     return h;
   }
+  private sessionRequest<T>(request: Observable<T>, token?: string): Observable<T> {
+    const state = this.checkout.visitor;
+    const visitor = token && token === state.token;
+    return (visitor ? request.pipe(takeUntil(state.ended)) : request).pipe(
+      catchError((e: HttpErrorResponse) => {
+        if (visitor && e.status === 401 && state.token === token) state.logout();
+        return throwError(() => toApiError(e));
+      }),
+    );
+  }
   private get<T>(
     path: string,
     params?: Record<string, string | number | boolean | undefined>,
@@ -222,13 +238,11 @@ export class HttpBookingApi extends BookingApi {
     // Строгое кодирование: стандартный кодировщик не экранирует «+» в «+05:00», и сервер читает его как пробел.
     let p = new HttpParams({ encoder: STRICT_CODEC });
     for (const [k, v] of Object.entries(params ?? {})) if (v !== undefined && v !== '') p = p.set(k, String(v));
-    return this.http
-      .get<T>(this.base + path, {
+    return this.sessionRequest(this.http.get<T>(this.base + path, {
         timeout: 18000, params: p, headers: this.headers({ token }),
         ...(token || path.startsWith('/tickets/') || path === '/closures' ? { cache: 'no-store' as const } : {}),
         ...(path === '/closures' ? { credentials: 'omit' as const } : {}),
-      })
-      .pipe(catchError((e) => throwError(() => toApiError(e))));
+      }), token);
   }
   private send<T>(
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -236,9 +250,9 @@ export class HttpBookingApi extends BookingApi {
     body: unknown,
     opts: { token?: string; key?: string } = {},
   ): Observable<T> {
-    return this.http
-      .request<T>(method, this.base + path, { timeout: 18000, body, headers: this.headers(opts) })
-      .pipe(catchError((e) => throwError(() => toApiError(e))));
+    return this.sessionRequest(this.http.request<T>(method, this.base + path, {
+      timeout: 18000, body, headers: this.headers(opts),
+    }), opts.token);
   }
 
   /* ---------- Кэш справочников ---------- */
@@ -522,13 +536,14 @@ export class HttpBookingApi extends BookingApi {
   }
 
   override resumeDraft(): Observable<OrderView | null> {
-    const k = 'sb-draft-operation';
+    const k = this.checkout.visitor.token ? 'sb-visitor:draft' : 'sb-draft-operation';
     let prev: { id: string; token: string; expected: number } | null = null;
     try {
       prev = JSON.parse(sessionStorage.getItem(k) || 'null');
     } catch {}
-    if (!prev?.id || !prev.token) return of(null);
-    const { id, token, expected } = prev;
+    const token = this.checkout.visitor.token || prev?.token;
+    if (!prev?.id || !token) return of(null);
+    const { id, expected } = prev;
     return this.getOrder(id, token).pipe(
       map((o) => {
         if (o.status === 'draft') return o;
@@ -570,11 +585,12 @@ export class HttpBookingApi extends BookingApi {
     buyer: Buyer,
     expectedTotal: number,
     idempotencyKey: string,
+    customerToken?: string,
   ): Observable<HoldResult> {
     return this.toWireSelection(selection, guests).pipe(
       switchMap((wire) =>
         defer(() => {
-          const k = 'sb-draft-operation';
+          const k = customerToken ? 'sb-visitor:draft' : 'sb-draft-operation';
           type Draft = {
             create: string;
             body: { selection: WSelection; buyer: Buyer };
@@ -592,19 +608,21 @@ export class HttpBookingApi extends BookingApi {
           const body = { selection: wire, buyer };
           const state: Draft = prev ?? { body, create: idempotencyKey, hold: uuidv4(), expected: expectedTotal };
           const save = () => sessionStorage.setItem(k, JSON.stringify(state));
+          const credential = () => customerToken || state.token;
           const remember = (o: WOrder) => {
             state.id = o.id;
             state.version = o.version;
-            this.checkout.saveAccess(o.id, state.token!);
+            if (customerToken) this.checkout.useVisitor(o.id);
+            else this.checkout.saveAccess(o.id, state.token!);
             save();
           };
           save();
           const load =
-            state.id && state.token
-              ? this.get<WOrder>('/orders/' + state.id, undefined, state.token)
-              : this.send<WCreatedOrder>('POST', '/orders', state.body, { key: state.create }).pipe(
+            state.id && credential()
+              ? this.get<WOrder>('/orders/' + state.id, undefined, credential())
+              : this.send<WCreatedOrder>('POST', customerToken ? '/cabinet/orders' : '/orders', state.body, { key: state.create, token: customerToken }).pipe(
                   tap(({ order, order_token }) => {
-                    state.token = order_token;
+                    if (!customerToken) state.token = order_token;
                     remember(order);
                   }),
                   map((r) => r.order),
@@ -634,7 +652,7 @@ export class HttpBookingApi extends BookingApi {
                 payload = JSON.stringify(patch);
               if (state.patch?.payload !== payload) state.patch = { payload, key: uuidv4() };
               save();
-              return this.send<WOrder>('PATCH', '/orders/' + o.id, patch, { token: state.token, key: state.patch.key }).pipe(
+              return this.send<WOrder>('PATCH', '/orders/' + o.id, patch, { token: credential(), key: state.patch.key }).pipe(
                 tap((updated) => {
                   state.body = body;
                   state.expected = expectedTotal;
@@ -647,13 +665,13 @@ export class HttpBookingApi extends BookingApi {
             switchMap((o) =>
               o.status !== 'draft'
                 ? of({ order: o, price_changed: false })
-                : this.send<WHeldOrder>('POST', '/orders/' + o.id + '/hold', {}, { token: state.token, key: state.hold }),
+                : this.send<WHeldOrder>('POST', '/orders/' + o.id + '/hold', {}, { token: credential(), key: state.hold }),
             ),
             map(({ order, price_changed }) => {
               if (order.amount_kopecks !== state.expected || price_changed)
                 this.savePriceChange(order.id, { previous: state.expected, confirmed: false });
               sessionStorage.removeItem(k);
-              return { order: this.view(order), accessToken: state.token! };
+              return { order: this.view(order), accessToken: credential()! };
             }),
             catchError((e: ApiError) => {
               if (
@@ -788,6 +806,7 @@ export class HttpBookingApi extends BookingApi {
             const mock = provider === 'mock' || !provider; // Pre-1.22 is mock-only.
             const request: SavedPayment = {
               key,
+              previousAttemptId: attempt?.id,
               body: {
                 amount_kopecks: amount,
                 currency: 'RUB',
@@ -845,17 +864,20 @@ export class HttpBookingApi extends BookingApi {
   checkPayment(orderId: string, token: string): Observable<PaymentCheck> {
     const request = this.savedPayment(orderId);
     const path = '/orders/' + encodeURIComponent(orderId) + '/payments/';
-    const history = () => this.paymentHistory(orderId, token).pipe(map((h) => h.attempt?.id));
-    const attemptId =
+    const history = (): Observable<string | undefined> =>
+      this.paymentHistory(orderId, token).pipe(map((h) => h.attempt?.id));
+    const interrupted: Observable<string | undefined> =
+      this.checkout.isVisitorOrder(orderId) ? history() : of(undefined);
+    const attemptId: Observable<string | undefined> =
       !request || request.finished
         ? history()
         : request.paymentId
           ? of(request.paymentId)
-          : this.postPayment(orderId, token, request).pipe(
-              map((a) => {
-                this.savePayment(orderId, { ...request, paymentId: a.id });
-                return a.id;
-              }),
+          : interrupted.pipe(
+              switchMap((id) => id && id !== request.previousAttemptId
+                ? of(id)
+                : this.postPayment(orderId, token, request).pipe(map(a => a.id))),
+              tap((paymentId) => this.savePayment(orderId, { ...request, paymentId })),
               catchError((e: ApiError) => (e.conflictKind === 'payment' ? history() : throwError(() => e))),
             );
     return attemptId.pipe(
@@ -894,11 +916,11 @@ export class HttpBookingApi extends BookingApi {
   }
 
   private passRequest<T>(path: string, token: string): Observable<T> {
-    return this.passHttp.get<T>(this.base + path, {
+    return this.sessionRequest(this.passHttp.get<T>(this.base + path, {
       headers: this.headers({ token }).set('ngsw-bypass', 'true'),
       cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
       timeout: 18000,
-    }).pipe(catchError((e) => throwError(() => toApiError(e))));
+    }), token);
   }
   override shareGuestPass(orderId: string, seatIndex: number, orderToken: string) {
     const path = '/orders/' + encodeURIComponent(orderId) + '/guest-passes/' + seatIndex;

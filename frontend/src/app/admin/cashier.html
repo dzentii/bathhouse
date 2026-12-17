@@ -10,6 +10,7 @@
     </section>
   }
   @if (bath) {
+    <cash-visitor-code [bathId]="bath" [orderId]="order?.status==='confirmed' ? order!.id : ''" />
     <section>
       @if (shift; as s) {
         <h2>Смена с {{ dt(s.opened_at) }}</h2>

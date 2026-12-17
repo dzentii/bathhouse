@@ -1,3 +1,4 @@
+@if (!embedded()) {
 <app-site-header>
   @if (current() && !current()?.fullyReturned) {
     <div class="no-print cluster">
@@ -7,6 +8,7 @@
     </div>
   }
 </app-site-header>
+}
 <main class="wrap">
   @if (current(); as o) {
     @if (transferError()) { <p class="disclaimer no-print" role="alert">{{ transferError() }}</p> }
@@ -111,9 +113,11 @@
       </div>
     </article>
     <section class="text-2 about">
-      <span>Сохраните ссылку — по ней билет откроется на телефоне и компьютере без входа в аккаунт.</span>
-      @if (owner(); as id) {
-        <a class="no-print" [routerLink]="['/my-orders',id]">Управление билетом</a>
+      @if(!embedded()){
+        <span>Сохраните ссылку — по ней билет откроется на телефоне и компьютере без входа в аккаунт.</span>
+        @if (owner(); as id) {
+          <a class="no-print" [routerLink]="['/my-orders',id]">Управление билетом</a>
+        }
       }
       @if (ownerOrder.error()) {
         <p role="alert">Заказ недоступен для передачи пропуска. Проверьте соединение и доступ к заказу в браузере покупки.</p>

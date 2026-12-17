@@ -1,5 +1,6 @@
 import { Component, Input, output, OnChanges, viewChild } from '@angular/core';
 import { CashOperations } from './order/cash-operations';
+import { CashVisitorCode } from './visitor-code';
 import { Workspace, controls } from './workspace';
 import { StaffError } from '../core/api/staff';
 import { requireShift } from './shifts';
@@ -13,7 +14,7 @@ import { historyText } from '../core/api/http-booking-api';
 import { WHistoryEntry } from '../core/api/wire';
 @Component({
   selector: 'order-support',
-  imports: [...controls, ReconciliationView, CashOperations],
+  imports: [...controls, ReconciliationView, CashOperations, CashVisitorCode],
   templateUrl: './support.html',
 })
 export class OrderSupport extends Workspace implements OnChanges {
@@ -318,7 +319,10 @@ export class OrderSupport extends Workspace implements OnChanges {
   }
   action(name: string) {
     if (this.cash()?.locked) return;
-    if (name === 'recover' && (!this.expired || !confirm('Завершить резерв ' + this.order.id + '?'))) return;
+    if (name === 'recover') {
+      if (!this.expired || !this.reason.trim() || this.reason.length > 300) return;
+      if (!confirm('Завершить резерв ' + this.order.id + '?')) return;
+    }
     if (name === 'revoke-link' && !confirm('Отозвать ссылку на заказ ' + this.order.id + '?')) return;
     this.run(
       async () => {
@@ -326,7 +330,10 @@ export class OrderSupport extends Workspace implements OnChanges {
           this.path + '/' + name,
           name === 'notes'
             ? { text: this.text.trim(), replaces: this.replaces }
-            : { version: this.order.version, ...(name === 'recover' ? { reason: this.reason.trim() } : {}) },
+            : {
+                version: this.order.version,
+                ...(name === 'recover' ? { action: 'expire_hold', reason: this.reason.trim() } : {}),
+              },
         );
         if (name === 'recover') this.reason = '';
         if (name === 'notes') {

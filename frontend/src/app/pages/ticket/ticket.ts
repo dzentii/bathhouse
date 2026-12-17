@@ -48,6 +48,8 @@ export class TicketPage {
   );
   private api = inject(BookingApi);
   readonly token = input.required<string>();
+  readonly embedded = input(false);
+  readonly allowShare = input(true);
   private store = inject(CheckoutStore);
   readonly owner = computed(() => {
     const id = this.current()?.id;
@@ -126,7 +128,7 @@ export class TicketPage {
   });
   readonly transferable = computed(() => {
     const order = this.ownerOrder.hasValue() && !this.ownerOrder.isLoading() ? this.ownerOrder.value() : undefined;
-    return !!order && order.id === this.owner() && canTransfer(order, this.token());
+    return this.allowShare() && !!order && order.id === this.owner() && canTransfer(order, this.token());
   });
   readonly seatIndex = computed(() => this.pass()?.seat_index ?? 0);
   readonly passGuestCount = passGuestCount;

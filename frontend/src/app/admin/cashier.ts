@@ -27,10 +27,11 @@ import {
 import { uuidv4, isValidPhone, normalizePhone } from '../core/format';
 import { SeatMap } from '../shared/seat-map';
 import { Admission, TicketCheck } from './admission';
+import { CashVisitorCode } from './visitor-code';
 type Checkout = Pick<Order, 'version' | 'quote'> & { id: string };
 
-type Sale = { key: string; path: string; body: object; bath: number };
-@Component({ imports: [GroupSummary, ...controls, TicketCheck, SeatMap, Guardians], templateUrl: './cashier.html' })
+type Sale = { key: string; path: string; body: object; bath: number; actor?: string };
+@Component({ imports: [GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode], templateUrl: './cashier.html' })
 export class Page extends Admission {
   private readonly booking = inject(BookingApi);
   counterCheckFailed = false;
@@ -111,9 +112,14 @@ export class Page extends Admission {
     this.life.onDestroy(() => clearInterval(timer));
     void this.loadIncoming();
     this.run(async () => {
+      // Replaying a committed walk-in sale must not depend on Catalog availability.
+      const saved: Sale | null = JSON.parse(sessionStorage.getItem(this.key) || 'null');
+      if (saved && (!saved.actor || saved.actor === this.me.id) && hasBathAccess(this.me, saved.bath)) {
+        this.pending = saved;
+        if (saved.path.startsWith('walkins/')) this.bath = saved.bath;
+      }
       await this.initScope();
       if (!this.bath) return;
-      this.pending = JSON.parse(sessionStorage.getItem(this.key) || 'null') ?? undefined;
       await this.load();
     });
   }
@@ -565,7 +571,7 @@ export class Page extends Admission {
   }
   submit(path: string, body: object, bath = this.bath) {
     if (this.pending || this.busy()) return;
-    this.pending = { key: uuidv4(), path, body: structuredClone(body), bath };
+    this.pending = { key: uuidv4(), path, body: structuredClone(body), bath, actor: this.me.id };
     this.retry();
   }
   clearPending() {
@@ -573,7 +579,9 @@ export class Page extends Admission {
     sessionStorage.removeItem(this.key);
   }
   get canRetry() {
-    return !!this.pending && (this.pending.bath === this.bath || this.pending.path.endsWith('/accept'));
+    const employee = this.auth.employee();
+    return !!this.pending && !!employee && (!this.pending.actor || this.pending.actor === employee.id) &&
+      hasBathAccess(employee, this.pending.bath) && (this.pending.bath === this.bath || this.pending.path.endsWith('/accept'));
   }
   retry() {
     const op = this.pending;
@@ -643,6 +651,9 @@ export class Page extends Admission {
           throw e;
         }
         this.clearPending();
+        if (op.path.startsWith('walkins/') && this.order?.status === 'confirmed') {
+          this.note.set('Продажа подтверждена. Билет по заказу ' + this.order.id + ' доступен в карточке. Повторять продажу не нужно.');
+        }
         if (op.path.endsWith('/checkout')) {
           this.checkout = undefined;
           this.bookingNumber = this.order?.id ?? this.bookingNumber;

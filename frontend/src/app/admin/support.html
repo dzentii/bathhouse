@@ -1,5 +1,8 @@
 <div class="work">
   @if (admin && order.bookingSource === 'cashier') {
+    @if (order.status === 'confirmed') {
+      <cash-visitor-code class="work" [bathId]="+order.banya.id" [orderId]="order.id" />
+    }
     <cash-operations class="work" [order]="order" [blocked]="busy() || !!pendingRefund" (reload)="cashChanged($event)" />
   }
   <work-status [page]="this" />
@@ -131,6 +134,11 @@
     @if (balance?.state === 'review') {
       <a routerLink="/admin/reports" [queryParams]="{ bath_id: order.banya.id, order_id: order.id }"
         >Проверить реестр возвратов и эквайринг</a
+      >
+    }
+    @if (auth.can('issues')) {
+      <a routerLink="/admin/issues" [queryParams]="{ bath_id: order.banya.id, order_id: order.id }"
+        >Проверить проблемы заказа</a
       >
     }
     @if (unavailable) {

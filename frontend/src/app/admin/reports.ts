@@ -1,11 +1,12 @@
 import { VisitAttendance } from './attendance';
 import { Sales, RefundReport, AcquiringReport, acquiringIssues, refundReason } from '../core/finance';
 import { ReconciliationView } from './reconciliation';
-import { Component } from '@angular/core';
+import { Performance } from './performance';
+import { Component, inject } from '@angular/core';
+import { Accounting } from '../core/api/accounting';
 import { Workspace, controls, iso } from './workspace';
 import { daysBetween } from '../core/format';
 import {
-  DailyOperationalReport,
   PeriodOperationalReport,
   OperationalReportOrders,
   SnapshotPage,
@@ -14,21 +15,39 @@ import {
 } from '../core/api/contract';
 export function reportingRange(from: string, to: string) {
   const days = daysBetween(from, to);
-  return days >= 0 && days < 14;
+  return (
+    days >= 0 &&
+    days < 14 &&
+    [from, to].every(
+      (date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && new Date(date).toISOString().slice(0, 10) === date,
+    )
+  );
 }
 export function csvCell(value: unknown) {
   const s = String(value ?? '');
   return '"' + (/^[\s]*[=+@-]/.test(s) ? "'" : '') + s.replaceAll('"', '""') + '"';
 }
-@Component({ imports: [...controls, ReconciliationView, VisitAttendance], templateUrl: './reports.html' })
+function saveCsv(blob: Blob, name: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+@Component({
+  imports: [...controls, ReconciliationView, VisitAttendance, Performance],
+  templateUrl: './reports.html',
+  styleUrl: './reports.scss',
+})
 export class Page extends Workspace {
+  private readonly exportApi = inject(Accounting);
   from = this.today;
   to = this.today;
   start = this.today + 'T00:00';
   end = this.tomorrow + 'T00:00';
   source = '';
   status = '';
-  summary?: PeriodOperationalReport | DailyOperationalReport;
+  summary?: PeriodOperationalReport;
   sales?: Sales;
   refundOrder = String(this.params['order_id'] ?? '');
   refunds?: RefundReport;
@@ -114,10 +133,7 @@ export class Page extends Workspace {
   async fetch() {
     this.summary = undefined;
     if (!this.valid) throw new Error('Период от 1 до 14 календарных дней включительно.');
-    this.summary =
-      this.from === this.to
-        ? await this.api.get<DailyOperationalReport>('reports/daily', { date: this.from, ...this.area })
-        : await this.api.get<PeriodOperationalReport>('reports/period', this.filter);
+    this.summary = await this.api.get<PeriodOperationalReport>('reports/period', this.filter);
   }
   override refresh() {
     this.run(async () => {
@@ -167,12 +183,14 @@ export class Page extends Workspace {
     this.run(() => this.snapshots(more));
   }
   async read(id: string) {
-    this.saved = await this.api.get<SavedReport>('reports/snapshots/' + id);
+    this.saved = undefined;
+    this.saved = await this.api.get<SavedReport>('reports/snapshots/' + encodeURIComponent(id));
   }
   show(id: string) {
     this.run(() => this.read(id));
   }
   save() {
+    if (!this.summary || !this.valid) return;
     this.run(async () => {
       const r = await this.api.send<SnapshotInfo>('reports/snapshots', this.filter);
       await this.read(r.id);
@@ -182,9 +200,15 @@ export class Page extends Workspace {
   print() {
     window.print();
   }
-  download(r: PeriodOperationalReport | DailyOperationalReport) {
-    const from = 'date' in r ? r.date : r.from,
-      to = 'date' in r ? r.date : r.to;
+  accounting() {
+    if (!this.summary || !this.valid) return;
+    this.run(async () => {
+      const { blob, name } = await this.exportApi.csv(this.filter);
+      if (!this.life.destroyed) saveCsv(blob, name);
+    });
+  }
+  download(r: PeriodOperationalReport) {
+    const { from, to } = r;
     const lines = [
       ['Тестовые данные', from, to],
       [
@@ -214,14 +238,11 @@ export class Page extends Workspace {
         d.blocked_resource_seconds,
       ]),
     ];
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(
+    saveCsv(
       new Blob(['\uFEFF' + lines.map((row) => row.map(csvCell).join(';')).join('\r\n')], {
         type: 'text/csv;charset=utf-8',
       }),
+      'test-' + from + '-' + to + '.csv',
     );
-    a.download = 'test-' + from + '-' + to + '.csv';
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 }

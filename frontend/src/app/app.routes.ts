@@ -5,7 +5,6 @@ import { BookingApi } from './core/api/booking-api';
 import { AdminAuth, adminGuard, sectionGuard } from './core/admin-auth.service';
 import { customerGuard } from './core/customer-auth.service';
 
-/** Кабинет есть только там, где его поддерживает сервер (в бекенде MVP — нет). */
 const checkChanges: CanDeactivateFn<Parameters<typeof dirtyGuard>[0]> = (component) =>
   !component || !inject(AdminAuth).isLoggedIn() || dirtyGuard(component);
 const cabinetEnabled: CanActivateFn = () => inject(BookingApi).supportsCabinet || inject(Router).createUrlTree(['/']);
@@ -71,7 +70,9 @@ export const routes: Routes = [
   {
     path: 'cabinet/login',
     canActivate: [cabinetEnabled],
-    loadComponent: () => import('./cabinet/login/login').then((m) => m.CabinetLoginPage),
+    loadComponent: () => inject(BookingApi).isDemo
+      ? import('./cabinet/login/login').then((m) => m.CabinetLoginPage)
+      : import('./cabinet/access').then((m) => m.AccessPage),
     title: 'Вход в личный кабинет',
   },
   {
@@ -81,12 +82,16 @@ export const routes: Routes = [
     children: [
       {
         path: '',
-        loadComponent: () => import('./cabinet/tickets/tickets').then((m) => m.CabinetTicketsPage),
-        title: 'Мои билеты',
+        loadComponent: () => inject(BookingApi).isDemo
+          ? import('./cabinet/tickets/tickets').then((m) => m.CabinetTicketsPage)
+          : import('./cabinet/history').then((m) => m.HistoryPage),
+        title: 'Мои покупки',
       },
       {
         path: 'profile',
-        loadComponent: () => import('./cabinet/profile/profile').then((m) => m.CabinetProfilePage),
+        loadComponent: () => inject(BookingApi).isDemo
+          ? import('./cabinet/profile/profile').then((m) => m.CabinetProfilePage)
+          : import('./cabinet/profile-page').then((m) => m.ProfilePage),
         title: 'Личные данные',
       },
     ],
@@ -133,6 +138,17 @@ export const routes: Routes = [
         canDeactivate: [checkChanges],
         loadComponent: () => import('./admin/operations').then((m) => m.Page),
         title: 'Сводка · админка',
+      },
+      {
+        path: 'issues',
+        canDeactivate: [checkChanges],
+        loadComponent: () => import('./admin/issues').then((m) => m.Page),
+        title: 'Проблемы · админка',
+      },
+      {
+        path: 'visitor-recovery',
+        loadComponent: () => import('./admin/visitor-recovery').then((m) => m.Page),
+        title: 'Восстановление доступа посетителя',
       },
       {
         path: 'employees',

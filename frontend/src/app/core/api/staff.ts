@@ -10,7 +10,9 @@ import type { ManagedBath, ManagedDepartment } from './contract';
 
 export type Query = Record<string, string | number | boolean | null | undefined>;
 export function compact(q: Query) {
-  return Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+  return Object.fromEntries(Object.entries(q).filter(
+    (entry): entry is [string, string | number | boolean] => entry[1] != null && entry[1] !== '',
+  ));
 }
 export class StaffError extends Error {
   constructor(
@@ -76,6 +78,8 @@ export class Staff {
           const h = e.headers.get('Retry-After');
           if (h) this.cooldown = Number.isFinite(+h) ? Date.now() + 1000 * Number(h) : Date.parse(h);
         }
+        if (e.status === 413 && path.startsWith('reports/'))
+          return throwError(() => new Error('Отчёт слишком большой. Сократите период или выберите отделение.'));
         return throwError(() => new StaffError(e.status, code,
           e.status===404 && (path.startsWith('tickets/') || path.endsWith('/manual-exit'))
             ? 'Проверьте билет, баню и отделение прохода.' : toApiError(e).message, write && uncertain));

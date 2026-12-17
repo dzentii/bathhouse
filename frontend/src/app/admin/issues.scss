@@ -1,0 +1,40 @@
+fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+fieldset .work-row label {
+  flex: 0 1 44ch;
+  grid-template-columns: minmax(0, 1fr);
+}
+work-status:empty {
+  display: none;
+}
+.heading,
+.links,
+.progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 24px;
+}
+.progress {
+  padding: 16px 20px;
+  background: var(--surface-hover);
+  color: var(--green-dark);
+  font-variant-numeric: tabular-nums;
+}
+.links {
+  font-size: 14px;
+}
+a {
+  color: var(--green-dark);
+  text-underline-offset: 3px;
+}
+code {
+  font-size: 13px;
+  color: var(--muted);
+}

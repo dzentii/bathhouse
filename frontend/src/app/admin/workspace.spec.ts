@@ -12,9 +12,15 @@ import { captureClaim, readClaim, forgetClaim } from '../core/claim';
 describe('Staff operations', () => {
   it('restricts direct routes and global bath creation', () => {
     for (const role of ['manager', 'cashier', 'accountant', 'controller'] as const) {
+      expect(allowed(role, 'issues', true)).toBe(false);
       expect(allowed(role, 'orders/:orderId', true)).toBe(false);
       expect(allowed(role, 'employees', true)).toBe(false);
     }
+    for (const role of ['owner', 'admin'] as const) {
+      expect(allowed(role, 'issues', false)).toBe(true);
+      expect(allowed(role, 'reports', false)).toBe(true);
+    }
+    expect(allowed('accountant', 'reports', false)).toBe(true);
     expect(allowed('controller', 'visits', false)).toBe(true);
     expect(allowed('controller', 'cashier', true)).toBe(false);
     expect(allowed('controller', 'reports', true)).toBe(false);
@@ -93,6 +99,9 @@ describe('Staff operations', () => {
   it('counts calendar days inclusively and escapes CSV formula cells', () => {
     expect(reportingRange('2026-12-19', '2027-01-01')).toBe(true);
     expect(reportingRange('2026-12-19', '2027-01-02')).toBe(false);
+    expect(reportingRange('2026-02-29', '2026-03-01')).toBe(false);
+    expect(reportingRange('2026-03-01', '2026-02-28')).toBe(false);
+    expect(reportingRange('', '')).toBe(false);
     expect(csvCell('=1+1')).toContain("'=1+1");
   });
   it('excludes credentials and raw payloads from audit differences', () => {

@@ -1,0 +1,156 @@
+<div class="work">
+  <h1 class="admin-h1">Проблемы</h1>
+  <p><strong>Тестовые расчёты</strong> · Проверка заказов, кассовых смен и синхронизации отделений</p>
+  <fieldset [disabled]="busy() || !!pending || !!selected">
+    <div class="work-row" role="group" aria-label="Раздел проверки">
+      @for (tab of tabs; track tab.scope) {
+        <button [attr.aria-pressed]="scope === tab.scope" (click)="changeScope(tab.scope)">
+          {{ tab.label }}
+        </button>
+      }
+    </div>
+    <work-scope
+      [p]="this"
+      [all]="true"
+      [anyDep]="true"
+      [departments]="scope !== 'shifts'"
+      (changed)="changed()"
+    />
+    <div class="work-row">
+      @if (scope === 'orders') {
+        <label
+          >Номер заказа
+          <input
+            [(ngModel)]="orderId"
+            (ngModelChange)="changed(false)"
+            (keydown.enter)="refresh()"
+            placeholder="Все заказы"
+          />
+        </label>
+      }
+      @if (scope === 'catalog' && !bath) {
+        <p>Выберите баню для проверки каталога.</p>
+      }
+      <button class="primary" [disabled]="!canScan" (click)="refresh()">
+        {{ finished || next ? 'Повторить проверку' : 'Проверить' }}
+      </button>
+      @if (next && !checking) {
+        <button (click)="resume()">Продолжить проверку</button>
+      }
+    </div>
+  </fieldset>
+
+  <work-status [page]="this" />
+  @if (syncing || checking) {
+    <div class="work-row">
+      @if (syncing) {
+        <span role="status">Ожидаем синхронизации отделения…</span>
+      }
+      <button [disabled]="stop" (click)="stop = true">
+        {{ syncing ? 'Не ждать завершения' : 'Приостановить проверку' }}
+      </button>
+    </div>
+  }
+  @if (order; as o) {
+    <p>
+      <a [routerLink]="['/admin/orders', o.id]">Заказ {{ o.id }}</a> · {{ names[o.status] || o.status }} ·
+      версия {{ o.version }}
+    </p>
+  }
+  @if (pending; as request) {
+    <section>
+      <h2>Результат не подтверждён</h2>
+      <p>{{ action(request.issue) }} · {{ request.issue.order_id || request.issue.department_id }}</p>
+      <p>Причина · {{ request.body.reason }}</p>
+      <div class="work-row">
+        <button class="primary" [disabled]="busy()" (click)="retry()">Повторить исходный запрос</button>
+        <button [disabled]="busy()" (click)="cancel(); refresh()">Проверить без повтора</button>
+      </div>
+    </section>
+  }
+  @if (checking || scanned || finished || next) {
+    <div class="progress" role="status">
+      <span
+        >Проверено объектов <strong>{{ scanned }}</strong></span
+      >
+      <span
+        >Замечаний <strong>{{ rows.length }}</strong></span
+      >
+      @if (!finished) {
+        <span>Проверка не завершена</span>
+      }
+    </div>
+    @if (incomplete) {
+      <p class="work-error" role="alert">
+        Сверка неполная. Часть данных о платежах недоступна. Повторите проверку позже.
+      </p>
+    } @else if (finished && !rows.length) {
+      <p class="work-note">Проблем нет</p>
+    }
+  }
+  @for (row of rows.slice(0, shown); track $index) {
+    <article>
+      <div class="heading">
+        <h2>{{ title(row) }}</h2>
+        <code>{{ row.code }}</code>
+      </div>
+      <div class="links">
+        <strong>{{ bathName(row.bath_id) }}</strong>
+        @if (row.department_id) {
+          <a
+            routerLink="/admin/departments"
+            [queryParams]="{ bath_id: row.bath_id, department_id: row.department_id }"
+            >Отделение {{ row.department_id }}</a
+          >
+        }
+        @if (row.order_id) {
+          <a [routerLink]="['/admin/orders', row.order_id]">Заказ {{ row.order_id }}</a>
+        }
+        @if (row.shift_id) {
+          <a routerLink="/admin/shifts" [queryParams]="{ bath_id: row.bath_id, shift: row.shift_id }"
+            >Смена {{ row.shift_id }}</a
+          >
+        }
+      </div>
+      @if (row.difference_kopecks != null) {
+        <strong>Расхождение {{ money(row.difference_kopecks) }}</strong>
+      }
+      @if (action(row); as label) {
+        @if (selected === row && !pending) {
+          @if (row.action === 'retry_refund_check') {
+            <p class="work-note">{{ refundNotice }}</p>
+          }
+          <label
+            >Причина исправления
+            <textarea
+              rows="2"
+              required
+              [maxLength]="maxReason"
+              [disabled]="busy()"
+              [(ngModel)]="reason"
+              (ngModelChange)="dirty = !!$event.trim()"
+            ></textarea>
+          </label>
+          <div class="work-row">
+            <button
+              class="primary"
+              [disabled]="busy() || !reason.trim() || reason.length > maxReason"
+              (click)="submit()"
+            >
+              {{ label }}
+            </button>
+            <button [disabled]="busy()" (click)="cancel()">Отмена</button>
+            <small>{{ reason.length }} из {{ maxReason }}</small>
+          </div>
+        } @else {
+          <button [disabled]="busy() || !!selected" (click)="edit(row)">{{ label }}</button>
+        }
+      } @else {
+        <small>Только просмотр</small>
+      }
+    </article>
+  }
+  @if (shown < rows.length) {
+    <button (click)="shown = shown + 50">Показать ещё замечания</button>
+  }
+</div>
