@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,12 +130,16 @@ func (s *Service) visitorWrite(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	action := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	if action != "visitor-recovery" {
-		n, e := rateScript.Run(ctx, s.Redis, []string{"visitor:ip:" + action + ":" + platform.Hash(platform.ClientAddress(r))}, 60).Int()
+		const windowSeconds = 60
+		n, e := rateScript.Run(ctx, s.Redis, []string{"visitor:ip:" + action + ":" + platform.Hash(platform.ClientAddress(r))}, windowSeconds).Int()
 		if e != nil {
 			platform.Fail(w, platform.Err(503, "rate_limit_unavailable", "Временно недоступно"))
 			return
 		}
 		if n > 40 {
+			// Only the shared IP budget has this fixed window. Phone and
+			// password limits have separate cooldowns.
+			w.Header().Set("Retry-After", strconv.Itoa(windowSeconds))
 			platform.Fail(w, tooMany)
 			return
 		}

@@ -50,14 +50,15 @@ func (s *visitorTest) write(path, token, key string, in any, want int) map[strin
 
 func (s *visitorTest) challenge(phone, purpose, token, id string) (string, string) {
 	s.t.Helper()
+	return s.challengeWithKey(phone, purpose, token, id, uuid.NewString())
+}
+
+func (s *visitorTest) challengeWithKey(phone, purpose, token, id, key string) (string, string) {
+	s.t.Helper()
 	in := map[string]string{"phone": phone, "purpose": purpose, "order_id": id}
-	key := uuid.NewString()
 	out := s.write("visitor/codes", token, key, in, 200)
 	require.Len(s.t, out, 1)
 	cid := out["challenge_id"].(string)
-	if purpose == "register" {
-		require.Equal(s.t, cid, s.write("visitor/codes", token, key, in, 200)["challenge_id"])
-	}
 	require.NoError(s.t, uuid.Validate(cid))
 	var code []byte
 	require.Eventually(s.t, func() bool {
@@ -80,13 +81,7 @@ func (s *visitorTest) proof(phone, purpose, token, id string) string {
 	s.t.Helper()
 	cid, code := s.challenge(phone, purpose, token, id)
 	body := map[string]string{"challenge_id": cid, "code": code}
-	key := uuid.NewString()
-	out := s.write("visitor/verify", "", key, body, 200)
-	if purpose == "register" {
-		require.True(s.t, out["proof"] == s.write("visitor/verify", "", key, body, 200)["proof"])
-		s.write("visitor/verify", "", "", body, 401)
-	}
-	return out["proof"].(string)
+	return s.write("visitor/verify", "", "", body, 200)["proof"].(string)
 }
 
 func (s *visitorTest) age(phone string) {
@@ -96,13 +91,29 @@ func (s *visitorTest) age(phone string) {
 
 func (s *visitorTest) register(phone, password string) map[string]any {
 	s.t.Helper()
-	proof := s.proof(phone, "register", "", "")
+	in := map[string]string{"proof": s.proof(phone, "register", "", ""), "password": password}
+	return s.write("visitor/register", "", "", in, 200)
+}
+
+// Exercise retries once, not for every fixture sharing the CI runner's IP.
+func TestVisitorRegistrationReplay(t *testing.T) {
+	s := visitorSuite(t)
+	phone := testPhone()
 	key := uuid.NewString()
-	in := map[string]string{"proof": proof, "password": password}
+	id, code := s.challengeWithKey(phone, "register", "", "", key)
+	request := map[string]string{"phone": phone, "purpose": "register", "order_id": ""}
+	require.Equal(t, id, s.write("visitor/codes", "", key, request, 200)["challenge_id"])
+	body := map[string]string{"challenge_id": id, "code": code}
+	key = uuid.NewString()
+	proof := s.write("visitor/verify", "", key, body, 200)["proof"]
+	require.True(t, proof == s.write("visitor/verify", "", key, body, 200)["proof"])
+	s.write("visitor/verify", "", "", body, 401)
+
+	key = uuid.NewString()
+	in := map[string]any{"proof": proof, "password": uuid.NewString()}
 	out := s.write("visitor/register", "", key, in, 200)
-	require.True(s.t, out["token"] == s.write("visitor/register", "", key, in, 200)["token"])
+	require.True(t, out["token"] == s.write("visitor/register", "", key, in, 200)["token"])
 	s.write("visitor/register", "", "", in, 401)
-	return out
 }
 
 func TestVisitorCabinet(t *testing.T) {
