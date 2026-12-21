@@ -1,6 +1,45 @@
 work-status:empty {
   display: none;
 }
+.sales-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+}
+.sales-item {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.sales-item > span {
+  color: var(--text-3);
+  font-size: 13px;
+}
+.sales-values {
+  display: grid;
+  gap: 4px;
+}
+.sales-values span {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sales-values b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sales-item details summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.sales-item details p {
+  margin-bottom: 0;
+}
 .tools {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));

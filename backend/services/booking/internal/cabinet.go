@@ -345,14 +345,16 @@ func (s *Service) repeatQuote(w http.ResponseWriter, r *http.Request) {
 
 // Money is reported per confirmed movement. Gateway retries are not receipts.
 var cabinetEvents = map[string]string{
-	"orders":  `SELECT o.created_at AS at,'order' AS kind,o.amount_kopecks AS amount,0 AS seat,NULL::timestamptz AS exited`,
-	"tickets": `SELECT o.confirmed_at AS at,'ticket' AS kind,o.amount_kopecks AS amount,0 AS seat,NULL::timestamptz AS exited WHERE o.status='confirmed' AND o.ticket_hash IS NOT NULL AND ` + settledForEntry,
-	"visits":  `SELECT entered_at AS at,'visit' AS kind,0 AS amount,seat_index AS seat,exited_at AS exited FROM ticket_visits WHERE order_id=o.id`,
-	"refunds": `SELECT created_at AS at,'refund' AS kind,amount_kopecks AS amount,0 AS seat,NULL::timestamptz AS exited FROM test_refunds WHERE order_id=o.id`,
+	"orders":  `SELECT o.created_at AS at,'order' AS kind,o.amount_kopecks AS amount,0 AS seat,NULL::timestamptz AS exited,0::bigint AS withheld`,
+	"tickets": `SELECT o.confirmed_at AS at,'ticket' AS kind,o.amount_kopecks AS amount,0 AS seat,NULL::timestamptz AS exited,0::bigint AS withheld WHERE o.status='confirmed' AND o.ticket_hash IS NOT NULL AND ` + settledForEntry,
+	"visits":  `SELECT entered_at AS at,'visit' AS kind,0 AS amount,seat_index AS seat,exited_at AS exited,0::bigint AS withheld FROM ticket_visits WHERE order_id=o.id`,
+	"refunds": `SELECT created_at AS at,'refund' AS kind,amount_kopecks AS amount,0 AS seat,NULL::timestamptz AS exited,withheld_kopecks AS withheld FROM test_refunds WHERE order_id=o.id
+ UNION ALL SELECT created_at,'move_refund',-difference,0,NULL,0 FROM move_adjustments WHERE order_id=o.id AND difference<0`,
 	"payments": `SELECT o.confirmed_at AS at,CASE WHEN o.deposit_paid_kopecks>0 THEN 'deposit' ELSE 'ticket' END AS kind,
- coalesce(nullif(o.deposit_paid_kopecks,0),o.amount_kopecks) AS amount,0 AS seat,NULL::timestamptz AS exited WHERE o.status='confirmed'
- UNION ALL SELECT o.balance_paid_at,'balance',o.amount_kopecks-o.deposit_paid_kopecks,0,NULL WHERE o.balance_paid_at IS NOT NULL
- UNION ALL SELECT confirmed_at,'overtime',amount_kopecks,seat_index,NULL FROM overtime_sales WHERE order_id=o.id`,
+ coalesce(nullif(o.deposit_paid_kopecks,0),` + originalReceipt + `) AS amount,0 AS seat,NULL::timestamptz AS exited,0::bigint AS withheld WHERE o.status='confirmed'
+ UNION ALL SELECT created_at,'move_charge',difference,0,NULL,0 FROM move_adjustments WHERE order_id=o.id AND difference>0
+ UNION ALL SELECT o.balance_paid_at,'balance',o.amount_kopecks+o.move_refund_kopecks-o.move_paid_kopecks-o.deposit_paid_kopecks,0,NULL,0 WHERE o.balance_paid_at IS NOT NULL
+ UNION ALL SELECT confirmed_at,'overtime',amount_kopecks,seat_index,NULL,0 FROM overtime_sales WHERE order_id=o.id`,
 }
 
 func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
@@ -383,13 +385,15 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		args = append(args, id)
 	}
 	rows, e := s.DB.Query(r.Context(), `SELECT o.id::text,o.status,o.department_id,o.starts_at,o.ends_at,o.booking_source,o.version,
- x.at,x.kind,x.amount,x.seat,x.exited,o.ticket_generation,
+ x.at,x.kind,x.amount,x.seat,x.exited,x.withheld,o.ticket_generation,
  coalesce(jsonb_array_length(o.selection->'resource_ids'),0)>0,
  o.access_expires_at>now() AND o.booking_source='web',
  o.ticket_expires_at>now() AND o.ticket_hash IS NOT NULL AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND `+settledForEntry+`,
  o.ends_at>now() AND o.booking_source='web' AND o.status='confirmed' AND NOT EXISTS(SELECT FROM ticket_visits v WHERE v.order_id=o.id) AND `+ledgerMatches+`,
  o.status='held' AND o.pay_until>now(),o.status='confirmed' AND o.starts_at>now() AND o.cancellation_requested_at IS NULL AND cardinality(returned_seats)<jsonb_array_length(quote->'resources'),
- o.deposit_paid_kopecks>0 AND o.balance_paid_at IS NULL AND cardinality(returned_seats)=0 AND o.starts_at>now()
+ CASE WHEN o.status='confirmed' AND o.deposit_paid_kopecks>0 AND o.balance_paid_at IS NULL AND cardinality(returned_seats)=0
+ THEN o.amount_kopecks-o.deposit_paid_kopecks ELSE 0 END, o.starts_at>now(),
+ (SELECT (move_data->'offer'->>'difference_kopecks')::bigint FROM cashier_picks WHERE move_order=o.id AND expires_at>statement_timestamp())
  FROM orders o CROSS JOIN LATERAL (`+cabinetEvents[kind]+`) x
  WHERE o.visitor_id=$1 AND ($2='' OR o.status=$2) AND ($3='' OR o.department_id=$3)`+orderFilter+`
  ORDER BY x.at DESC,o.id,x.kind,x.seat LIMIT $4 OFFSET $5`, args...)
@@ -408,16 +412,20 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		var id, status, dep, source, event string
 		var start, end, at time.Time
 		var exited *time.Time
-		var version, amount int64
+		var version, amount, due, withheld int64
+		var moveDue *int64
 		var seat, generation int
-		var web, cancel, balance, unused, repeat bool
+		var web, cancel, future, unused, repeat bool
 		var ticket, pay *bool
-		e = rows.Scan(&id, &status, &dep, &start, &end, &source, &version, &at, &event, &amount, &seat, &exited, &generation, &repeat, &web, &ticket, &unused, &pay, &cancel, &balance)
+		e = rows.Scan(&id, &status, &dep, &start, &end, &source, &version, &at, &event, &amount, &seat, &exited, &withheld, &generation, &repeat, &web, &ticket, &unused, &pay, &cancel, &due, &future, &moveDue)
 		if e != nil {
 			platform.Fail(w, e)
 			return
 		}
 		item := map[string]any{"order_id": id, "status": status, "department_id": dep, "starts_at": start, "ends_at": end, "booking_source": source, "version": version, "at": at, "kind": event, "amount_kopecks": amount, "seat_index": seat}
+		if event == "refund" {
+			item["withheld_kopecks"] = withheld
+		}
 		if exited != nil {
 			item["exited_at"] = exited
 		}
@@ -439,7 +447,15 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 			if cancel {
 				actions = append(actions, "request_cancellation")
 			}
-			if balance {
+			if moveDue != nil && kind == "orders" {
+				item["move_due_kopecks"] = *moveDue
+				actions = append(actions, "pay_move")
+			}
+			if due > 0 && kind == "orders" {
+				item["balance_due_kopecks"] = due
+				item["deposit_paid_kopecks"] = amount - due
+			}
+			if due > 0 && future {
 				actions = append(actions, "pay_balance")
 			}
 		}

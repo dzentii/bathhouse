@@ -1,14 +1,14 @@
-<a routerLink="/admin/orders" class="back-link"><span aria-hidden="true">←</span> К списку заказов</a>
+<a routerLink="/admin/orders" [queryParams]="listParams" class="back-link"><span aria-hidden="true">←</span> К списку заказов</a>
 @if (order.error(); as e) {
   <app-load-error [message]="err(e)" (retry)="reloadOrder()" />
 } @else if ((order.hasValue() ? order.value() : undefined); as o) {
   <div class="head">
-    <h1 class="admin-h1">Заказ {{ o.id }}</h1>
+    <h1 class="admin-h1">Заказ № {{ o.id.slice(0,8) }}</h1><details><summary>Полный номер</summary>{{o.id}}</details>
     <span [class]="'badge badge-' + o.status">{{ label(o) }}</span>
   </div>
   <div class="grid">
     <section class="card admin">
-      <h2 class="ct">Посещение и ресурсы</h2>
+      <h2 class="ct">Посещение</h2>
       <dl class="dl">
         <dt>Баня</dt><dd>{{ o.banya.name }} · {{ o.banya.shortAddress }}</dd>
         <dt>Отделение</dt><dd>{{ o.department.name }}</dd>
@@ -33,8 +33,15 @@
         <dt>Взрослые</dt><dd>{{ o.guests.adults }}</dd>
         @if (o.guests.children.length) { <dt>Дети</dt><dd>{{ kids(o) }}</dd> }
       </dl>
+      @if (o.pendingMove; as m) {
+        <p role="status">Ожидаем доплату {{ m.difference_kopecks | money }} до {{ time(m.expires_at) }}.
+          Новый визит {{ time(m.starts_at) }} · {{ m.labels.join(', ') }}. До оплаты действует прежний билет.</p>
+      }
+      @if (moved && o.ticketToken && !o.pendingMove) {
+        <p role="status">Билет перевыпущен. Передайте гостю новый билет и заново отправьте гостевые пропуска.</p>
+      }
       @if (o.ticketToken && !o.balanceDue && !o.fullyReturned) {
-        <a class="btn btn-ghost btn-sm" [routerLink]="['/ticket', o.ticketToken]" target="_blank" rel="noopener noreferrer">Открыть билет</a>
+        <a class="btn btn-primary btn-sm" [routerLink]="['/ticket', o.ticketToken]" target="_blank" rel="noopener noreferrer">Открыть и распечатать билет</a>
       }
     </section>
     <section class="card admin">
@@ -46,15 +53,18 @@
           <dt>{{o.fullyReturned?'Возвращены все места':'Возвращены места'}}</dt><dd>{{o.returnedLabels!.join(', ')}}</dd>
           <dt>Сумма возврата</dt><dd>{{o.refunded | money}}</dd>
         }
-        <dt>Зафиксировано</dt><dd class="strong">{{ o.quote.total | money }} (полная)</dd>
+        <dt>Стоимость заказа</dt><dd class="strong">{{ o.quote.total | money }}</dd>
         @if(o.paidAmount!=null){<dt>Принято до возвратов</dt><dd>{{o.paidAmount|money}}</dd>}
+        @if(o.moveRefund){<dt>К возврату за переносы</dt><dd>{{o.moveRefund|money}} · онлайн</dd>}
         @if(o.depositPaid){<dt>Аванс</dt><dd>{{o.depositPaid|money}}</dd>}
         @if(o.balanceDue && !o.fullyReturned){<dt>Остаток к оплате</dt><dd>{{o.balanceDue|money}}</dd>}
         @if(o.balancePaidAt){<dt>Доплата</dt><dd>{{time(o.balancePaidAt)}}</dd>}
         <dt>Тестовая оплата</dt>
         <dd>
           @if (isStaff(o)) {
-            Бронь сотрудника · платёж не проводился.
+            @if (o.status === 'held' && o.serverHoldExpiresAt) {
+              Оплатить в кассе до {{ time(o.serverHoldExpiresAt) }} (Екатеринбург). Затем сауна освободится автоматически.
+            } @else { Бронь сотрудника · платёж не проводился. }
           } @else if (o.paymentAttemptsUnavailable) {
             @if (o.status === 'confirmed') { Заказ подтверждён. @if(o.paidAmount!=null){Оплата {{o.paidAmount|money}}.} }
             Данные о попытках временно недоступны.
@@ -63,8 +73,9 @@
       </dl>
       <span class="note">Сумма не пересчитывается при смене тарифа.</span>
     </section>
-    <section class="card admin">
-      <h2 class="ct">История</h2>
+  </div>
+    <details class="card admin" [open]="!!o.historyUnavailable">
+      <summary class="ct">История заказа</summary>
       @if (o.historyUnavailable) {
         <p class="note" role="status">{{ o.historyUnavailable === 'payment' ? 'Показаны действия с заказом. История попыток оплаты временно недоступна.' : 'История заказа временно недоступна.' }}</p>
         <button class="btn btn-ghost btn-sm" type="button" (click)="order.reload()">Обновить историю</button>
@@ -82,12 +93,17 @@
           @if (!o.historyUnavailable) { <li class="note">Событий пока нет.</li> }
         }
       </ol>
-    </section>
-  </div>
+    </details>
   @if(!api.isDemo){<order-support [order]="o" (reload)="reloadOrder()"/>}
+  @if (!api.isDemo && canMovePaid(o) && !order.isLoading()) {
+    <a class="btn btn-ghost" routerLink="/admin/today" [queryParams]="{ move: o.id }">Перенести оплаченный билет</a>
+  }
   @if (canChange(o)) {
     <div class="cluster">
       @if (!saving() && !retryCancellation() && !needsRefresh() && !order.isLoading()) {
+        @if (!api.isDemo) {
+          <a class="btn btn-primary" routerLink="/admin/cashier" [queryParams]="{bath_id:o.banya.id, booking:o.id}">Принять оплату в кассе</a>
+        }
         <a class="btn btn-ghost" routerLink="/admin/today" [queryParams]="{ move: o.id }">Перенести бронь</a>
       }
       <button class="btn btn-ghost" type="button" (click)="cancellation.set(!cancellation())"

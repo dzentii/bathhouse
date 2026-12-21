@@ -1,5 +1,23 @@
-import { Component, input, output } from '@angular/core';
+import { Component, computed, input, output } from '@angular/core';
 import { Layout } from '../core/api/contract';
+
+export function displaySeats(plan: Layout) {
+  return plan.resources.map((s) => {
+    let side = Math.min(52, 2 * Math.min(s.x, s.y, plan.width - s.x, plan.height - s.y) - 4);
+    for (const other of plan.resources) {
+      if (s === other) continue;
+      const dx = Math.abs(other.x - s.x);
+      const dy = Math.abs(other.y - s.y);
+      // Leave space for both markers, including a larger neighbour.
+      side = Math.min(side, Math.max(dx, dy) - 6,
+        Math.max(2 * dx - other.width, 2 * dy - other.height) - 6);
+    }
+    const angle = s.rotation * Math.PI / 180;
+    side = Math.floor(side / (Math.abs(Math.cos(angle)) + Math.abs(Math.sin(angle))));
+    return { ...s, width: Math.max(s.width, side), height: Math.max(s.height, side) };
+  });
+}
+
 export const objects = {
   wall: 'Стена',
   washing_entrance: 'Вход в моечную',
@@ -14,6 +32,17 @@ export const objects = {
   column: 'Колонна',
   stairs: 'Лестница',
   label: 'Надпись',
+  emergency_exit: 'Аварийный выход',
+  passage: 'Проход',
+  steam_room: 'Парная',
+  restroom: 'Санузел',
+  changing_room: 'Раздевалка',
+  mirror: 'Зеркало',
+  furniture: 'Мебель',
+  locker: 'Шкаф',
+  hanger: 'Вешалка',
+  technical: 'Техническая зона',
+  rectangle: 'Прямоугольник',
   other: 'Ориентир',
 };
 @Component({
@@ -38,19 +67,25 @@ export const objects = {
             (click)="object.emit($index); $event.stopPropagation()"
           >
             <rect [attr.x]="-e.width / 2" [attr.y]="-e.height / 2" [attr.width]="e.width" [attr.height]="e.height" />
-            <text y="6">{{ e.label || objects[e.kind] }}</text>
+            @if (e.kind !== 'wall' || e.label) { <text dominant-baseline="central" [style.font-size.px]="Math.min(18, e.height * 0.7, e.width / (0.62 * (e.label || objects[e.kind]).length))">{{ e.label || objects[e.kind] }}</text> }
           </g>
         }
-        @for (s of plan().resources; track $index) {
+        @for (s of seats(); track $index) {
           @let label = s.label;@let on = selected().includes(label);@let free = !state() || state()![label] === 'free';
           <g
             [class.picked]="on"
             [class.closed]="!free"
+            [class.online]="state()?.[label] === 'online'"
             [class.counter]="state()?.[label] === 'counter'"
             [attr.aria-label]="'Место ' + label + ', ' + words[state()?.[label] || 'free']"
             [class.conflict]="conflicts().includes(label)"
-            [attr.transform]="transform(s)"
-            (click)="$event.stopPropagation(); free && choose.emit(label)"
+            [class.draggable]="editable()"
+            (pointerdown)="beginDrag($event, $index)"
+            (pointermove)="moveDrag($event)"
+            (pointerup)="endDrag($event)"
+            (lostpointercapture)="cancelDrag($event)"
+            [attr.transform]="transform(drag?.index === $index ? drag!.preview : s)"
+            (click)="$event.stopPropagation(); free && choose.emit(label); free && seatIndex.emit($index)"
           >
             <rect
               [attr.x]="-s.width / 2"
@@ -59,7 +94,7 @@ export const objects = {
               [attr.height]="s.height"
               rx="6"
             />
-            <text y="6">{{ on ? '✓ ' : free ? '' : state()?.[label] === 'counter' ? 'К ' : '× ' }}{{ label }}</text>
+            <text dominant-baseline="central" [style.font-size.px]="labelSize(s, on || !free)">{{ on ? '✓ ' : free ? '' : state()?.[label] === 'counter' ? 'К ' : state()?.[label] === 'online' ? 'О ' : '× ' }}{{ label }}</text>
             @if (s.row) {
               <text [attr.y]="-s.height / 2 - 5">{{ s.row }}</text>
             }
@@ -72,7 +107,7 @@ export const objects = {
       <details>
         <summary>Места списком</summary>
         <div class="map-tools">
-          @for (r of plan().resources; track r.id) {
+          @for (r of plan().resources; track $index) {
             <button
               type="button"
               class="chip"
@@ -118,11 +153,14 @@ export const objects = {
       stroke-width: 2;
       fill: white;
     }
+    g:not(.decor) text { font-weight:600; }
     text {
       font: 18px sans-serif;
       text-anchor: middle;
       fill: #1f2a25;
     }
+    .draggable { touch-action: none; user-select: none; cursor: grab; }
+    .draggable:active { cursor: grabbing; }
     .decor rect {
       fill: #e2ded1;
       stroke: #857c68;
@@ -136,6 +174,8 @@ export const objects = {
       stroke: #2f5d4a;
       stroke-dasharray: 6 3;
     }
+    .decor[data-kind='technical'] rect { fill: #f3d9d4; stroke: #963726; stroke-dasharray: 6 3; }
+    .decor[data-kind='emergency_exit'] rect { fill: #b6eacf; stroke: #16623f; }
     .picked rect {
       fill: #2f5d4a;
     }
@@ -148,6 +188,11 @@ export const objects = {
     .closed {
       cursor: default;
     }
+    .online rect {
+      fill: #d3ebff;
+      stroke: #205680;
+    }
+    .online { opacity: 1; }
     .counter rect {
       fill: #f7d682;
       stroke: #8d5b14;
@@ -170,13 +215,58 @@ export class SeatMap {
   state = input<Record<string, string>>();
   selected = input<string[]>([]);
   conflicts = input<string[]>([]);
+  editable = input(false);
+  drag?: { index: number; pointer: number; start: DOMPoint; preview: Layout['resources'][number] };
+  beginDrag(e: PointerEvent, index: number) {
+    if (!this.editable() || !e.isPrimary || e.button !== 0) return;
+    const group = e.currentTarget as SVGGElement;
+    const matrix = group.ownerSVGElement?.getScreenCTM();
+    if (!matrix) return;
+    group.setPointerCapture(e.pointerId);
+    const start = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+    this.drag = { index, pointer: e.pointerId, start, preview: this.plan().resources[index] };
+  }
+  moveDrag(e: PointerEvent) {
+    const d = this.drag;
+    if (!d || d.pointer !== e.pointerId) return;
+    const matrix = (e.currentTarget as SVGGElement).ownerSVGElement?.getScreenCTM();
+    if (!matrix) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+    const plan = this.plan(), s = plan.resources[d.index];
+    d.preview = { ...s,
+      x: Math.max(0, Math.min(plan.width, Math.round(s.x + p.x - d.start.x))),
+      y: Math.max(0, Math.min(plan.height, Math.round(s.y + p.y - d.start.y))),
+    };
+  }
+  endDrag(e: PointerEvent) {
+    const d = this.drag;
+    if (!d || d.pointer !== e.pointerId) return;
+    this.drag = undefined;
+    const s = this.plan().resources[d.index];
+    const { x, y } = d.preview;
+    if (this.editable() && (x !== s.x || y !== s.y)) {
+      this.seatIndex.emit(d.index);
+      this.place.emit({ x, y });
+    }
+  }
+  cancelDrag(e: PointerEvent) {
+    if (this.drag?.pointer === e.pointerId) this.drag = undefined;
+  }
   list = input(true);
   choose = output<string>();
+  seatIndex = output<number>();
   object = output<number>();
   place = output<{ x: number; y: number }>();
+  // Scale only rendered markers. Never persist their display dimensions.
+  readonly seats = computed(() => displaySeats(this.plan()));
+  labelSize(seat: Layout['resources'][number], marked: boolean) {
+    return Math.min(24, seat.height * 0.65, (seat.width - 4) / (0.65 * seat.label.length + (marked ? 1.4 : 0)));
+  }
   zoom = 1;
+  readonly Math = Math;
   objects = objects;
   words: Record<string, string> = {
+    online: 'Только онлайн',
     counter: 'Только через кассу',
     free: 'Свободно',
     held: 'Удерживается',

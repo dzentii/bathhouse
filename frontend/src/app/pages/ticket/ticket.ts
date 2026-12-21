@@ -117,6 +117,21 @@ export class TicketPage {
     this.ticket.reload();
   }
 
+  readonly printable = computed(() => {
+    const o = this.current();
+    if (!o || o.fullyReturned) return [];
+    if (!this.passes().length) {
+      return o.verificationCode ? [{ label: this.res(o), image: passQr(o.verificationCode), manual: manualPassCode(o.manualCode) }] : [];
+    }
+    return this.passes().map(p => {
+      const group = o.quote.admission_groups?.find(g => g.guardian_seat === p.seat_index);
+      return {
+        label: group ? groupText(group, o.originalSeats ?? []) : 'Место ' + p.label,
+        image: passQr(p.verification_code),
+        manual: manualPassCode(p.manual_code),
+      };
+    });
+  });
   readonly qrImage = computed(() => passQr(this.code()));
   // Keep the order key stable during an in-place ticket reload.
   private readonly ownerOrderId = computed(() => {

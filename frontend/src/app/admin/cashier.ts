@@ -1,3 +1,7 @@
+import { WalkPrices } from '../shared/walk-prices';
+import { NgTemplateOutlet } from '@angular/common';
+import { rxResource } from '@angular/core/rxjs-interop';
+import type { CashPick, ShiftSale } from '../core/api/contract';
 import { GroupSummary } from '../shared/group-summary';
 import { Guardians } from '../shared/guardians';
 import { agePolicy, policyText, groupError } from '../core/family';
@@ -24,14 +28,14 @@ import {
   PaymentLink,
   Layout,
 } from '../core/api/contract';
-import { uuidv4, isValidPhone, normalizePhone } from '../core/format';
+import { addDays, dateLong, saunaLastDate, uuidv4, isValidPhone, normalizePhone } from '../core/format';
 import { SeatMap } from '../shared/seat-map';
 import { Admission, TicketCheck } from './admission';
 import { CashVisitorCode } from './visitor-code';
-type Checkout = Pick<Order, 'version' | 'quote'> & { id: string };
+type Checkout = Pick<Order, 'version' | 'quote'> & { id: string; expires_at?: string };
 
 type Sale = { key: string; path: string; body: object; bath: number; actor?: string };
-@Component({ imports: [GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode], templateUrl: './cashier.html' })
+@Component({ imports: [WalkPrices, NgTemplateOutlet, GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode], templateUrl: './cashier.html', styleUrl: './cashier.scss' })
 export class Page extends Admission {
   private readonly booking = inject(BookingApi);
   counterCheckFailed = false;
@@ -44,10 +48,52 @@ export class Page extends Admission {
   set shift(s: Shift | undefined) {
     this.activeShift.set(s);
   }
-  opening = 0;
+  task: 'sale' | 'check' | 'booking' | '' = (this.admin && this.params['link']) || this.params['department_id'] ? 'sale' : '';
+  readonly recent = rxResource({
+    params: () => {
+      const shift = this.activeShift();
+      return shift?.count && shift.actor_id === this.me.id ? shift : undefined;
+    },
+    stream: ({ params }) => this.api.call<{ items: ShiftSale[] }>(
+      shifts + '/' + encodeURIComponent(params.id) + '/sales', 'GET', undefined,
+      { limit: 5, offset: Math.max(0, params.count - 5) },
+    ),
+  });
+  departmentName(id: string) {
+    return this.deps.find(d => d.id === id)?.name || id;
+  }
+  register: number | null = null;
+  get validRegister() {
+    return this.register == null || (Number.isInteger(this.register) && this.register >= 1 && this.register <= 9999);
+  }
+  opening: number | null = 0;
+  get validOpening() {
+    const n = this.opening;
+    return n != null && n >= 0 && n <= 1e10 && Math.round(n * 100) / 100 === n;
+  }
+  get otherHolds() {
+    return this.holds.filter(h => h.id !== this.order?.id);
+  }
   walk?: WalkStatus;
   config?: BookingConfig;
   day = this.params['date'] || this.today;
+  readonly dateLong = dateLong;
+  get lastSaleDate() {
+    const advance = this.config?.advance_days ?? 7;
+    return this.config?.mode === 'sauna' ? saunaLastDate(this.today, advance) : addDays(this.today, advance);
+  }
+  get nextScheduledDay() {
+    const schedule = this.config?.schedule;
+    if (!schedule || !this.day || this.day < this.today) return;
+    const end = this.lastSaleDate;
+    for (let date = this.day; date < end;) {
+      date = addDays(date, 1);
+      const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
+      const slots = schedule.exceptions?.[date] ?? schedule.week[String(weekday)];
+      if (slots?.length) return date;
+    }
+    return;
+  }
   duration = 60;
   slots: (Availability['items'][number] & { remaining_guests?: number })[] = [];
   index = -1;
@@ -59,8 +105,35 @@ export class Page extends Admission {
   phone = '';
   minutes = 10;
   mode = this.admin && this.params['link'] ? 'link' : 'sale';
-  tender: 'cash' | 'card' = 'cash';
+  readonly methods = ['cash', 'card'] as const;
+  private readonly tenders: Record<'booking' | 'sale', 'cash' | 'card'> = {
+    booking: 'cash',
+    sale: 'cash',
+  };
+  get tender() {
+    return this.tenders[this.task === 'booking' ? 'booking' : 'sale'];
+  }
+  set tender(value: 'cash' | 'card') {
+    this.tenders[this.task === 'booking' ? 'booking' : 'sale'] = value;
+  }
   quote?: Quote & QuoteDetails;
+  benefitNames: string[] = [];
+  benefitsChecked = false;
+  get benefitSeats() {
+    if (this.mode !== 'sale') return [];
+    return this.benefitNames.flatMap((name, i) => name ? [{ seat_index: i + 1, name }] : []);
+  }
+  get saleAmount() {
+    const q = this.quoted;
+    if (!q) return 0;
+    return this.benefitSeats.reduce((total, seat) => {
+      const rate = q.benefits?.find(b => b.name === seat.name);
+      return rate ? total - q.lines[0].rate_kopecks + rate.price_kopecks : total;
+    }, q.amount_kopecks);
+  }
+  benefitDocument(q: Quote, name: string) {
+    return q.benefits?.find(b => b.name === name)?.document;
+  }
   signature = '';
   link?: PaymentLink;
   holds: Order[] = [];
@@ -78,6 +151,7 @@ export class Page extends Admission {
     return this.sale;
   }
   set order(value: Order | undefined) {
+    this.benefitsChecked = false;
     this.sale = value;
     this.cd.markForCheck();
     this.deadline =
@@ -89,19 +163,23 @@ export class Page extends Admission {
   tick() {
     this.remaining = Math.max(0, Math.ceil((this.deadline - Date.now()) / 1000));
   }
-  bookingNumber = '';
+  bookingNumber = typeof this.params['booking'] === 'string' ? this.params['booking'] : '';
   checkout?: Checkout;
   pending?: Sale;
   private key = 'sb-staff:operation';
   constructor() {
     super();
     const timer = setInterval(() => {
+      if (this.pick && !this.busy() && !this.pending) {
+        this.tickPick();
+        this.cd.markForCheck();
+      }
       if (this.incomingDeadline && Date.now() >= this.incomingDeadline && !document.hidden && !this.busy()) {
         void this.loadIncoming();
       }
-      if (this.checkout && !this.busy() && Date.parse(this.checkout.quote.starts_at) <= Date.now()) {
+      if (this.checkout && !this.busy() && Date.parse(this.checkout.expires_at ?? this.checkout.quote.starts_at) <= Date.now()) {
         this.checkout = undefined;
-        this.error.set('Начало посещения уже наступило. Проверьте статус брони.');
+        this.error.set('Срок оплаты истёк. Проверьте статус брони.');
       }
       if (this.remaining && this.deadline) {
         this.tick();
@@ -109,7 +187,12 @@ export class Page extends Admission {
         if (!this.remaining && !document.hidden) this.refresh();
       }
     }, 1000);
-    this.life.onDestroy(() => clearInterval(timer));
+    const availability = setInterval(() => void this.pollAvailability(), 15000);
+    this.life.onDestroy(() => {
+      clearInterval(timer);
+      clearInterval(availability);
+      if (!this.pending) this.leavePick();
+    });
     void this.loadIncoming();
     this.run(async () => {
       // Replaying a committed walk-in sale must not depend on Catalog availability.
@@ -121,6 +204,10 @@ export class Page extends Admission {
       await this.initScope();
       if (!this.bath) return;
       await this.load();
+      if (this.bookingNumber && !this.pending && this.bath === Number(this.params['bath_id'])) {
+        this.task = 'booking';
+        await this.loadBooking(this.bookingNumber);
+      }
     });
   }
   get count() {
@@ -174,6 +261,7 @@ export class Page extends Admission {
     const i = this.slot;
     if (
       !i ||
+      !this.pick ||
       !this.resources.length ||
       !this.validGroup ||
       this.resources.length > (this.config?.max_order_seats ?? 100)
@@ -213,11 +301,84 @@ export class Page extends Admission {
       '/api/v1/tickets/' + encodeURIComponent(this.ticketToken || '') + '/pdf' + (count ? '?revision=' + count : '')
     );
   }
+  get onlineLabels() {
+    return this.slot?.resources.filter((r) => this.config?.online_resource_ids?.includes(r.id)).map((r) => r.label) ?? [];
+  }
   get state() {
-    return Object.fromEntries((this.slot?.resources || []).map((r) => [r.label, r.state || 'free']));
+    return Object.fromEntries((this.slot?.resources || []).map((r) => [r.label, this.config?.online_resource_ids?.includes(r.id) && r.state === 'blocked' ? 'online' : r.state || 'free']));
   }
   get labels() {
     return this.slot?.resources.filter((r) => this.resources.includes(r.id)).map((r) => r.label) ?? [];
+  }
+  pick?: CashPick & { dep: string; deadline: number };
+  pickTime = '';
+  private tickPick() {
+    if (!this.pick) return;
+    const seconds = Math.ceil((this.pick.deadline - Date.now()) / 1000);
+    if (seconds <= 0) {
+      this.forgetPick();
+      this.note.set('Время выбора истекло. Данные покупателя сохранены. Выберите места заново.');
+      void this.pollAvailability();
+      return;
+    }
+    this.pickTime = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+  private forgetPick() {
+    this.pick = undefined;
+    this.resources = [];
+    this.quote = undefined;
+    this.guardians = undefined;
+    this.pickTime = '';
+    this.availabilityRequest++;
+  }
+  private async releasePick(dep: string, id: string) {
+    try {
+      await this.api.send('cashier/picks', { department_id: dep, previous_id: id, resource_ids: [] });
+    } catch (e) {
+      if (!this.life.destroyed && !(e instanceof StaffError && e.code === 'pick_expired'))
+        this.error.set('Не удалось подтвердить снятие выбора. Временный резерв истечёт автоматически.');
+    }
+  }
+  leavePick() {
+    const current = this.pick;
+    if (!current) return;
+    this.forgetPick();
+    void this.releasePick(current.dep, current.id);
+  }
+  private reserve(ids: string[]) {
+    const slot = this.slot;
+    if (!slot || this.busy() || this.pending) return;
+    const dep = this.dep;
+    const previous = this.pick;
+    const body = {
+      department_id: dep, previous_id: previous?.id, resource_ids: ids,
+      starts_at: slot.starts_at, ends_at: slot.ends_at,
+    };
+    this.availabilityRequest++;
+    this.run(async () => {
+      const sent = Date.now();
+      let result: CashPick | { released: true };
+      try {
+        result = await this.api.send('cashier/picks', body);
+      } catch (e) {
+        if (e instanceof StaffError && e.code === 'pick_expired') this.forgetPick();
+        throw e;
+      }
+      if (this.life.destroyed || this.dep !== dep || this.slot !== slot) {
+        if ('id' in result) void this.releasePick(dep, result.id);
+        return;
+      }
+      this.forgetPick();
+      if ('id' in result) {
+        const deadline = sent + Date.parse(result.expires_at) - Date.parse(result.server_time);
+        this.pick = { ...result, dep, deadline };
+        this.resources = ids;
+        this.tickPick();
+      }
+    }, () => this.times());
+  }
+  clearSelection() {
+    if (this.pick) this.reserve([]);
   }
   toggle(label: string) {
     const r = this.slot?.resources.find((r) => r.label === label);
@@ -231,11 +392,12 @@ export class Page extends Admission {
       return;
     }
     this.error.set('');
-    this.resources = this.resources.includes(r.id)
+    const next = this.resources.includes(r.id)
       ? this.resources.filter((id) => id !== r.id)
       : this.config?.mode === 'sauna'
         ? [r.id]
         : [...this.resources, r.id];
+    this.reserve(next);
   }
   async loadShift() {
     this.shift = ownShift(
@@ -245,11 +407,14 @@ export class Page extends Admission {
     );
   }
   open() {
+    if (!this.validOpening || !this.validRegister || this.shift) return;
+    const opening = Math.round(this.opening! * 100);
     this.run(
       async () => {
         const opened = await this.api.send<Shift>(shifts, {
           bath_id: this.bath,
-          opening_kopecks: Math.round(this.opening * 100),
+          opening_kopecks: opening,
+          ...(this.register != null ? { register_number: this.register } : {}),
         });
         if (hasBreakdown(opened)) this.shift = opened;
         else await this.loadShift();
@@ -346,6 +511,7 @@ export class Page extends Admission {
       throw e;
     }
     this.clearPending();
+    this.leavePick();
     this.note.set('Оформление принято. Оплата выполняется отдельно.');
     const incoming = this.loadIncoming();
     let order: Order;
@@ -397,10 +563,23 @@ export class Page extends Admission {
     }
   }
   change() {
+    this.register = null;
     this.resetForm();
     this.run(() => this.load());
   }
+  newSale() {
+    if (this.busy() || this.pending || !this.order) return;
+    this.order = this.link = this.checkout = undefined;
+    this.bookingNumber = this.phone = this.name = '';
+    this.guests = [{ age: 30, count: 1 }];
+    this.guardians = this.quote = undefined;
+    this.resources = [];
+    this.index = -1;
+    this.task = this.mode = 'sale';
+    this.refresh();
+  }
   private resetForm() {
+    this.leavePick();
     this.refreshFailed = false;
     this.name = this.phone = '';
     this.guests = [{ age: 30, count: 1 }];
@@ -415,17 +594,56 @@ export class Page extends Admission {
     this.config = undefined;
     this.walk = undefined;
   }
-  async times() {
-    const slot = this.slot,
-      selected = this.resources;
-    this.index = -1;
-    this.resources = [];
-    this.slots = [];
-    this.quote = undefined;
-    this.counterCheckFailed = false;
+  private polling = false;
+  private availabilityRequest = 0;
+  availabilityStale = false;
+  private canPoll() {
+    return !this.life.destroyed && !document.hidden && !this.busy() && this.task === 'sale' &&
+      !!this.config && !!this.day && !this.order && !this.pending && !this.checkout;
+  }
+  async pollAvailability() {
+    if (this.polling || !this.canPoll()) return;
+    this.polling = true;
+    const config = this.config;
+    try {
+      await this.times(true);
+    } catch {
+      if (config === this.config && this.canPoll()) this.availabilityStale = true;
+    } finally {
+      this.polling = false;
+      if (!this.life.destroyed) this.cd.markForCheck();
+    }
+  }
+  async times(background = false) {
+    const request = ++this.availabilityRequest;
+    const previousSlot = this.slot;
+    const previousSelection = this.resources;
+    if (!background) {
+      this.index = -1;
+      this.slots = [];
+      this.resources = [];
+      this.quote = undefined;
+    }
+    const initial = this.config;
+    const date = this.day;
+    const duration = this.duration;
+    const current = () => request === this.availabilityRequest && initial === this.config &&
+      date === this.day && duration === this.duration && (!background || this.canPoll());
     if (!this.day) return;
-    const cfg = this.config;
-    const [a, occ, closures] = await Promise.all([
+    const cfg = background
+      ? await this.api.get<BookingConfig>(this.base + '/booking-config', {}, true)
+      : initial;
+    if (!current()) return;
+    if (background && !cfg?.online_sales_enabled) {
+      this.leavePick();
+      this.config = cfg;
+      this.quote = undefined;
+      this.slots = [];
+      this.resources = [];
+      this.index = -1;
+      return;
+    }
+    const [a, occ, closures, layout] = await Promise.all([
       this.api.get<Availability>(
         this.base + '/availability',
         { date: this.day, duration_minutes: this.config?.mode === 'sauna' ? this.duration : undefined },
@@ -438,13 +656,32 @@ export class Page extends Admission {
       cfg?.counter_resource_ids?.length
         ? firstValueFrom(this.booking.getClosures(String(this.bath), this.dep)).catch(() => undefined)
         : [],
+      background && (!this.layout || cfg?.scheme_version !== initial?.scheme_version)
+        ? this.api.get<Layout>(this.base + '/resources', {}, true)
+        : this.layout,
     ]);
+    if (!current()) return;
+    this.layout = layout;
+    const slot = background ? this.slot : previousSlot;
+    const selected = background ? this.resources : previousSelection;
+    const changed = cfg?.scheme_version !== initial?.scheme_version || cfg?.policy_version !== initial?.policy_version ||
+      cfg?.tariff_version !== initial?.tariff_version || cfg?.schedule_version !== initial?.schedule_version;
+    this.config = cfg;
+    this.availabilityStale = false;
     this.occupancy = occ;
     // Occupancy excludes emergency closures. Only release counter seats after both checks succeed.
     this.counterCheckFailed = !closures;
+    const online = new Set(cfg?.online_resource_ids);
+    const owned = new Set(occ.filter((x) => this.pick && x.id === 'pick:' + this.pick.id + ':' + x.resource_id)
+      .map((x) => x.resource_id));
     this.slots = a.items.map((i) => ({
       ...i,
+      remaining_guests: i.remaining_guests != null && slot?.starts_at === i.starts_at
+        ? i.remaining_guests + owned.size : i.remaining_guests,
       resources: i.resources.map((r) => {
+        if (r.state === 'held' && slot?.starts_at === i.starts_at && slot.ends_at === i.ends_at &&
+          owned.has(r.id) && !online.has(r.id)) return { ...r, state: 'free' as const };
+        if (online.has(r.id) && r.state === 'free') return { ...r, state: 'blocked' as const };
         if (
           r.state !== 'blocked' ||
           !cfg?.counter_resource_ids?.includes(r.id) ||
@@ -465,9 +702,19 @@ export class Page extends Admission {
     }));
     this.index = this.slots.findIndex((i) => i.starts_at === slot?.starts_at && i.ends_at === slot?.ends_at);
     this.resources = selected.filter((id) => this.slot?.resources.some((r) => r.id === id && r.state === 'free'));
+    if (this.pick && (owned.size !== selected.length || selected.length !== this.resources.length)) {
+      this.leavePick();
+    }
+    if (!background || changed || selected.length !== this.resources.length || !this.slot) {
+      this.quote = undefined;
+      if (background && selected.length !== this.resources.length)
+        this.note.set('Доступность изменилась. Проверьте оставшиеся места перед продажей.');
+      else if (background && changed) this.note.set('Правила продажи изменились. Проверьте стоимость заново.');
+    }
     this.refreshFailed = false;
   }
-  updateDay() {
+  updateDay(reset = false) {
+    if (reset) this.leavePick();
     this.run(() => this.times());
   }
   async review(id: string) {
@@ -490,6 +737,7 @@ export class Page extends Admission {
   }
   restore(id: string) {
     if (!this.holds.some((h) => h.id === id && this.ownHold(h))) return;
+    this.leavePick();
     this.run(() => this.review(id));
   }
   override visible() {
@@ -505,7 +753,13 @@ export class Page extends Admission {
         if (this.order && ['held', 'confirmed'].includes(this.order.status)) await this.review(this.order.id);
         if (preserveDraft) return;
         if (this.walk) this.walk = await this.api.get<WalkStatus>(this.walkPath);
-        else if (this.config?.online_sales_enabled) await this.times();
+        else if (this.config) {
+          const cfg = await this.api.get<BookingConfig>(this.base + '/booking-config', {}, true);
+          if (cfg.online_sales_enabled && (!this.layout || cfg.scheme_version !== this.config.scheme_version))
+            this.layout = await this.api.get<Layout>(this.base + '/resources', {}, true);
+          this.config = cfg;
+          if (cfg.online_sales_enabled) await this.times();
+        }
       });
   }
   price() {
@@ -515,6 +769,7 @@ export class Page extends Admission {
       this.run(
         async () => {
           this.quote = await this.api.send<Quote & QuoteDetails>('quotes', s, 'POST', {}, true);
+          this.benefitNames = [];
           this.signature = JSON.stringify(s);
         },
         () => this.times(),
@@ -526,8 +781,12 @@ export class Page extends Admission {
       this.error.set('Укажите имя и телефон покупателя');
       return;
     }
-    if (!this.quoted || !this.selection) return;
-    const data = { selection: this.selection, buyer, expected_amount_kopecks: this.quoted.amount_kopecks };
+    this.tickPick();
+    if (!this.pick || !this.quoted || !this.selection) return;
+    const data = {
+      pick_id: this.pick.id, selection: this.selection, buyer, expected_amount_kopecks: this.saleAmount,
+      ...(this.benefitSeats.length ? { benefit_seats: this.benefitSeats, benefit_quote_hash: this.quoted.price_hash } : {}),
+    };
     this.link = undefined;
     this.order = undefined;
     this.submit(
@@ -538,6 +797,7 @@ export class Page extends Admission {
   finish(o: Order, release: boolean) {
     this.tick();
     if (this.order !== o || o.status !== 'held' || !this.remaining || (o.staff_actor_id && o.staff_actor_id !== this.me.id)) return;
+    if (!release && o.quote.benefit_seats?.length && !this.benefitsChecked) return;
     if (!release && (!this.shift || this.shift.actor_id !== this.me.id || this.shift.bath_id !== this.bath || this.shift.closed_at)) return;
     this.submit(
       'cashier/holds/' + o.id + (release ? '/release' : '/confirm'),
@@ -546,6 +806,7 @@ export class Page extends Admission {
         : {
             version: o.version,
             expected_amount_kopecks: o.amount_kopecks,
+            ...(o.quote.benefit_seats?.length ? { benefits_checked: this.benefitsChecked } : {}),
             test_tender: this.tender,
             shift_id: this.shift!.id,
           },
@@ -598,6 +859,7 @@ export class Page extends Admission {
           } else this.order = await this.api.send<Order>(op.path, op.body, 'POST', {}, false, op.key);
         } catch (e) {
           if (e instanceof StaffError && (op.path === 'cashier/holds' || op.path === 'orders/payment-links')) {
+            if (e.code === 'pick_expired') this.forgetPick();
             const issue = salesIssue(e.status, e.code);
             if (issue) {
               this.clearPending();
@@ -651,6 +913,7 @@ export class Page extends Admission {
           throw e;
         }
         this.clearPending();
+        if (op.path === 'cashier/holds' || op.path === 'orders/payment-links') this.forgetPick();
         if (op.path.startsWith('walkins/') && this.order?.status === 'confirmed') {
           this.note.set('Продажа подтверждена. Билет по заказу ' + this.order.id + ' доступен в карточке. Повторять продажу не нужно.');
         }
@@ -691,42 +954,47 @@ export class Page extends Admission {
   protected async afterVisit() {
     if (this.walk) this.walk = await this.api.get<WalkStatus>(this.walkPath);
   }
+  private groupPrice(full: number, child?: number) {
+    const ages = this.ages;
+    return this.guests.reduce((sum, g) => {
+      const rate = child == null || g.age! >= ages.full_from_age
+        ? full
+        : g.age! < ages.child_from_age ? 0 : child;
+      return sum + rate * g.count;
+    }, 0);
+  }
   get walkTotal() {
     const p = this.walk?.policy;
-    return !p
-      ? 0
-      : this.guests.reduce((n, g) => {
-          const price =
-            p.child_kopecks == null || g.age! >= this.ages.full_from_age
-              ? p.unit_kopecks
-              : g.age! < this.ages.child_from_age
-                ? 0
-                : p.child_kopecks;
-          return n + price * g.count;
-        }, 0);
+    return p ? this.groupPrice(p.unit_kopecks, p.child_kopecks) : 0;
+  }
+  get walkOvertime() {
+    const p = this.walk?.policy;
+    const full = p?.overtime_kopecks ?? 0;
+    return p?.child_overtime_kopecks == null ? full : this.groupPrice(full, p.child_overtime_kopecks);
   }
   findBooking() {
     const id = this.bookingNumber.trim();
     if (!id || this.busy()) return;
     this.checkout = undefined;
-    this.run(async () => {
-      const missing = new Error('Бронь недоступна. Проверьте номер, баню и статус брони.');
-      try {
-        const c = await this.api.get<Checkout>('orders/' + encodeURIComponent(id) + '/checkout');
-        if (c.quote.bath_id !== this.bath) throw missing;
-        this.checkout = { ...c, id };
-      } catch (e) {
-        if (e instanceof StaffError && [400, 403, 404].includes(e.status)) throw missing;
-        throw e;
-      }
-    });
+    this.run(() => this.loadBooking(id));
+  }
+  private async loadBooking(id: string) {
+    const missing = new Error('Бронь недоступна. Проверьте номер, баню и статус брони.');
+    try {
+      const c = await this.api.get<Checkout>('orders/' + encodeURIComponent(id) + '/checkout');
+      if (c.quote.bath_id !== this.bath) throw missing;
+      this.checkout = { ...c, id };
+    } catch (e) {
+      if (e instanceof StaffError && [400, 403, 404].includes(e.status)) throw missing;
+      throw e;
+    }
   }
   payBooking() {
     const c = this.checkout;
     if (
       !c ||
       c.id !== this.bookingNumber.trim() ||
-      Date.parse(c.quote.starts_at) <= Date.now() ||
+      Date.parse(c.expires_at ?? c.quote.starts_at) <= Date.now() ||
       !this.shift ||
       c.quote.bath_id !== this.bath ||
       this.shift.bath_id !== this.bath

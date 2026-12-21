@@ -29,15 +29,19 @@ export class OrderSupport extends Workspace implements OnChanges {
   balance?: OrderSettlement;
   refundReason: RefundReason = 'customer_request';
   comment = '';
+  statement = '';
+  receipt = '';
   reasons = reasons;
   reasonKeys = Object.keys(reasons) as RefundReason[];
-  parts = { full: 'Полная оплата', deposit: 'Аванс', balance: 'Доплата' };
+  parts = { full: 'Полная оплата', deposit: 'Аванс', balance: 'Доплата', move: 'Доплата за перенос' };
   groupText = groupText;
   get commentRequired() {
-    return this.refundReason === 'staff_error' || this.refundReason === 'other';
+    return !!this.preview?.manual_review || this.refundReason === 'staff_error' || this.refundReason === 'other';
   }
   get validReason() {
-    return this.comment.length <= 500 && (!this.commentRequired || !!this.comment.trim());
+    const manual = this.preview?.manual_review;
+    if (manual && (!this.statement.trim() || !this.receipt.trim() || this.statement.length > 60 || this.receipt.length > 60)) return false;
+    return this.comment.length <= (manual ? 300 : 500) && (!this.commentRequired || !!this.comment.trim());
   }
   get groups() {
     return this.order.department.mode === 'session' ? (this.order.quote?.admission_groups ?? []) : [];
@@ -74,7 +78,7 @@ export class OrderSupport extends Workspace implements OnChanges {
       !(legacyFamily && entered.length) &&
       this.balance?.state !== 'review' &&
       this.balance?.state !== 'returned' &&
-      this.balance?.refund_enabled &&
+      (this.balance?.refund_enabled || this.balance?.late_refund_enabled) &&
       this.order.status === 'confirmed' &&
       !this.order.fullyReturned
     );
@@ -82,13 +86,13 @@ export class OrderSupport extends Workspace implements OnChanges {
   get availableSeats() {
     return (this.order.originalSeats ?? [])
       .map((label, i) => ({ label, index: i + 1 }))
-      .filter((s) => !this.order.returnedSeats?.includes(s.index));
+      .filter((s) => !this.order.returnedSeats?.includes(s.index) && !this.order.enteredSeats?.includes(s.index));
   }
   get canSplit() {
     return (
       this.order.department.mode === 'session' &&
       !this.order.guests.children.length &&
-      this.availableSeats.length > 1
+      (this.availableSeats.length > 1 || !!this.order.enteredSeats?.length)
     );
   }
   toggleSeat(index: number) {
@@ -110,6 +114,7 @@ export class OrderSupport extends Workspace implements OnChanges {
       throw new Error('Проверьте состав возврата.');
     this.preview = await this.api.send<RefundPreview>(this.path + '/refund-preview', {
       version: this.order.version,
+      ...(this.balance?.late_refund_enabled ? { manual_review: 'after_start' } : {}),
       ...(this.groups.length || this.part ? { seat_indices: this.indices } : {}),
     });
   }
@@ -170,8 +175,13 @@ export class OrderSupport extends Workspace implements OnChanges {
           preview.method === 'web'
             ? undefined
             : await requireShift(this.api, this.me.id, Number(this.order.banya.id));
-        if (this.life.destroyed || this.preview !== preview || !this.refundable) return;
+        if (this.life.destroyed || this.preview !== preview || !this.validReason || !this.refundable) return;
         this.pendingRefund = {
+          ...(preview.manual_review ? {
+            manual_review: preview.manual_review,
+            statement_ref: this.statement.trim(),
+            receipt_ref: this.receipt.trim(),
+          } : {}),
           reason: this.refundReason,
           comment: this.comment.trim(),
           version: preview.version,
@@ -192,7 +202,7 @@ export class OrderSupport extends Workspace implements OnChanges {
     this.preview = undefined;
     this.part = false;
     this.refundReason = 'customer_request';
-    this.comment = '';
+    this.statement = this.receipt = this.comment = '';
     this.indices = [];
     try {
       localStorage.setItem('sb-refund', String(Date.now()));
@@ -248,7 +258,7 @@ export class OrderSupport extends Workspace implements OnChanges {
     if (this.currentId !== this.order.id) {
       this.currentId = this.order.id;
       this.refundReason = 'customer_request';
-      this.comment = '';
+      this.statement = this.receipt = this.comment = '';
       this.indices = [];
       this.part = false;
       this.recalculate = false;
@@ -256,7 +266,8 @@ export class OrderSupport extends Workspace implements OnChanges {
     }
     this.preview = undefined;
     if (!this.canSplit && !this.recalculate) this.part = false;
-    this.indices = this.indices.filter((i) => !this.order.returnedSeats?.includes(i));
+    if (this.canSplit && this.order.enteredSeats?.length) this.part = true;
+    this.indices = this.indices.filter((i) => !this.order.returnedSeats?.includes(i) && !this.order.enteredSeats?.includes(i));
     if (this.groups.length)
       this.indices = this.indices.filter((i) => this.availableGroups.some((g) => g.seat_indices.includes(i)));
     this.cursor = this.order.historyCursor;
@@ -284,7 +295,7 @@ export class OrderSupport extends Workspace implements OnChanges {
           (this.groups.length ? this.indices.length : !this.part || (this.canSplit && this.indices.length))
         ) {
           await this.calculate();
-          this.note.set('Данные изменились. Проверьте новый расчёт и подтвердите возврат ещё раз.');
+          this.note.set('Расчёт возврата обновлён. Сверьте сумму и способ возврата.');
         } else if (this.indices.length || this.part) {
           this.part = false;
           this.indices = [];

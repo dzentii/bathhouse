@@ -6,10 +6,25 @@
   @if (bath) {
     <div class="work-row">
       <a [routerLink]="['/admin/baths', bath, 'readiness']">Готовность бани</a>
-      <button (click)="create()" [disabled]="busy()">Новое отделение</button>
+      <button (click)="create()" [disabled]="busy()">Добавить отделение</button>
       @if (dep) {
-        <button [disabled]="busy()" (click)="reload()">Загрузить с сервера</button>
-        <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: dep }">История</a>
+        <button [disabled]="busy()" (click)="reload()">Обновить данные</button>
+        @if (current?.mode !== 'info') {
+          <a routerLink="/admin/schedule" [queryParams]="{ bath_id: bath, department_id: dep }"
+            >Расписание</a
+          >
+          <a routerLink="/admin/tariffs" [queryParams]="{ bath_id: bath, department_id: dep }"
+            >Тарифы</a
+          >
+          @if (auth.can('hall')) {
+            <a routerLink="/admin/hall" [queryParams]="{ bath_id: bath, department_id: dep }"
+              >Схема зала</a
+            >
+          }
+        }
+        <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: dep }"
+          >История</a
+        >
       }
     </div>
     @if (conflict) {
@@ -17,79 +32,97 @@
     }
     @if (record || !dep) {
       <section (input)="dirty = true">
-        <h2>{{ record ? 'Карточка отделения' : 'Новое отделение' }}</h2>
-        <fieldset class="work" style="border: 0; padding: 0; margin: 0" [disabled]="busy() || retryRecord || record?.sync_status === 'pending'">
-        <div class="work-row">
-          <label>Название<input [(ngModel)]="name" maxlength="200" /></label>
-          <label
-            >Формат<select [(ngModel)]="mode" [disabled]="!!record">
-              <option value="session">Сеансы</option>
-              <option value="sauna">Сауна</option>
-              <option value="info">На месте без выбора места</option>
-            </select></label
-          >
-          <label><input type="checkbox" [(ngModel)]="active" />Активно</label>
-        </div>
-        <label>Описание услуг<textarea [(ngModel)]="description" rows="4" maxlength="12000"></textarea></label>
-        @if (!record && mode !== 'info') {
-          <p>
-            Начальный график на каждый день, смешанное посещение. После создания настройте дни, перерывы и цены.
-          </p>
+        <h2>{{ record ? record.name : 'Новое отделение' }}</h2>
+        <fieldset
+          class="work"
+          style="border: 0; padding: 0; margin: 0"
+          [disabled]="busy() || retryRecord || record?.sync_status === 'pending'"
+        >
           <div class="work-row">
-            <label>Начало<input type="time" [(ngModel)]="start" /></label
-            ><label>Конец<input type="time" [(ngModel)]="end" /></label>
-            @if (mode === 'session') {
-              <label>Мест<input type="number" min="1" max="500" [(ngModel)]="places" /></label>
-            }
-            <label>Максимум гостей<input type="number" [(ngModel)]="max" /></label>
+            <label>Название<input [(ngModel)]="name" maxlength="200" /></label>
             <label
-              >{{ mode === 'sauna' ? 'За час, ₽' : 'Взрослый и ребёнок, ₽'
-              }}<input type="number" min="0.01" step=".01" [(ngModel)]="price"
-            /></label>
-          </div>
-        }
-        </fieldset>
-        <div class="work-row">
-          <button class="primary" [disabled]="busy() || !name.trim() || record?.sync_status === 'pending'" (click)="save('record')">
-            {{ retryRecord ? 'Повторить запрос' : record ? 'Сохранить карточку' : 'Создать' }}
-          </button>
-          @if (info && !retryRecord && record?.sync_status === 'ready') {
-            <button
-              [disabled]="busy() || !description.trim() || description === info.description"
-              (click)="save('info')"
+              >Формат<select [(ngModel)]="mode" [disabled]="!!record">
+                <option value="session">Сеансы</option>
+                <option value="sauna">Сауна</option>
+                <option value="info">На месте без выбора места</option>
+              </select></label
             >
-              Сохранить только описание
-            </button>
-          }
-        </div>
-        @if (record; as d) {
-          <p>Версия {{ d.version }} · {{ d.active ? 'Активно' : 'В архиве' }} · {{ names[d.sync_status] }}</p>
-          @if (d.sync_status === 'pending') {
-            <p role="status">Ждём синхронизации. Статус обновится автоматически.</p>
-          } @else if (d.sync_status === 'error') {
-            <p class="work-error" role="alert">{{ d.sync_error || 'Ошибка синхронизации отделения.' }}</p>
+            <label><input type="checkbox" [(ngModel)]="active" />Активно</label>
+          </div>
+          <label
+            >Описание услуг<textarea
+              [(ngModel)]="description"
+              rows="4"
+              maxlength="12000"
+            ></textarea>
+          </label>
+          @if (!record && mode !== 'info') {
+            <p>
+              Начальный график на каждый день, смешанное посещение. После создания настройте дни,
+              перерывы и цены.
+            </p>
             <div class="work-row">
-              <label>Причина повтора<input maxlength="300" [(ngModel)]="syncReason" /></label
-              ><button [disabled]="busy() || !syncReason.trim()" (click)="save('retry')">
-                Повторить синхронизацию
-              </button>
+              <label>Начало<input type="time" [(ngModel)]="start" /></label
+              ><label>Конец<input type="time" [(ngModel)]="end" /></label>
+              @if (mode === 'session') {
+                <label>Мест<input type="number" min="1" max="500" [(ngModel)]="places" /></label>
+              }
+              <label>Максимум гостей<input type="number" [(ngModel)]="max" /></label>
+              <label
+                >{{ mode === 'sauna' ? 'За час, ₽' : 'Взрослый и ребёнок, ₽'
+                }}<input type="number" min="0.01" step=".01" [(ngModel)]="price"
+              /></label>
             </div>
           }
-        }
+          <div class="work-row">
+            <button
+              class="primary"
+              [disabled]="busy() || !name.trim() || record?.sync_status === 'pending'"
+              (click)="save('record')"
+            >
+              {{ retryRecord ? 'Повторить запрос' : record ? 'Сохранить карточку' : 'Создать' }}
+            </button>
+            @if (info && !retryRecord && record?.sync_status === 'ready') {
+              <button
+                [disabled]="busy() || !description.trim() || description === info.description"
+                (click)="save('info')"
+              >
+                Сохранить только описание
+              </button>
+            }
+          </div>
+          @if (record; as d) {
+            <p>{{ d.active ? 'Активно' : 'В архиве' }} · {{ names[d.sync_status] }}</p>
+            @if (d.sync_status === 'pending') {
+              <p role="status">Ждём синхронизации. Статус обновится автоматически.</p>
+            } @else if (d.sync_status === 'error') {
+              <p class="work-error" role="alert">
+                {{ d.sync_error || 'Ошибка синхронизации отделения.' }}
+              </p>
+              <div class="work-row">
+                <label>Причина повтора<input maxlength="300" [(ngModel)]="syncReason" /></label
+                ><button [disabled]="busy() || !syncReason.trim()" (click)="save('retry')">
+                  Повторить синхронизацию
+                </button>
+              </div>
+            }
+          }
+        </fieldset>
       </section>
     }
     @if (walk && setup) {
       <section (input)="editSettings()">
-        <h2>Продажа на месте</h2>
         <p>
-          {{ walk.active ? 'Активно' : 'Недоступно' }} · занято {{ walk.occupied }} · осталось {{ walk.available }}.
-          Предварительной продажи нет.
+          {{ walk.active ? 'Активно' : 'Недоступно' }} · занято {{ walk.occupied }} · осталось
+          {{ walk.available }}. Предварительной продажи нет.
         </p>
         <div class="work-row">
           <label><input type="checkbox" [(ngModel)]="setup.enabled" />Включить</label>
-          <label>Цена за человека, ₽<input type="number" [(ngModel)]="price" step=".01" min=".01" /></label>
           <label
-            >Детская цена, ₽<input
+            >Полный билет за всё посещение, ₽<input type="number" [(ngModel)]="price" step=".01" min=".01"
+          /></label>
+          <label
+            >Детский билет за всё посещение, ₽<input
               type="number"
               step=".01"
               min="0"
@@ -97,29 +130,49 @@
               [ngModel]="setup.child_kopecks == null ? null : setup.child_kopecks / 100"
               (ngModelChange)="setup.child_kopecks = kopecks($event)"
           /></label>
-          <label>Минут<input type="number" min="1" max="1440" [(ngModel)]="setup.duration_minutes" /></label>
-          <label>Вместимость<input type="number" min="1" max="10000" [(ngModel)]="setup.capacity" /></label>
+          <label
+            >Минут<input type="number" min="1" max="1440" [(ngModel)]="setup.duration_minutes"
+          /></label>
+          <label
+            >Вместимость<input type="number" min="1" max="10000" [(ngModel)]="setup.capacity"
+          /></label>
         </div>
         <p>
-          Пустая детская цена оставляет единый тариф. При заданной цене младше детского порога бесплатно. Лимит 0
-          снимает ограничение.
+          Пустая детская цена оставляет единый тариф. При заданной цене младше детского порога
+          бесплатно. Лимит 0 снимает ограничение.
         </p>
         <age-fields [policy]="setup" />
-        <h3>Доплата за время</h3>
-        <p>За каждый начатый интервал одного прохода. При цене 0 доплата выключена.</p>
-        <div class="work-row">
-          <label
-            >Интервал, мин<input type="number" min="1" max="1440" [(ngModel)]="setup.overtime_minutes"
-          /></label>
-          <label
-            >Цена интервала, ₽<input
-              type="number"
-              min="0"
-              step=".01"
-              [ngModel]="setup.overtime_kopecks == null ? null : setup.overtime_kopecks / 100"
-              (ngModelChange)="setup.overtime_kopecks = kopecks($event)"
-          /></label>
-        </div>
+        <details>
+          <summary>Доплата за дополнительное время</summary>
+          <p>Сумма начисляется за каждый начатый интервал посещения.</p>
+          <div class="work-row">
+            <label
+              >Интервал, мин<input
+                type="number"
+                min="1"
+                max="1440"
+                [(ngModel)]="setup.overtime_minutes"
+            /></label>
+            <label
+              >Цена интервала, ₽<input
+                type="number"
+                min="0"
+                step=".01"
+                [ngModel]="setup.overtime_kopecks == null ? null : setup.overtime_kopecks / 100"
+                (ngModelChange)="setup.overtime_kopecks = kopecks($event)"
+            /></label>
+            @if (setup.child_kopecks != null) {
+              <label>Детская доплата за интервал, ₽
+                <input type="number" min="0" step=".01" placeholder="Общая за группу"
+                  [ngModel]="setup.child_overtime_kopecks == null ? null : setup.child_overtime_kopecks / 100"
+                  (ngModelChange)="setup.child_overtime_kopecks = kopecks($event)" />
+              </label>
+            }
+          </div>
+          <p>{{ setup.child_kopecks != null && setup.child_overtime_kopecks != null
+            ? 'Доплата считается за каждого гостя по возрасту. Для малышей с бесплатным билетом доплаты нет.'
+            : 'Цена интервала взимается один раз за всю группу. Для расчёта по возрасту заполните обе детские цены.' }}</p>
+        </details>
         <button
           [disabled]="
             busy() ||
@@ -137,63 +190,120 @@
     }
     @if (policy; as p) {
       <section id="sales" (input)="editSettings()">
-        <h2>Правила продажи</h2>
+        <h2>Бронирование на сайте</h2>
+        <label class="sales-switch"
+          ><input type="checkbox" [(ngModel)]="p.online_sales_enabled" />Принимать новые
+          онлайн-бронирования</label
+        >
+        <p>Эти настройки определяют, какие визиты может оформить посетитель и на какое время.</p>
         <div class="work-row">
-          <label>Включено гостей<input type="number" [(ngModel)]="p.base_guests" /></label
-          ><label>Максимум гостей<input type="number" [(ngModel)]="p.max_guests" /></label>
-          <label>Минимум, мин<input type="number" [(ngModel)]="p.min_duration_minutes" /></label>
-          <label>Шаг начала, мин<input type="number" [(ngModel)]="p.start_step_minutes" /></label>
-          <label>Шаг длительности, мин<input type="number" [(ngModel)]="p.duration_step_minutes" /></label>
-          @if (mode === 'sauna') {
-            <label>Уборка, мин<input type="number" min="0" max="240" [(ngModel)]="p.buffer_minutes" /></label>
-          }
-          <label><input type="checkbox" [(ngModel)]="p.online_sales_enabled" />Онлайн-продажа</label>
-        </div>
-        <div class="work-row">
+          <label>Гостей по умолчанию<input type="number" [(ngModel)]="p.base_guests" /></label
+          ><label>Максимум гостей за заказ<input type="number" [(ngModel)]="p.max_guests" /></label>
           <label
-            >Удержание на сайте, мин<input type="number" min="1" max="30" [(ngModel)]="p.web_hold_minutes"
+            >Минимальная длительность, мин<input type="number" [(ngModel)]="p.min_duration_minutes"
           /></label>
           <label
-            >Удержание в кассе, мин<input type="number" min="1" max="30" [(ngModel)]="p.cash_hold_minutes"
+            >Интервал времени начала, мин<input type="number" [(ngModel)]="p.start_step_minutes"
           /></label>
           <label
-            >Вход до начала, мин<input type="number" min="0" max="60" [(ngModel)]="p.entry_lead_minutes"
+            >Интервал длительности, мин<input type="number" [(ngModel)]="p.duration_step_minutes"
           /></label>
-          <label>Открытие продаж, дней<input type="number" min="1" max="31" [(ngModel)]="p.advance_days" /></label>
-          <label>Мест в заказе<input type="number" min="1" max="100" [(ngModel)]="p.max_order_seats" /></label>
           @if (mode === 'sauna') {
             <label
-              >Доплата за гостя с возраста, лет<input
+              >Перерыв между бронями, мин<input
                 type="number"
                 min="0"
-                max="18"
-                [(ngModel)]="p.sauna_extra_from_age"
+                max="240"
+                [(ngModel)]="p.buffer_minutes"
             /></label>
-            <label
-              >Предоплата на сайте<select [(ngModel)]="p.sauna_deposit_percent">
-                <option [ngValue]="0">0%</option>
-                <option [ngValue]="50">50%</option>
-              </select></label
-            >
-            <p>При 50% гость может внести аванс и доплатить до начала визита.</p>
           }
         </div>
+        <details>
+          <summary>
+            Дополнительные настройки бронирования
+            @if (mode === 'sauna') {
+              · предоплата на сайте {{ p.sauna_deposit_percent }}%
+            }
+          </summary>
+          <p>Меняются редко. Сохраните правила продажи после изменения.</p>
+          <div class="work-row">
+            <label
+              >Удержание на сайте, мин<input
+                type="number"
+                min="1"
+                max="30"
+                [(ngModel)]="p.web_hold_minutes"
+            /></label>
+            <label
+              >Удержание в кассе, мин<input
+                type="number"
+                min="1"
+                max="30"
+                [(ngModel)]="p.cash_hold_minutes"
+            /></label>
+            <label
+              >Вход до начала, мин<input
+                type="number"
+                min="0"
+                max="60"
+                [(ngModel)]="p.entry_lead_minutes"
+            /></label>
+            <label
+              >Открытие продаж, дней<input
+                type="number"
+                min="1"
+                max="31"
+                [(ngModel)]="p.advance_days"
+            /></label>
+            <label
+              >Максимум мест в заказе<input
+                type="number"
+                min="1"
+                max="100"
+                [(ngModel)]="p.max_order_seats"
+            /></label>
+            @if (mode === 'sauna') {
+              <label
+                >Доплата за гостя с возраста, лет<input
+                  type="number"
+                  min="0"
+                  max="18"
+                  [(ngModel)]="p.sauna_extra_from_age"
+              /></label>
+              <label
+                >Предоплата на сайте<select [(ngModel)]="p.sauna_deposit_percent">
+                  <option [ngValue]="0">Только полная оплата</option>
+                  <option [ngValue]="50">Аванс 50% или полная оплата</option>
+                </select></label
+              >
+              <p>При предоплате 50% гость может внести остаток до начала визита.</p>
+            }
+          </div>
+        </details>
         @if (mode === 'session') {
-          <h3>Возраст на день посещения</h3>
+          <h3>Возрастные тарифы</h3>
           <p>
-            Пороги от 1 до 18 лет. До детского порога бесплатно. С полного порога нужно отдельное место. Лимит 0
-            снимает ограничение.
+            Пороги от 1 до 18 лет. До детского порога бесплатно. С полного порога нужно отдельное
+            место. Лимит 0 снимает ограничение.
           </p>
           <age-fields [policy]="p" />
-          <h3>Будущие изменения по Екатеринбургу</h3>
-          @for (row of p.age_schedule; track $index) {
-            <div class="work-row">
-              <label>Действует с<input type="date" [min]="tomorrow" [(ngModel)]="row.valid_from" /></label>
-              <age-fields [policy]="row" />
-              <button (click)="p.age_schedule!.splice($index, 1); editSettings()">Удалить дату</button>
-            </div>
-          }
-          <button [disabled]="(p.age_schedule?.length ?? 0) >= 32" (click)="addChange()">Добавить дату</button>
+          <details>
+            <summary>Изменения возрастных тарифов по датам</summary>
+            @for (row of p.age_schedule; track $index) {
+              <div class="work-row">
+                <label
+                  >Действует с<input type="date" [min]="tomorrow" [(ngModel)]="row.valid_from"
+                /></label>
+                <age-fields [policy]="row" />
+                <button (click)="p.age_schedule!.splice($index, 1); editSettings()">
+                  Удалить дату
+                </button>
+              </div>
+            }
+            <button [disabled]="(p.age_schedule?.length ?? 0) >= 32" (click)="addChange()">
+              Добавить дату
+            </button>
+          </details>
           <details>
             <summary>Проверить расписание возрастных правил до сохранения</summary>
             <p>Проверка с действующими тарифами ничего не публикует.</p>
@@ -202,7 +312,13 @@
               <label>Конец<input type="datetime-local" [(ngModel)]="sampleEnd" /></label>
               <label>Взрослых<input type="number" min="1" [(ngModel)]="sampleAdults" /></label>
               <label>Возраст детей через запятую<input [(ngModel)]="sampleChildren" /></label>
-              <label>Мест<input type="number" min="1" [max]="resources.length" [(ngModel)]="sampleSeats" /></label>
+              <label
+                >Мест<input
+                  type="number"
+                  min="1"
+                  [max]="resources.length"
+                  [(ngModel)]="sampleSeats"
+              /></label>
               <button [disabled]="busy()" (click)="testAges()">Предпросмотр</button>
             </div>
             @if (impact; as preview) {
@@ -210,47 +326,69 @@
             }
           </details>
         }
-        <h3>Кассовый резерв</h3>
-        <div class="work-row">
-          <label
-            >Снятие резерва до начала, мин<input
-              type="number"
-              min="0"
-              max="1440"
-              [(ngModel)]="p.release_before_minutes"
-          /></label>
-          <button (click)="p.counter_resource_ids = []; editSettings()">Снять весь резерв</button>
-        </div>
-        <div class="work-row">
-          @for (r of resources; track r.id) {
+        <details>
+          <summary>
+            Каналы продаж · резерв кассы {{ p.counter_resource_ids?.length || 0 }} · только онлайн {{ p.online_resource_ids?.length || 0 }}
+          </summary>
+          <div class="work-row">
             <label
-              ><input
-                type="checkbox"
-                [checked]="p.counter_resource_ids?.includes(r.id)"
-                (change)="toggleReserve(r.id)"
-              />{{ r.label }}</label
-            >
-          }
-        </div>
-        <h3>Доплата за время</h3>
-        <p>За каждый начатый интервал одного прохода. При цене 0 доплата выключена.</p>
-        <div class="work-row">
-          <label>Интервал, мин<input type="number" min="1" max="1440" [(ngModel)]="p.overtime_minutes" /></label>
-          <label
-            >Цена интервала, ₽<input
-              type="number"
-              min="0"
-              step=".01"
-              [ngModel]="p.overtime_kopecks == null ? null : p.overtime_kopecks / 100"
-              (ngModelChange)="p.overtime_kopecks = kopecks($event)"
-          /></label>
-        </div>
+              >Снятие резерва до начала, мин<input
+                type="number"
+                min="0"
+                max="1440"
+                [(ngModel)]="p.release_before_minutes"
+            /></label>
+            <button (click)="p.counter_resource_ids = []; editSettings()">Снять резерв кассы</button>
+            <button (click)="p.online_resource_ids = []; editSettings()">Снять ограничение «Только онлайн»</button>
+          </div>
+          <div class="work-row">
+            <p>При значении 0 кассовый резерв действует до начала сеанса. «Только онлайн» оставляет место для самостоятельной покупки на сайте до конца продаж.</p>
+            @for (r of resources; track r.id) {
+              <label>{{ r.label }}
+                <select [value]="p.counter_resource_ids?.includes(r.id) ? 'counter_resource_ids' : p.online_resource_ids?.includes(r.id) ? 'online_resource_ids' : ''"
+                  (change)="setChannel(r.id, $any($event.target).value)">
+                  <option value="">Касса и сайт</option>
+                  <option value="counter_resource_ids">Резерв кассы</option>
+                  <option value="online_resource_ids">Только онлайн</option>
+                </select>
+              </label>
+            }
+          </div>
+        </details>
+        <details>
+          <summary>Доплата за дополнительное время</summary>
+          <p>Сумма начисляется за каждый начатый интервал посещения.</p>
+          <div class="work-row">
+            <label
+              >Интервал, мин<input
+                type="number"
+                min="1"
+                max="1440"
+                [(ngModel)]="p.overtime_minutes"
+            /></label>
+            <label
+              >Цена интервала, ₽<input
+                type="number"
+                min="0"
+                step=".01"
+                [ngModel]="p.overtime_kopecks == null ? null : p.overtime_kopecks / 100"
+                (ngModelChange)="p.overtime_kopecks = kopecks($event)"
+            /></label>
+          </div>
+        </details>
         @if (!p.online_sales_enabled) {
-          <label>Публичная причина паузы<input maxlength="500" [(ngModel)]="p.sales_pause_reason" /></label
-          ><label>Возобновить по Екатеринбургу<input type="datetime-local" [(ngModel)]="pause" /></label>
+          <label
+            >Публичная причина паузы<input
+              maxlength="500"
+              [(ngModel)]="p.sales_pause_reason" /></label
+          ><label
+            >Возобновить по Екатеринбургу<input type="datetime-local" [(ngModel)]="pause"
+          /></label>
           <p>Оформленные заказы продолжают действовать.</p>
         }
-        <button [disabled]="busy()" (click)="save('policy')">Сохранить правила</button>
+        <button class="primary" [disabled]="busy()" (click)="save('policy')">
+          Сохранить правила бронирования
+        </button>
       </section>
       <sales-readiness [dep]="dep" [bath]="bath" [revision]="p.version" />
     }

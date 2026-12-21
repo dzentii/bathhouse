@@ -57,9 +57,9 @@ export abstract class BookingApi {
    */
   abstract getSaleDates(departmentId: string, from?: string, to?: string, durationMinutes?: number): Observable<DateAvailability[]>;
   abstract getSessions(departmentId: string, date: string): Observable<SessionSlot[]>;
-  abstract getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability>;
+  abstract getSessionAvailability(departmentId: string, date: string, sessionId: string, staff?: boolean): Observable<SessionAvailability>;
   /** Интервалы сауны для выбранной длительности (минуты); без неё — минимальная длительность отделения. */
-  abstract getSaunaDay(departmentId: string, date: string, durationMinutes?: number): Observable<SaunaDay>;
+  abstract getSaunaDay(departmentId: string, date: string, durationMinutes?: number, staff?: boolean): Observable<SaunaDay>;
 
   // Расчёт, удержание, оплата
   abstract quote(selection: Selection, guests: Guests): Observable<Quote>;
@@ -74,7 +74,7 @@ export abstract class BookingApi {
    * Создать попытку оплаты. Состояние попытки и ссылку банка возвращает checkPayment.
    * При потере ответа повторяем исходный запрос с сохранённым ключом.
    */
-  abstract payTest(orderId: string, accessToken: string, outcome: TestPaymentOutcome, idempotencyKey: string, part?: import('./extended').PaymentPart): Observable<OrderView>;
+  abstract payTest(orderId: string, accessToken: string, outcome: TestPaymentOutcome, idempotencyKey: string, part?: import('./extended').PaymentPart, moveHash?: string): Observable<OrderView>;
   hasPaymentInProgress(_orderId: string): boolean { return false; }
   /** Уточнить итог по сохранённой попытке оплаты и состоянию заказа. */
   abstract checkPayment(orderId: string, accessToken: string): Observable<PaymentCheck>;
@@ -102,7 +102,7 @@ export abstract class BookingApi {
   adminHistoryAuthors(_token: string, _actorIds: string[]): Observable<Record<string, string>> { return of({}); }
   abstract adminOccupancy(token: string, departmentId: string, date: string, offset: number, resource?: string, until?: string): Observable<{ items: AdminOccupancyItem[]; hasNext: boolean }>;
   abstract createStaffBooking(token: string, selection: Selection, guests: Guests, buyer: Buyer, channel: StaffBookingChannel, amount: number, key: string): Observable<OrderView>;
-  abstract rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView>;
+  abstract rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string, settlement?: import('./contract').StaffBookingMove['placement']['settlement']): Observable<OrderView>;
   abstract cancelStaffBooking(token: string, order: OrderView, reason: string, key: string): Observable<OrderView>;
   abstract adminWeekSchedule(token: string, departmentId: string, weekStart: string): Observable<{ days: WeekScheduleDay[]; exceptions: ScheduleException[] }>;
   abstract adminCancelSession(token: string, departmentId: string, date: string, sessionId: string, idempotencyKey: string): Observable<void>;

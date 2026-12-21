@@ -1,85 +1,118 @@
 <div class="work">
-  <h1 class="admin-h1">Кассовые смены</h1>
-  <work-scope [p]="this" [all]="true" [departments]="false" (changed)="list(0)" />
-  <div class="work-row">
-    <label
-      >Состояние<select #filter [disabled]="busy()" [value]="status" (change)="list(0, filter)">
-        <option value="">Все</option>
-        <option value="open">Открытые</option>
-        <option value="closed">Закрытые</option>
-        <option value="overnight">Открытые с предыдущих дат</option>
-        <option value="discrepancy">Закрытые с расхождением</option>
-      </select></label
-    >
-    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
+  <h1 class="admin-h1">Смены и сверка кассы</h1>
+  <div class="work-row filter-panel">
+    <work-scope [p]="this" [all]="true" [departments]="false" (changed)="list(0)" />
+    <div class="work-row">
+      <label
+        >Показать<select #filter [disabled]="busy()" [value]="status" (change)="list(0, filter)">
+          <option value="">Все</option>
+          <option value="open">Открытые</option>
+          <option value="closed">Закрытые</option>
+          <option value="overnight">Не закрыты с прошлой даты</option>
+          <option value="discrepancy">Есть расхождение</option>
+        </select></label
+      >
+      <button [disabled]="busy()" (click)="refresh()">Обновить</button>
+    </div>
   </div>
   <work-status [page]="this" />
   @if (selected; as s) {
+    <div class="work-row">
+      <button (click)="list(off)" [disabled]="busy()">← К списку смен</button>
+      @if (auth.can('cashier')) {
+        <a routerLink="/admin/cashier" [queryParams]="{ bath_id: s.bath_id }">В кассу</a>
+      }
+    </div>
     <section>
-      <h2>{{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</h2>
-      <p>{{ dt(s.opened_at) }} — {{ s.closed_at ? dt(s.closed_at) : 'открыта' }} · тестовая смена</p>
+      <h2>{{ bathName(s.bath_id) }} · {{ s.actor_name || 'Сотрудник' }} @if (s.register_number) { · Касса № {{ s.register_number }} }</h2>
+      <p>
+        {{ dt(s.opened_at) }} — {{ s.closed_at ? dt(s.closed_at) : 'Открыта' }} · операций
+        {{ s.count }}
+      </p>
       @if (s.open_since_previous_day) {
         <strong class="work-error">Смена открыта с предыдущей даты</strong>
       }
-      <p>На начало смены {{ shiftMoney(s.opening_kopecks) }} · Операций {{ s.count }}</p>
+      <p>На начало кассы {{ shiftMoney(s.opening_kopecks) }}</p>
       @if (previous; as old) {
         <p class="work-note">
-          До обновления было операций — {{ old.count }}, в кассе ожидалось {{ shiftMoney(old.expected_kopecks) }}.
-          Сейчас операций — {{ s.count }}, ожидается {{ shiftMoney(s.expected_kopecks) }}.
+          До обновления было операций — {{ old.count }}, в кассе ожидалось
+          {{ shiftMoney(old.expected_kopecks) }}. Сейчас операций — {{ s.count }}, ожидается
+          {{ shiftMoney(s.expected_kopecks) }}.
         </p>
       }
-      <table class="totals" aria-label="Сверка смены по способам оплаты">
-        <thead>
-          <tr>
-            <th scope="col">Операция</th>
-            <th scope="col">Наличные</th>
-            <th scope="col">Карта</th>
-          </tr>
-        </thead>
-        <tbody>
-          @for (r of breakdown; track r.kind) {
+      <details>
+        <summary>Сверка кассы · ожидается {{ shiftMoney(s.expected_kopecks) }}</summary>
+        <table class="totals" aria-label="Сверка смены по способам оплаты">
+          <thead>
             <tr>
-              <th scope="row">{{ r.label }}</th>
-              <td>
-                {{ shiftMoney(s[r.cash]) }}
-                @if (previous && previous[r.cash] !== s[r.cash]) {
-                  <small>Было {{ shiftMoney(previous[r.cash]) }}</small>
-                }
-              </td>
-              <td>
-                {{ shiftMoney(s[r.card]) }}
-                @if (previous && previous[r.card] !== s[r.card]) {
-                  <small>Было {{ shiftMoney(previous[r.card]) }}</small>
-                }
-              </td>
+              <th scope="col">Операция</th>
+              <th scope="col">Наличные</th>
+              <th scope="col">Карта</th>
             </tr>
-          }
-        </tbody>
-        <tfoot>
-          <tr>
-            <th scope="row">Итог после возвратов</th>
-            <td>{{ shiftMoney(s.cash_kopecks) }}</td>
-            <td>{{ shiftMoney(s.card_kopecks) }}</td>
-          </tr>
-        </tfoot>
-      </table>
+          </thead>
+          <tbody>
+            @for (r of breakdown; track r.kind) {
+              <tr>
+                <th scope="row">{{ r.label }}</th>
+                <td>
+                  {{ shiftMoney(s[r.cash]) }}
+                  @if (previous && previous[r.cash] !== s[r.cash]) {
+                    <small>Было {{ shiftMoney(previous[r.cash]) }}</small>
+                  }
+                </td>
+                <td>
+                  {{ shiftMoney(s[r.card]) }}
+                  @if (previous && previous[r.card] !== s[r.card]) {
+                    <small>Было {{ shiftMoney(previous[r.card]) }}</small>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+          <tfoot>
+            <tr>
+              <th scope="row">Итог после возвратов</th>
+              <td>{{ shiftMoney(s.cash_kopecks) }}</td>
+              <td>{{ shiftMoney(s.card_kopecks) }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </details>
       @if (!hasBreakdown(s)) {
-        <p role="status">Полная разбивка операций недоступна. Пропущенные суммы отмечены прочерком.</p>
+        <p role="status">
+          Полная разбивка операций недоступна. Пропущенные суммы отмечены прочерком.
+        </p>
       }
-      <strong>В кассе ожидается {{ shiftMoney(s.expected_kopecks) }}</strong>
+      <strong
+        >Ожидаемые наличные с учётом суммы на начало смены ·
+        {{ shiftMoney(s.expected_kopecks) }}</strong
+      >
       <p [class.work-error]="!matches">
-        {{ matches ? 'Итоги совпадают с реестром' : 'Расхождение с реестром операций. Требуется сверка.' }}
+        {{
+          matches
+            ? 'Список операций сходится со сводкой смены.'
+            : 'Список операций не сходится со сводкой смены. Проверьте записи.'
+        }}
       </p>
       @if (s.closed_at) {
-        <p>
-          По факту {{ shiftMoney(s.actual_kopecks) }} · {{ difference(s.difference_kopecks) }}
-          @if (s.comment) {
-            · {{ s.comment }}
+        <section [class.work-error]="s.difference_kopecks !== 0">
+          <h3>Фактические наличные при закрытии</h3>
+          <strong
+            >{{ shiftMoney(s.actual_kopecks) }} · {{ difference(s.difference_kopecks) }}</strong
+          >
+          @if (s.difference_kopecks) {
+            <p>Пересчитанная сумма отличается от суммы по операциям.</p>
           }
-        </p>
+          @if (s.comment) {
+            <p>{{ s.comment }}</p>
+          }
+        </section>
       } @else if (canClose(s)) {
         @if (s.actor_id !== me.id) {
-          <p>Пересчитайте наличные и укажите причину закрытия. Смена и все её операции останутся у сотрудника.</p>
+          <p>
+            Пересчитайте наличные и укажите причину закрытия. Смена и все её операции останутся у
+            сотрудника.
+          </p>
         }
         <div class="work-row">
           <label
@@ -92,18 +125,28 @@
               [(ngModel)]="actual"
               (ngModelChange)="dirty = true"
           /></label>
-          @if (actual != null && (actual < 0 || actual > 10000000000 || kop(actual) / 100 !== actual)) {
+          @if (
+            actual != null && (actual < 0 || actual > 10000000000 || kop(actual) / 100 !== actual)
+          ) {
             <span role="alert">Введите сумму от 0 до 10 млрд рублей с точностью до копейки.</span>
           } @else if (actual != null) {
             <strong>{{ difference(kop(actual) - s.expected_kopecks) }}</strong>
           }
           <label
-            >{{ s.actor_id === me.id ? 'Комментарий при расхождении' : 'Причина закрытия чужой смены'
-            }}<input maxlength="500" [disabled]="busy()" [(ngModel)]="comment" (ngModelChange)="dirty = true"
+            >{{
+              s.actor_id === me.id ? 'Комментарий при расхождении' : 'Причина закрытия чужой смены'
+            }}<input
+              maxlength="500"
+              [disabled]="busy()"
+              [(ngModel)]="comment"
+              (ngModelChange)="dirty = true"
           /></label>
-          <button class="primary" [disabled]="busy() || !validClose(s)" (click)="close(s)">Закрыть смену</button>
+          <button class="primary" [disabled]="busy() || !validClose(s)" (click)="close(s)">
+            Закрыть смену
+          </button>
         </div>
       }
+      <h3>Операции смены · {{ sales.length }}</h3>
       <div class="work-list">
         @for (r of sales.slice(start, start + 20); track $index) {
           <div>
@@ -111,42 +154,70 @@
             @if (r.seat_index) {
               · проход №{{ r.seat_index }}
             }
-            ·
-            @if (admin && (r.kind ?? 'ticket') === 'ticket') {
-              <a [routerLink]="['/admin/orders', r.order_id]">{{ r.order_id }}</a>
-            } @else { {{ r.order_id }} }
-            · {{ r.department_id }} · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
-            {{ shiftMoney(r.amount_kopecks) }}
+            · {{ dt(r.confirmed_at) }} · {{ names[r.test_tender] }} ·
+            <strong>{{ shiftMoney(r.amount_kopecks) }}</strong>
+            <details>
+              <summary>Подробности</summary>
+              <p>Заказ {{ r.order_id }} · отделение {{ r.department_id }}</p>
+              @if (admin) {
+                <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
+              }
+            </details>
           </div>
         } @empty {
           Нет операций
         }
       </div>
-      <div class="work-row">
-        <button [disabled]="!start" (click)="start = start - 20">Назад</button
-        ><button [disabled]="start + 20 >= sales.length" (click)="start = start + 20">Ещё операции</button>
-      </div>
+      @if (sales.length > 20) {
+        <div class="work-row">
+          <button [disabled]="!start" (click)="start = start - 20">Назад</button
+          ><button [disabled]="start + 20 >= sales.length" (click)="start = start + 20">
+            Ещё операции
+          </button>
+        </div>
+      }
     </section>
-  }
-  <div class="work-list">
-    @for (s of rows; track s.id) {
+  } @else {
+    <div class="work-list">
+      @for (s of rows; track s.id) {
+        <article class="shift-item">
+          <div>
+            <strong>{{ s.actor_name || 'Сотрудник' }} @if (s.register_number) { · Касса № {{ s.register_number }} } · {{ bathName(s.bath_id) }}</strong>
+            <p>Начало {{ dt(s.opened_at) }}</p>
+          </div>
+          <div>
+            <strong>{{ s.closed_at ? 'Закрыта' : 'Открыта' }}</strong>
+            <p>Операций · {{ s.count }}</p>
+          </div>
+          <div>
+            Ожидалось · {{ shiftMoney(s.expected_kopecks) }}
+            @if (s.closed_at) {
+              <p>В кассе · {{ shiftMoney(s.actual_kopecks) }}</p>
+            }
+          </div>
+          <button (click)="open(s)" [disabled]="busy()">
+            {{ canClose(s) ? 'Сверить и закрыть' : 'Подробнее' }}
+          </button>
+          @if (s.open_since_previous_day) {
+            <strong class="work-error">Смена открыта с предыдущей даты</strong>
+          }
+          @if (s.closed_at && s.difference_kopecks) {
+            <strong class="balance-tag"
+              >{{ difference(s.difference_kopecks) }} {{ s.comment }}</strong
+            >
+          }
+        </article>
+      } @empty {
+        @if (!busy() && !error()) {
+          <p>Смен по выбранным условиям нет.</p>
+        }
+      }
+    </div>
+    @if (off || rows.length === 20) {
       <div class="work-row">
-        <button (click)="open(s)" [disabled]="busy()">
-          {{ dt(s.opened_at) }} · {{ bathName(s.bath_id) }} · {{ s.actor_name || s.actor_id }}</button
-        ><span>{{ s.closed_at ? 'Закрыта' : 'Открыта' }} · {{ shiftMoney(s.expected_kopecks) }}</span>
-        @if (s.open_since_previous_day) {
-          <strong class="work-error">Смена открыта с предыдущей даты</strong>
-        }
-        @if (s.closed_at && s.difference_kopecks) {
-          <span>{{ difference(s.difference_kopecks) }} · {{ s.comment }}</span>
-        }
+        <button [disabled]="busy() || !off" (click)="list(off - 20)">Назад</button
+        ><button [disabled]="busy() || rows.length < 20" (click)="list(off + 20)">Далее</button>
       </div>
-    } @empty {
-      Смен нет
     }
-  </div>
-  <div class="work-row">
-    <button [disabled]="busy() || !off" (click)="list(off - 20)">Назад</button
-    ><button [disabled]="busy() || rows.length < 20" (click)="list(off + 20)">Далее</button>
-  </div>
+  }
 </div>

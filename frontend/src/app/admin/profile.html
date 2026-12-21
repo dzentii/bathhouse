@@ -7,7 +7,10 @@
       <p>Постоянно · {{ access(profile.bath_ids) }}</p>
       <p>Сейчас · {{ access(effective(profile)) }}</p>
       @if (profile.temporary_access; as t) {
-        <p>{{ state(t) }} · {{ access(t.bath_ids) }} · {{ dt(t.starts_at) }} — {{ dt(t.ends_at) }} по Екатеринбургу</p>
+        <p>
+          {{ state(t) }} · {{ access(t.bath_ids) }} · {{ dt(t.starts_at) }} — {{ dt(t.ends_at) }} по
+          Екатеринбургу
+        </p>
       }
     </section>
   }
@@ -24,22 +27,32 @@
           [(ngModel)]="oldPassword"
       /></label>
       <label
-        >Новый пароль · 12–72 байта UTF-8<input
+        >Новый пароль<input
           type="password"
           autocomplete="new-password"
           [disabled]="busy()"
           [(ngModel)]="password"
       /></label>
-      <button class="primary" [disabled]="busy() || !oldPassword || !password" (click)="save()">Сменить пароль</button>
+      <button class="primary" [disabled]="busy() || !oldPassword || !password" (click)="save()">
+        Сменить пароль
+      </button>
     </div>
   </section>
   <section>
     <h2>Устройства</h2>
     @for (s of rows; track s.id) {
       <div class="work-list">
-        <b>{{ s.current ? 'Это устройство' : 'Другой сеанс' }} · {{ dt(s.created_at) }} — {{ dt(s.expires_at) }}</b>
-        <small>{{ s.user_agent }}</small
-        ><button [disabled]="busy()" (click)="end(s)">{{ s.current ? 'Выйти' : 'Завершить сеанс' }}</button>
+        <b
+          >{{ s.current ? 'Это устройство' : 'Другой сеанс' }} · {{ dt(s.created_at) }} —
+          {{ dt(s.expires_at) }}</b
+        >
+        <details>
+          <summary>Сведения об устройстве</summary>
+          <small>{{ s.user_agent }}</small>
+        </details>
+        <button [disabled]="busy()" (click)="end(s)">
+          {{ s.current ? 'Выйти' : 'Завершить сеанс' }}
+        </button>
       </div>
     }
   </section>

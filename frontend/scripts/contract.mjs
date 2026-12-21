@@ -24,7 +24,7 @@ function type(s) {
     );
   if (s.allOf)
     return s.allOf.length === 2 && !s.allOf[1].properties && s.allOf[1].required
-      ? 'Required<' + type(s.allOf[0]) + '>'
+      ? type(s.allOf[0]) + ' & Required<Pick<' + type(s.allOf[0]) + ', ' + s.allOf[1].required.map(k => JSON.stringify(k)).join(' | ') + '>>'
       : s.allOf.map(type).join(' & ');
   if (s.oneOf) return s.oneOf.map(type).join(' | ');
   if (s.type === 'object') return 'Record<string, ' + type(s.additionalProperties || {}) + '>';

@@ -1,8 +1,10 @@
+import type { ManagedLayout, Employee } from '../../core/api/contract';
+import { validDate } from '../booking-changes/draft';
 import { ActivatedRoute } from '@angular/router';
 import { issues, issueKeys } from '../order-issues';
 import { OrderSearch } from '../../core/api/extended';
-import { compact } from '../../core/api/staff';
-import { HostListener, Component, computed, inject, signal } from '@angular/core';
+import { compact, Staff } from '../../core/api/staff';
+import { HostListener, Component, computed, inject, resource, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
@@ -11,8 +13,9 @@ import { AdminAuth } from '../../core/admin-auth.service';
 import { hasBathAccess } from '../../core/staff-access';
 import { ADMIN_ORDER_PAGE_SIZE, OrderStatus, OrderView } from '../../core/models';
 import {
-  STATUS_LABEL,
+  addDays, STATUS_LABEL,
   dateLong,
+  dateTimeEkb,
   guestsText,
   isValidPhone,
   normalizePhone,
@@ -32,7 +35,46 @@ import { adminErrorHandler, adminOrderStatusLabel, catalogResource } from '../ad
 })
 export class AdminOrdersPage {
   private api = inject(BookingApi);
-  private auth = inject(AdminAuth);
+  readonly auth = inject(AdminAuth);
+  readonly deadline = dateTimeEkb;
+  private staff = inject(Staff);
+  readonly expanded = signal(false);
+  readonly seatOptions = resource({
+    params: () => this.expanded() && this.departmentId() && this.auth.can('hall') ? this.departmentId() : undefined,
+    loader: async ({params,abortSignal}) => {
+      const seats: ManagedLayout['resources'] = [];
+      while (!abortSignal.aborted) {
+        const page = await this.staff.get<ManagedLayout>('departments/' + encodeURIComponent(params) + '/resources', {limit:100, offset:seats.length});
+        seats.push(...page.resources);
+        if (!page.resources.length || !page.limit || page.resources.length < page.limit) break;
+      }
+      return seats;
+    },
+  });
+  readonly staffOptions = resource({
+    params: () => this.expanded() && this.auth.can('employees') ? true : undefined,
+    loader: () => this.staff.all<Employee>('employees'),
+  });
+  readonly today = todayEkb();
+  readonly tomorrow = addDays(this.today, 1);
+  get period() {
+    const date = (value: string) => value.split('-').reverse().join('.');
+    if (this.from() && this.from() === this.to()) return date(this.from());
+    if (!this.from() && !this.to()) return 'За всё время';
+    return [this.from() && 'с ' + date(this.from()), this.to() && 'по ' + date(this.to())].filter(Boolean).join(' ');
+  }
+  day(offset: number) {
+    const date = addDays(todayEkb(), offset);
+    this.from.set(date);
+    this.to.set(date);
+    this.resetPage();
+  }
+  changeDepartment(id: string) {
+    this.departmentId.set(id);
+    this.extra.resource_id = undefined;
+    this.advanced.update(f => ({...f,resource_id:undefined}));
+    this.resetPage();
+  }
   readonly err = adminErrorHandler();
   readonly catalog = catalogResource();
 
@@ -60,9 +102,22 @@ export class AdminOrdersPage {
     this.clearSearch();
   }
   readonly banyaId = signal<string>(this.params['bath_id'] || '');
-  readonly departmentId = signal('');
-  readonly from = signal(this.advanced().issue ? '' : todayEkb());
-  readonly to = signal(this.advanced().issue ? '' : todayEkb());
+  readonly departmentId = signal<string>(this.params['department_id'] || '');
+  private initialDate(key: 'from' | 'to') {
+    const value = this.params[key];
+    return typeof value === 'string' && (value === '' || validDate(value))
+      ? value : this.advanced().issue ? '' : this.today;
+  }
+  readonly from = signal<string>(this.initialDate('from'));
+  readonly to = signal<string>(this.initialDate('to'));
+  // Keep customer, ticket and employee searches out of the URL.
+  readonly cardParams = computed(() => ({
+    bath_id: this.banyaId() || null,
+    department_id: this.departmentId() || null,
+    from: this.from(),
+    to: this.to(),
+    issue: this.advanced().issue,
+  }));
   readonly offset = signal(0);
   readonly lookup = signal<{ phone?: string; orderId?: string }>({});
   readonly searching = computed(() => !!(this.lookup().phone || this.lookup().orderId));
@@ -121,6 +176,10 @@ export class AdminOrdersPage {
       .filter((t) => t.key === 'all' || t.count > 0 || t.key === this.status());
   });
 
+  readonly activeFilters = computed(() => {
+    const filters = this.advanced();
+    return Object.keys(filters).filter(k => k !== 'issue' && filters[k as keyof OrderSearch] != null).length;
+  });
   readonly rows = computed(() => this.list().filter((o) => this.status() === 'all' || o.status === this.status()));
 
   search(): void {

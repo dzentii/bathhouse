@@ -20,6 +20,9 @@ func ValidateTariffs(t Tariffs, mode string) error {
 			return platform.Bad("Некорректные границы или идентификатор тарифного правила")
 		}
 		ids[r.ID] = true
+		if err := validateBenefits(r, mode); err != nil {
+			return err
+		}
 		if r.Adult < 0 || r.Child < 0 || r.Hourly < 0 || r.ExtraHourly < 0 || r.Adult > 100000000 || r.Child > 100000000 || r.Hourly > 100000000 || r.ExtraHourly > 100000000 {
 			return platform.Bad("Недопустимая стоимость")
 		}
@@ -83,7 +86,7 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 		numerator += n
 	}
 	if d.Mode == "sauna" {
-		billable := 0
+		billable, younger := 0, 0
 		threshold := 13
 		if d.ExtraFromAge != nil {
 			threshold = *d.ExtraFromAge
@@ -91,8 +94,11 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 		for _, g := range s.Guests {
 			if g.Age >= threshold {
 				billable += g.Count
+			} else {
+				younger += g.Count
 			}
 		}
+		q.ExtraFrom, q.BaseGuests = &threshold, d.BaseGuests
 		extra := max(0, billable-d.BaseGuests)
 		for t := s.StartsAt.In(Location); t.Before(s.EndsAt); {
 			r, e := tariffAt(d, t, 0)
@@ -107,6 +113,9 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 			if minutes <= 0 {
 				return q, fmt.Errorf("non advancing tariff boundary")
 			}
+			if younger > 0 && billable+younger > d.BaseGuests && r.ExtraHourly > 0 {
+				q.AgeChecks = younger
+			}
 			add("Аренда сауны целиком", r, minutes, 1, r.Hourly)
 			add(fmt.Sprintf("Дополнительные гости от %d лет", threshold), r, minutes, extra, r.ExtraHourly)
 			t = boundary
@@ -118,6 +127,7 @@ func Calculate(d Department, s Selection, resources []Resource) (Quote, error) {
 		}
 		ages := d.rulesAt(s.StartsAt).AgePolicy.effective()
 		q.Ages = &ages
+		q.Benefits = r.Benefits
 		q.Groups, e = admissionGroups(s, ages, r)
 		if e != nil {
 			return Quote{}, e

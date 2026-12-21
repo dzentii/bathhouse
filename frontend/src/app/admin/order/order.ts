@@ -1,7 +1,7 @@
 import { OrderSupport } from '../support';
 import { viewChild, HostListener, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { map, Observable } from 'rxjs';
 import { hasBathAccess } from '../../core/staff-access';
@@ -11,7 +11,7 @@ import { OrderView } from '../../core/models';
 import { asApiError, childrenText, dateLong, durationLabel, dateTimeEkb, uuidv4 } from '../../core/format';
 import { MoneyPipe } from '../../shared/money.pipe';
 import { LoadError } from '../../shared/load-error';
-import { adminErrorHandler, adminOrderStatusLabel, canChangeStaffBooking, isStaffBooking } from '../admin-common';
+import { adminErrorHandler, adminOrderStatusLabel, canChangeStaffBooking, canMovePaid, isStaffBooking } from '../admin-common';
 
 @Component({
   selector: 'app-admin-order',
@@ -23,6 +23,14 @@ export class AdminOrderPage {
   readonly api = inject(BookingApi);
   private auth = inject(AdminAuth);
   readonly err = adminErrorHandler();
+  private readonly query = inject(ActivatedRoute).snapshot.queryParams;
+  readonly listParams = {
+    bath_id: this.query['bath_id'],
+    department_id: this.query['department_id'],
+    from: this.query['from'],
+    to: this.query['to'],
+    issue: this.query['issue'],
+  };
   readonly orderId = input.required<string>();
   readonly order = rxResource({
     params: () => this.orderId(),
@@ -83,6 +91,8 @@ export class AdminOrderPage {
   time(iso: string): string { return dateTimeEkb(iso); }
   isStaff = isStaffBooking;
   canChange = canChangeStaffBooking;
+  canMovePaid = canMovePaid;
+  readonly moved = this.query['moved'] === '1';
   author(event: OrderView['history'][number]): string | undefined {
     if (event.actorName) return event.actorName;
     if (!event.actorId) return undefined;
@@ -130,6 +140,11 @@ export class AdminOrderPage {
     });
   }
   payText(o: OrderView): string {
+    if (o.bookingSource === 'cashier' && o.status === 'confirmed' && o.testTender) {
+      if (o.fullyReturned) return 'Полный возврат на кассе';
+      const method = o.testTender === 'cash' ? 'наличными' : 'картой';
+      return 'Оплачено на кассе ' + method + (o.returnedSeats?.length ? ' · частичный возврат' : '');
+    }
     if (!o.paymentStatus) return 'Нет данных об оплате';
     return {
       partially_paid:'Частично оплачено', none: 'Платёж не проводился', pending: 'Результат уточняется', accepted: 'Успешно',

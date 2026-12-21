@@ -8,6 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const blockOccupiedSQL = `SELECT EXISTS(SELECT FROM allocations WHERE active AND resource_id=ANY($1) AND span && tstzrange($2,$3,'[)'))
+ OR EXISTS(SELECT FROM cashier_picks WHERE department_id=$4 AND resource_ids && $1::text[]
+ AND starts_at<$3 AND busy_until>$2 AND expires_at>statement_timestamp())`
+
 func validBlockPeriod(start, end time.Time) bool {
 	return end.After(start) && end.Sub(start) <= 366*24*time.Hour && start.Equal(start.Truncate(time.Microsecond)) && end.Equal(end.Truncate(time.Microsecond))
 }
@@ -62,6 +66,9 @@ func (s *Service) previewBlocks(w http.ResponseWriter, r *http.Request) {
  FROM orders o JOIN allocations a ON a.order_id=o.id
  WHERE o.department_id=$1 AND a.active AND a.resource_id=ANY($2::text[]) AND a.span && tstzrange($3,$4,'[)')
  AND (o.status='confirmed' OR o.status='held' AND o.expires_at>statement_timestamp()) GROUP BY o.id
+ UNION ALL
+ SELECT p.id::text,'held',p.starts_at,p.busy_until,ARRAY(SELECT x FROM unnest(p.resource_ids) x WHERE x=ANY($2) ORDER BY x)
+ FROM cashier_picks p WHERE p.department_id=$1 AND p.resource_ids && $2::text[] AND p.starts_at<$4 AND p.busy_until>$3 AND p.expires_at>statement_timestamp()
  UNION ALL
  SELECT b.id::text,'blocked',b.starts_at,b.ends_at,ARRAY(SELECT x FROM unnest(b.resource_ids) x WHERE x=ANY($2) ORDER BY x)
  FROM resource_blocks b WHERE b.department_id=$1 AND b.active AND b.resource_ids && $2::text[] AND b.starts_at<$4 AND b.ends_at>$3

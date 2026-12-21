@@ -71,10 +71,11 @@ func (s *Service) checkoutManual(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm, manual bool) {
 	var in struct {
-		Shift   string `json:"shift_id,omitempty"`
-		Version int64  `json:"version" validate:"min=1"`
-		Tender  string `json:"test_tender" validate:"omitempty,oneof=cash card"`
-		Amount  int64  `json:"expected_amount_kopecks" validate:"min=0"`
+		BenefitsChecked bool   `json:"benefits_checked,omitempty"`
+		Shift           string `json:"shift_id,omitempty"`
+		Version         int64  `json:"version" validate:"min=1"`
+		Tender          string `json:"test_tender" validate:"omitempty,oneof=cash card"`
+		Amount          int64  `json:"expected_amount_kopecks" validate:"min=0"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
@@ -119,6 +120,14 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm, ma
 	action := "order.cashier_released"
 	details := map[string]any{"test_mode": true}
 	if confirm {
+		if len(o.Quote.Applied) > 0 {
+			if !in.BenefitsChecked {
+				platform.Fail(w, platform.Bad("Проверьте документы для всех льготных мест"))
+				return
+			}
+			details["benefits_checked"] = true
+			details["benefit_seats"] = o.Quote.Applied
+		}
 		if o.Amount != in.Amount {
 			platform.Fail(w, platform.Conflict("price_changed", "Проверьте сумму удержания"))
 			return
@@ -137,10 +146,10 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm, ma
 			o.BookingSource = "cashier"
 		}
 		ticket := capability(o.ID, s.Config.TicketKey, "ticket")
-		tag, e := tx.Exec(ctx, `UPDATE orders SET handoff_shift_id=NULL,status='confirmed',booking_source='cashier',staff_actor_id=$6,version=version+1,confirmed_at=clock_timestamp(),test_tender=$2,ticket_hash=$3,shift_id=$4,
+		tag, e := tx.Exec(ctx, `UPDATE orders SET handoff_shift_id=NULL,expires_at=CASE WHEN $5 THEN NULL ELSE expires_at END,status='confirmed',booking_source='cashier',staff_actor_id=$6,version=version+1,confirmed_at=clock_timestamp(),test_tender=$2,ticket_hash=$3,shift_id=$4,
  ticket_expires_at=ends_at+interval '30 days',access_expires_at=ends_at+interval '30 days',contact_purge_at=ends_at+interval '30 days'
  WHERE id=$1 AND ((NOT $5::boolean AND status='held' AND expires_at>clock_timestamp())
- OR ($5 AND status='confirmed' AND booking_source IN ('phone','front_desk') AND starts_at>clock_timestamp()))`, o.ID, in.Tender, platform.Hash(ticket), in.Shift, manual, a.ID)
+ OR ($5 AND (status='confirmed' OR (status='held' AND expires_at>clock_timestamp())) AND booking_source IN ('phone','front_desk') AND starts_at>clock_timestamp()))`, o.ID, in.Tender, platform.Hash(ticket), in.Shift, manual, a.ID)
 		if e != nil {
 			platform.Fail(w, e)
 			return
@@ -167,7 +176,8 @@ func (s *Service) finishCash(w http.ResponseWriter, r *http.Request, confirm, ma
 }
 
 func manualReady(o Order) bool {
-	return o.Status == "confirmed" && (o.BookingSource == "phone" || o.BookingSource == "front_desk") && o.Selection.StartsAt.After(o.ServerTime)
+	active := o.Status == "confirmed" || (o.Status == "held" && o.Quote.Mode == "sauna" && o.ExpiresAt != nil && o.ExpiresAt.After(o.ServerTime))
+	return active && (o.BookingSource == "phone" || o.BookingSource == "front_desk") && o.Selection.StartsAt.After(o.ServerTime)
 }
 
 // Let a cashier price a known reservation without granting order search or buyer access.
@@ -181,5 +191,9 @@ func (s *Service) manualCheckoutInfo(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Err(404, "not_found", "Бронь для оплаты не найдена"))
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"version": o.Version, "quote": o.Quote})
+	result := map[string]any{"version": o.Version, "quote": o.Quote}
+	if o.Status == "held" {
+		result["expires_at"] = o.ExpiresAt
+	}
+	platform.JSON(w, 200, result)
 }

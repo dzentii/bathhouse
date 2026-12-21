@@ -129,6 +129,15 @@ func (s *suite) waitDepartment(id string) managedDepartment {
 	return d
 }
 
+func TestEscapedSeatID(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	// A stale version must reach the same seat for either spelling without changing it.
+	for _, id := range []string{"b1-male-general:1", "b1-male-general%3A1"} {
+		s.call("PATCH", "/api/v1/admin/departments/b1-male-general/resources/"+id, s.admin, "", map[string]any{"version": 2147483647, "active": false}, 409, nil)
+	}
+}
+
 func TestManagedBathLifecycle(t *testing.T) {
 	s := newSuite(t)
 	s.login()

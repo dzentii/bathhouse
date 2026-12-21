@@ -4,14 +4,27 @@
   @if (current?.mode === 'info') {
     <p>Для этого отделения схема не нужна.</p>
   }
+  @if (scopeReady && bath && !dep && !busy() && !error()) {
+    <p>Нет отделений, для которых нужна схема.</p>
+  }
   @if (plan && state) {
+    <div class="work-row">
+      <a routerLink="/admin/departments" [queryParams]="{ bath_id: bath, department_id: dep }"
+        >Настройки отделения</a
+      >
+      <a routerLink="/admin/blocks" [queryParams]="{ bath_id: bath, department_id: dep }"
+        >Блокировки мест</a
+      >
+    </div>
     @if (state.publish_at; as at) {
       <section>
-        <h2>Публикация {{ dt(at) }} · ревизия {{ revision }}</h2>
+        <h2>Публикация {{ dt(at) }}</h2>
         <p>До публикации правки закрыты. Отмена удалит и сохранённый черновик.</p>
         <div class="work-row">
           <button [disabled]="busy()" (click)="change()">Обновить дату</button>
-          <button [disabled]="busy()" (click)="action('discard')">Отменить публикацию и удалить черновик</button>
+          <button [disabled]="busy()" (click)="action('discard')">
+            Отменить публикацию и удалить черновик
+          </button>
         </div>
         <seat-map [plan]="plan" [list]="false" />
       </section>
@@ -19,8 +32,13 @@
       <details>
         <summary>Реестр мест · {{ registry.length }}</summary>
         <div class="work-row">
-          <button [disabled]="!registryPage" (click)="registryPage = registryPage - 1">Назад</button>
-          <button [disabled]="registryPage + 20 >= registry.length" (click)="registryPage = registryPage + 1">
+          <button [disabled]="!registryPage" (click)="registryPage = registryPage - 20">
+            Назад
+          </button>
+          <button
+            [disabled]="registryPage + 20 >= registry.length"
+            (click)="registryPage = registryPage + 20"
+          >
             Далее
           </button>
           <button (click)="edit()">Создать место</button>
@@ -34,12 +52,21 @@
         </div>
         @if (row; as r) {
           <div class="work-row">
-            <label>Метка<input [(ngModel)]="r.label" /></label><label>X<input type="number" [(ngModel)]="r.x" /></label
+            <label>Метка<input [(ngModel)]="r.label" /></label
+            ><label>X<input type="number" [(ngModel)]="r.x" /></label
             ><label>Y<input type="number" [(ngModel)]="r.y" /></label>
             @if (r.id) {
-              <label><input type="checkbox" [(ngModel)]="r.active" />Активно</label>
+              <button
+                type="button"
+                [disabled]="busy() || dirty || !!revision || !!remote"
+                (click)="toggleResource(r.id)"
+              >
+                {{ r.active ? 'Удалить место' : 'Восстановить место' }}
+              </button>
             }
-            <button [disabled]="busy() || !r.label.trim()" (click)="register(r)">Сохранить в реестре</button>
+            <button [disabled]="busy() || !r.label.trim()" (click)="register(r)">
+              Сохранить в реестре
+            </button>
           </div>
         }
       </details>
@@ -47,70 +74,202 @@
         <section>
           <h2>Серверная версия {{ r.published.version }} · ревизия {{ r.draft?.revision || 0 }}</h2>
           <p>Ваш ввод остался ниже. Сравните схемы перед загрузкой.</p>
-          <seat-map [plan]="r.draft?.plan ?? r.published" [list]="false" /><button (click)="change()">
+          <seat-map [plan]="r.draft?.plan ?? r.published" [list]="false" /><button
+            (click)="change()"
+          >
             Взять серверную версию
           </button>
         </section>
       }
       @if (stale) {
         <p class="work-error">
-          Реестр мест изменён. Черновик устарел. Сравните с опубликованной схемой и отмените старый черновик перед
-          редактированием.
+          Реестр мест изменён. Черновик устарел. Сравните с опубликованной схемой и отмените старый
+          черновик перед редактированием.
         </p>
       }
       <section>
-        <h2>Версия {{ state.published.version }} · {{ revision ? 'черновик ' + revision : 'опубликовано' }}</h2>
-        <p>
-          Поле 1000 × 1000. Выберите место или ориентир, затем нажмите на свободную точку для перемещения. Координаты
-          задают центр.
-        </p>
+        <h2>
+          {{
+            dirty
+              ? 'Несохранённые изменения схемы'
+              : revision
+                ? 'Черновик схемы'
+                : 'Опубликованная схема'
+          }}
+        </h2>
+        @if (dirty || revision) {
+          <p class="work-note">
+            Гости видят предыдущую схему.
+            {{
+              dirty
+                ? 'Сначала сохраните черновик.'
+                : 'Для применения изменений выберите дату публикации внизу схемы.'
+            }}
+          </p>
+        }
+        <div class="seat-actions">
+          <div class="work-row">
+            <label
+              >Место
+              <select [ngModel]="seat" (ngModelChange)="item = $event">
+                <option [ngValue]="undefined">Выберите на схеме</option>
+                @for (r of plan.resources; track $index) {
+                  <option [ngValue]="r">{{ r.label }}</option>
+                }
+              </select>
+            </label>
+            <button type="button" [disabled]="busy() || (current?.mode === 'sauna' && plan.resources.length > 0)" (click)="add(false)">Добавить место</button>
+            @if (seat && canRemove) {
+              <button type="button" class="remove-seat" [disabled]="busy()" (click)="remove()">
+                Удалить место
+              </button>
+            } @else {
+              <button
+                type="button"
+                class="remove-seat"
+                [disabled]="!selectedResource || busy() || dirty || !!revision || !!remote"
+                (click)="selectedResource && toggleResource(selectedResource.id)"
+              >
+                Удалить место
+              </button>
+            }
+            @if (dirty) {
+              <button type="button" [disabled]="busy()" (click)="undoEdits()">
+                Отменить правки
+              </button>
+            }
+          </div>
+          @if (selectedResource && (dirty || revision || remote)) {
+            <small
+              >Чтобы удалить место из продажи,
+              {{
+                remote
+                  ? 'обновите схему.'
+                  : revision
+                    ? 'опубликуйте или отмените черновик.'
+                    : 'завершите или отмените правки.'
+              }}</small
+            >
+          }
+        </div>
+        @if (current?.mode === 'session') {
+          <details>
+            <summary>Добавить ряд мест</summary>
+            <p>Укажите центр первого места на поле {{ plan.width }} × {{ plan.height }}. Номера должны быть уникальны во всём зале.</p>
+            <div class="work-row">
+              <label>Название ряда<input maxlength="32" [(ngModel)]="rowOptions.name" /></label>
+              <label>Первый номер<input type="number" min="1" [(ngModel)]="rowOptions.first" /></label>
+              <label>Количество мест<input type="number" min="1" max="500" [(ngModel)]="rowOptions.count" /></label>
+              <label>Начало X<input type="number" [(ngModel)]="rowOptions.x" /></label>
+              <label>Начало Y<input type="number" [(ngModel)]="rowOptions.y" /></label>
+              <label>Шаг<input type="number" min="48" [(ngModel)]="rowOptions.step" /></label>
+              <label>Направление<select [(ngModel)]="rowOptions.vertical">
+                <option [ngValue]="false">Вправо</option><option [ngValue]="true">Вниз</option>
+              </select></label>
+              <button [disabled]="busy()" (click)="addRow()">Добавить ряд</button>
+            </div>
+            @if (rowError) { <p class="work-error" role="alert">{{ rowError }}</p> }
+          </details>
+        }
+        <p>Перетащите место или выберите его и нажмите на свободную точку.</p>
         <seat-map
+          [editable]="!busy()"
           [plan]="plan"
-          [selected]="item && item.label ? [item.label] : []"
+          [selected]="seat ? [seat.label] : []"
           [list]="false"
           (place)="move($event)"
-          (choose)="pick($event)"
-          (object)="item = plan.elements[$event]"
+          (seatIndex)="item = plan.resources[$event]"
+          (object)="decor.open = true; item = plan.elements[$event]"
         />
-        <div class="work-row">
-          <label
-            >Место или ориентир<select [(ngModel)]="item">
-              <option [ngValue]="undefined">Выберите</option>
-              @for (r of plan.resources; track $index) {
-                <option [ngValue]="r">Место {{ r.label }}</option>
-              }
+        <details #preview (toggle)="previewOpen = preview.open">
+          <summary>Предпросмотр для кассы и посетителя</summary>
+          @if (previewOpen) {
+            <p>Проверьте выбор на текущей схеме. Все места показаны свободными. Бронь не создаётся.</p>
+            <seat-map [plan]="plan" [selected]="previewLabels" (choose)="previewSeat($event)" />
+            <p>Выбрано · {{ previewLabels.join(', ') || 'нет мест' }}</p>
+          }
+        </details>
+        <details #decor (toggle)="!decor.open && item && !seat && (item = undefined)">
+          <summary>Стены, двери и другие обозначения</summary>
+          <div class="work-row">
+            <select
+              aria-label="Обозначение"
+              [ngModel]="seat ? undefined : item"
+              (ngModelChange)="item = $event"
+            >
+              <option [ngValue]="undefined">Выберите обозначение</option>
               @for (e of plan.elements; track e.id) {
                 <option [ngValue]="e">{{ objects[e.kind] }} {{ e.label }}</option>
               }
-            </select></label
-          ><button (click)="add(false)">Добавить место</button><button (click)="add(true)">Добавить ориентир</button>
-        </div>
-        @if (item; as i) {
-          <div class="work-row" (input)="dirty = true" (change)="dirty = true">
-            @if ('kind' in i) {
-              <label
-                >Вид<select [(ngModel)]="i.kind">
-                  @for (k of kinds; track k) {
-                    <option [value]="k">{{ objects[k] }}</option>
-                  }
-                </select></label
-              >
-            } @else {
-              <label>Ряд<input [(ngModel)]="i.row" /></label>
-            }
-            <label>Подпись<input [disabled]="!('kind' in i) && !!i.id" [(ngModel)]="i.label" /></label>
-            <label>X<input type="number" min="0" max="1000" [(ngModel)]="i.x" /></label
-            ><label>Y<input type="number" min="0" max="1000" [(ngModel)]="i.y" /></label>
-            <label>Ширина<input type="number" [(ngModel)]="i.width" /></label
-            ><label>Высота<input type="number" [(ngModel)]="i.height" /></label>
-            <label>Поворот, °<input type="number" min="0" max="359" [(ngModel)]="i.rotation" /></label>
-            @if (canRemove) {
-              <button (click)="remove()">Убрать из черновика</button>
+            </select>
+            <button [disabled]="busy()" (click)="outline()">Добавить внешние стены</button>
+            <button (click)="add(true)">Добавить обозначение</button>
+            @if (item && !seat) {
+              <button type="button" (click)="remove()">Удалить обозначение</button>
             }
           </div>
+        </details>
+        @if (item; as i) {
+          <details [open]="!i.id || !seat">
+            <summary>{{ seat ? 'Параметры места' : 'Параметры обозначения' }}</summary>
+            <div class="work-row">
+              @if ('kind' in i) {
+                <label
+                  >Вид<select [(ngModel)]="i.kind" (ngModelChange)="edited()">
+                    @for (k of kinds; track k) {
+                      <option [value]="k">{{ objects[k] }}</option>
+                    }
+                  </select></label
+                >
+              } @else {
+                <label>Служебный комментарий<input maxlength="200" [(ngModel)]="i.comment" (ngModelChange)="edited()" /></label>
+                <label>Ряд<input maxlength="32" [(ngModel)]="i.row" (ngModelChange)="edited()" /></label>
+              }
+              <label
+                >Подпись<input
+                  [disabled]="!('kind' in i) && !!i.id"
+                  [(ngModel)]="i.label"
+                  (ngModelChange)="edited()"
+              /></label>
+              <label
+                >X<input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  [(ngModel)]="i.x"
+                  (ngModelChange)="edited()"
+              /></label>
+              <label
+                >Y<input
+                  type="number"
+                  min="0"
+                  max="1000"
+                  [(ngModel)]="i.y"
+                  (ngModelChange)="edited()"
+              /></label>
+              <label
+                >Ширина<input type="number" [(ngModel)]="i.width" (ngModelChange)="edited()"
+              /></label>
+              <label
+                >Высота<input type="number" [(ngModel)]="i.height" (ngModelChange)="edited()"
+              /></label>
+              <label
+                >Поворот, °<input
+                  type="number"
+                  min="0"
+                  max="359"
+                  [(ngModel)]="i.rotation"
+                  (ngModelChange)="edited()"
+              /></label>
+            </div>
+          </details>
         }
         <div class="work-row">
-          <button class="primary" [disabled]="busy() || !dirty || !!remote || !!stale" (click)="save()">
+          <button
+            class="primary"
+            [disabled]="busy() || !dirty || !!remote || !!stale"
+            (click)="save()"
+          >
             Сохранить черновик
           </button>
           @if (revision) {
@@ -123,26 +282,39 @@
               </select></label
             >
             @if (publishOn === 'date') {
-              <label>Дата публикации<input type="date" [min]="tomorrow" [(ngModel)]="publishDate" /></label>
+              <label
+                >Дата публикации<input type="date" [min]="tomorrow" [(ngModel)]="publishDate"
+              /></label>
             }
             @if (dateConflict) {
-              <button (click)="publishOn = 'first_free'; dateConflict = false">Выбрать первый свободный день</button>
+              <button (click)="publishOn = 'first_free'; dateConflict = false">
+                Выбрать первый свободный день
+              </button>
             }
             <button
-              [disabled]="busy() || dirty || !!remote || !!stale || (publishOn === 'date' && publishDate < tomorrow)"
+              [disabled]="
+                busy() ||
+                dirty ||
+                !!remote ||
+                !!stale ||
+                (publishOn === 'date' && publishDate < tomorrow)
+              "
               (click)="action('publish')"
             >
               Опубликовать</button
-            ><button [disabled]="busy() || dirty || !!remote" (click)="action('discard')">Отменить черновик</button>
+            ><button [disabled]="busy() || dirty || !!remote" (click)="action('discard')">
+              Отменить черновик
+            </button>
           }
         </div>
       </section>
       <details>
         <summary>Опубликовано для гостей</summary>
+        <p>Версия {{ state.published.version }} · ревизия черновика {{ revision }}</p>
         <seat-map [plan]="state.published" [list]="false" />
       </details>
-      <section>
-        <h2>История и копирование</h2>
+      <details>
+        <summary>История и копирование схемы</summary>
         <button [disabled]="busy()" (click)="history()">Показать версии и источники</button>
         <div class="work-row">
           @for (v of versions; track v.version) {
@@ -169,7 +341,7 @@
             Создать черновик по образцу
           </button>
         }
-      </section>
+      </details>
     }
     <sales-readiness [dep]="dep" [bath]="bath" [revision]="state.published.version" />
   }

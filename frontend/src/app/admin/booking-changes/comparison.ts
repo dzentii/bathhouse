@@ -56,6 +56,7 @@ function tariffText(rule: Tariff | undefined, sauna: boolean) {
     rule.day_types.map((t) => dayTypes[t]).join(', '),
     clock(rule.start_minute) + '–' + clock(rule.end_minute),
     prices,
+    ...(rule.benefits ?? []).map(b => b.name + ' · ' + formatMoney(b.price_kopecks) + ' · ' + b.document),
   ].join(' · ');
 }
 

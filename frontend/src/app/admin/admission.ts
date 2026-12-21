@@ -12,13 +12,14 @@ type Lookup = { order_id: string; starts_at: string; ends_at: string; attendance
 
 @Directive()
 export abstract class Admission extends Workspace {
+  ageChecked = false;
   number = '';
   found?: Lookup;
   code = '';
   private verified?: string;
   private retryPass?: { action: string; key: string };
   get canCheck() {
-    return !!this.bath && !!this.dep && ['controller', 'cashier', 'admin', 'owner'].includes(this.me.role);
+    return !!this.bath && !!this.dep && ['controller', 'cashier', 'admin', 'owner'].includes(this.workRole);
   }
   get validNumber() {
     return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(this.number.trim());
@@ -65,6 +66,7 @@ export abstract class Admission extends Workspace {
     );
   }
   clearCode() {
+    this.ageChecked = false;
     this.ticket = this.found = this.verified = this.retryPass = undefined;
     this.code = this.number = '';
   }
@@ -80,7 +82,7 @@ export abstract class Admission extends Workspace {
     try {
       return await this.api.send<T>(
         action === 'verify' ? 'tickets/verify' : 'tickets/visit',
-        action === 'verify' ? body : { ...body, action },
+        action === 'verify' ? body : { ...body, action, ...(action === 'enter' && this.ticket?.visit.age_checks && this.ageChecked ? { age_checked: true } : {}) },
         'POST',
         {},
         false,
@@ -99,6 +101,7 @@ export abstract class Admission extends Workspace {
       return;
     }
     this.changeCode(code);
+    this.ageChecked = false;
     this.ticket = this.verified = undefined;
     return this.run(async () => {
       if (
@@ -126,6 +129,7 @@ export abstract class Admission extends Workspace {
     if (
       !t ||
       !this.canCheck ||
+      (action === 'enter' && !!t.visit.age_checks && !this.ageChecked) ||
       this.code !== this.verified ||
       t.visit.department_id !== this.dep ||
       t.visit.bath_id !== this.bath ||
@@ -162,11 +166,11 @@ export abstract class Admission extends Workspace {
   template: `
     @let p = page();
     @if (p.canCheck) {
-      <section>
-        <h2>Найти билет по заказу</h2>
+      <details>
+        <summary>Найти билет по номеру заказа</summary>
         <div class="work-row">
           <label
-            >Номер заказа (UUID)
+            >Номер заказа
             <input
               autocomplete="off"
               [disabled]="p.busy()"
@@ -184,7 +188,7 @@ export abstract class Admission extends Workspace {
           <p>Номер заказа не даёт права прохода. Проверьте код билета.</p>
           <button (click)="p.clearCode(); codeInput.focus()">Ввести код билета</button>
         }
-      </section>
+      </details>
       <section>
         <h2>Проверка билета</h2>
         <div class="work-row">
@@ -233,9 +237,13 @@ export abstract class Admission extends Workspace {
             @if (t.entry_opens_at) {
               <p>Вход с {{ p.dt(t.entry_opens_at) }}</p>
             }
-            <p role="status">{{ t.admission_state ? p.states[t.admission_state] : 'Повторите проверку' }}</p>
+            <p role="status">{{ t.admission_state === 'available' && t.visit.age_checks && !p.ageChecked ? 'Проверьте документы перед входом' : t.admission_state ? p.states[t.admission_state] : 'Повторите проверку' }}</p>
             @if (t.admission_state === 'available') {
-              <button class="primary" [disabled]="p.busy()" (click)="p.visit('enter')">Вход</button>
+              @if (t.visit.age_checks) {
+                <p>Доплата за гостя с {{ t.visit.extra_from_age }} лет. Детей младше этого возраста — {{ t.visit.age_checks }}.</p>
+                <label><input type="checkbox" [(ngModel)]="p.ageChecked" [disabled]="p.busy()" /> Проверил возраст детей по документам</label>
+              }
+              <button class="primary" [disabled]="p.busy() || (!!t.visit.age_checks && !p.ageChecked)" (click)="p.visit('enter')">Вход</button>
             }
             @if (t.admission_state === 'inside') {
               <button class="primary" [disabled]="p.busy()" (click)="p.visit('exit')">Выход</button>

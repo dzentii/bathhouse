@@ -14,7 +14,7 @@ import type {
 import { StaffError } from '../../core/api/staff';
 import { uuidv4 } from '../../core/format';
 import { Status, Workspace } from '../workspace';
-import { ChangeDraft, copyParts, isBookingAudit, newSlot, priceFields } from './draft';
+import { ChangeDraft, DayDraft, dayDraftSummary, copyParts, isBookingAudit, newSlot, priceFields } from './draft';
 import { comparePlan, Difference, PlanItem } from './comparison';
 
 type Coverage = {
@@ -47,6 +47,8 @@ export class Page extends Workspace {
   readonly priceFields = priceFields;
   readonly newSlot = newSlot;
   private readonly feedback = viewChild('feedback', { read: ElementRef<HTMLElement> });
+  private readonly coveragePicker = viewChild('coveragePicker', { read: ElementRef<HTMLElement> });
+  private readonly operationSection = viewChild('operationSection', { read: ElementRef<HTMLElement> });
   days = 60;
   limit = 50;
   coverage?: Coverage;
@@ -54,6 +56,8 @@ export class Page extends Workspace {
   sourceBath = 0;
   sources: ManagedDepartment[] = [];
   draft = new ChangeDraft();
+  openDay: DayDraft | undefined = this.draft.days[0];
+  readonly daySummary = dayDraftSummary;
   review?: Review;
   pending?: { key: string; body: ChangeInput & ChangeApply };
   published: Published[] = [];
@@ -135,6 +139,23 @@ export class Page extends Workspace {
     this.error.set('');
   }
 
+  addDraftDay() {
+    this.draft.addDay();
+    this.openDay = this.draft.days.at(-1);
+    this.invalidate();
+  }
+
+  removeDraftDay(index: number) {
+    const [removed] = this.draft.days.splice(index, 1);
+    if (this.openDay === removed) this.openDay = this.draft.days[index] ?? this.draft.days.at(-1);
+    this.invalidate();
+  }
+
+  dayToggled(day: DayDraft, open: boolean) {
+    if (open) this.openDay = day;
+    else if (this.openDay === day) this.openDay = undefined;
+  }
+
   changeBath(id: number) {
     this.filtersChanged();
     this.bath = id;
@@ -177,6 +198,7 @@ export class Page extends Workspace {
 
   select(id: string) {
     if (this.draft.action === 'restore' || this.pending || this.busy()) return;
+    const previousCount = this.selected.length;
     const previous = this.mode;
     if (this.chosen(id)) this.selected = this.selected.filter((d) => d.id !== id);
     else {
@@ -188,6 +210,15 @@ export class Page extends Workspace {
     if (!this.candidates.some((d) => d.id === this.draft.source)) this.draft.source = '';
     this.invalidate();
     if (!this.selected.length) this.dirty = false;
+    if (previousCount === 0 && this.selected.length > 0) {
+      requestAnimationFrame(() =>
+        this.operationSection()?.nativeElement.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+      );
+    } else if (previousCount > 0 && this.selected.length === 0) {
+      requestAnimationFrame(() =>
+        this.coveragePicker()?.nativeElement.scrollIntoView?.({ block: 'start', behavior: 'smooth' }),
+      );
+    }
   }
 
   toggle<T>(set: Set<T>, key: T) {
@@ -286,6 +317,7 @@ export class Page extends Workspace {
     this.dirty = false;
     this.selected = [];
     this.draft = new ChangeDraft();
+    this.openDay = this.draft.days[0];
     this.note.set('Опубликовано. Изменено отделений — ' + result.changed_departments + '.');
     if (this.params['restore_before'] || this.params['department_id'])
       void this.router.navigate([], { relativeTo: this.route, queryParams: { bath_id: this.bath }, replaceUrl: true });
@@ -318,7 +350,10 @@ export class Page extends Workspace {
       this.coverage = undefined;
       this.draft.source = '';
       this.draft.fields.clear();
-      if (this.draft.action === 'restore') this.draft = new ChangeDraft();
+      if (this.draft.action === 'restore') {
+        this.draft = new ChangeDraft();
+        this.openDay = this.draft.days[0];
+      }
       this.dirty = false;
       await this.catalog();
       throw new Error(

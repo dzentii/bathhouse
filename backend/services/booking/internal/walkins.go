@@ -20,12 +20,13 @@ const walkOccupiedSQL = `(SELECT coalesce(sum((g->>'count')::int),0) FROM orders
 type walkPolicy struct {
 	AgePolicy
 	OvertimeRate
-	Child    *int64 `json:"child_kopecks,omitempty" validate:"omitempty,min=0,max=100000000"`
-	Version  int64  `json:"version" validate:"min=0"`
-	Enabled  *bool  `json:"enabled" validate:"required"`
-	Price    int64  `json:"unit_kopecks" validate:"min=1,max=100000000"`
-	Duration int    `json:"duration_minutes" validate:"min=1,max=1440"`
-	Capacity int    `json:"capacity" validate:"min=1,max=10000"`
+	ChildOvertime *int   `json:"child_overtime_kopecks,omitempty" validate:"omitempty,min=0,max=100000000"`
+	Child         *int64 `json:"child_kopecks,omitempty" validate:"omitempty,min=0,max=100000000"`
+	Version       int64  `json:"version" validate:"min=0"`
+	Enabled       *bool  `json:"enabled" validate:"required"`
+	Price         int64  `json:"unit_kopecks" validate:"min=1,max=100000000"`
+	Duration      int    `json:"duration_minutes" validate:"min=1,max=1440"`
+	Capacity      int    `json:"capacity" validate:"min=1,max=10000"`
 }
 type walkSale struct {
 	Version  int64   `json:"version" validate:"min=1"`
@@ -88,9 +89,9 @@ func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public b
 	var p walkPolicy
 	var used int
 	var now time.Time
-	e = tx.QueryRow(ctx, `SELECT coalesce(p.version,0),coalesce(p.enabled,false),coalesce(p.unit_kopecks,0),coalesce(p.duration_minutes,0),coalesce(p.capacity,0),p.child_kopecks,coalesce(p.child_from_age,3),coalesce(p.full_from_age,8),coalesce(p.max_minors_per_adult,0),coalesce(p.overtime_minutes,30),coalesce(p.overtime_kopecks,0),statement_timestamp(),
+	e = tx.QueryRow(ctx, `SELECT coalesce(p.version,0),coalesce(p.enabled,false),coalesce(p.unit_kopecks,0),coalesce(p.duration_minutes,0),coalesce(p.capacity,0),p.child_kopecks,p.child_overtime_kopecks,coalesce(p.child_from_age,3),coalesce(p.full_from_age,8),coalesce(p.max_minors_per_adult,0),coalesce(p.overtime_minutes,30),coalesce(p.overtime_kopecks,0),statement_timestamp(),
  `+walkOccupiedSQL+`
- FROM (SELECT 1) x LEFT JOIN walkin_policy p ON p.department_id=$1`, id).Scan(&p.Version, &p.Enabled, &p.Price, &p.Duration, &p.Capacity, &p.Child, &p.ChildFrom, &p.FullFrom, &p.MaxMinors, &p.Minutes, &p.Rate, &now, &used)
+ FROM (SELECT 1) x LEFT JOIN walkin_policy p ON p.department_id=$1`, id).Scan(&p.Version, &p.Enabled, &p.Price, &p.Duration, &p.Capacity, &p.Child, &p.ChildOvertime, &p.ChildFrom, &p.FullFrom, &p.MaxMinors, &p.Minutes, &p.Rate, &now, &used)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -139,6 +140,10 @@ func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public b
 			platform.Fail(w, e)
 			return
 		}
+		if in.ChildOvertime != nil && in.Child == nil {
+			platform.Fail(w, platform.Bad("Для детской доплаты укажите детскую цену билета"))
+			return
+		}
 		if in.Minutes == 0 {
 			in.Minutes = 30
 		}
@@ -149,8 +154,8 @@ func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public b
 		_, e = tx.Exec(ctx, `INSERT INTO departments(id,bath_id,bath_name,bath_address,name,mode,base_guests,max_guests,schedule,tariffs,archived,online_sales_enabled,sales_pause_reason,catalog_version)
  VALUES($1,$2,$3,$4,$5,'info',1,1,'{}','{}',$6,false,'Только касса',$7) ON CONFLICT(id) DO NOTHING`, id, d.BathID, d.BathName, d.BathAddress, d.Name, !d.Active, d.Version)
 		if e == nil {
-			e = tx.QueryRow(ctx, `INSERT INTO walkin_policy(department_id,enabled,unit_kopecks,duration_minutes,capacity,child_kopecks,overtime_minutes,overtime_kopecks,child_from_age,full_from_age,max_minors_per_adult) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
- ON CONFLICT(department_id) DO UPDATE SET enabled=$2,unit_kopecks=$3,duration_minutes=$4,capacity=$5,child_kopecks=$6,overtime_minutes=$7,overtime_kopecks=$8,child_from_age=$9,full_from_age=$10,max_minors_per_adult=$11,version=walkin_policy.version+1 RETURNING version`, id, in.Enabled, in.Price, in.Duration, in.Capacity, in.Child, in.Minutes, in.Rate, in.ChildFrom, in.FullFrom, in.MaxMinors).Scan(&in.Version)
+			e = tx.QueryRow(ctx, `INSERT INTO walkin_policy(department_id,enabled,unit_kopecks,duration_minutes,capacity,child_kopecks,overtime_minutes,overtime_kopecks,child_from_age,full_from_age,max_minors_per_adult,child_overtime_kopecks) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ ON CONFLICT(department_id) DO UPDATE SET enabled=$2,unit_kopecks=$3,duration_minutes=$4,capacity=$5,child_kopecks=$6,overtime_minutes=$7,overtime_kopecks=$8,child_from_age=$9,full_from_age=$10,max_minors_per_adult=$11,child_overtime_kopecks=$12,version=walkin_policy.version+1 RETURNING version`, id, in.Enabled, in.Price, in.Duration, in.Capacity, in.Child, in.Minutes, in.Rate, in.ChildFrom, in.FullFrom, in.MaxMinors, in.ChildOvertime).Scan(&in.Version)
 		}
 		if e == nil {
 			e = audit(ctx, tx, a, "walkin.configured", id, p, in)
@@ -185,7 +190,7 @@ func (s *Service) walkinRequest(w http.ResponseWriter, r *http.Request, public b
 	}
 	end := now.Add(time.Duration(p.Duration) * time.Minute)
 	sel := Selection{DepartmentID: id, ResourceIDs: []string{}, Guests: in.Guests, StartsAt: now, EndsAt: end}
-	q := Quote{OvertimeRate: p.OvertimeRate, DepartmentID: id, BathID: d.BathID, BathName: d.BathName, BathAddress: d.BathAddress, DepartmentName: d.Name, Mode: "info", StartsAt: now, EndsAt: end, Resources: []Resource{}, Guests: in.Guests, Amount: in.Expected, Currency: "RUB", TariffVersion: p.Version,
+	q := Quote{OvertimeRate: p.visitOvertime(in.Guests), DepartmentID: id, BathID: d.BathID, BathName: d.BathName, BathAddress: d.BathAddress, DepartmentName: d.Name, Mode: "info", StartsAt: now, EndsAt: end, Resources: []Resource{}, Guests: in.Guests, Amount: in.Expected, Currency: "RUB", TariffVersion: p.Version,
 		Lines: lines}
 	if p.Child != nil || p.MaxMinors > 0 {
 		q.Ages = &p.AgePolicy
@@ -244,6 +249,16 @@ func (s *Service) recoverWalkin(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	op.Replay(w, r)
+}
+
+// Freeze the group rate at sale. Older policies charge once per visit.
+func (p walkPolicy) visitOvertime(guests []Guest) OvertimeRate {
+	rate := p.OvertimeRate
+	if p.ChildOvertime != nil {
+		counts := p.AgePolicy.effective().count(guests)
+		rate.Rate = counts.full*p.Rate + counts.child*(*p.ChildOvertime)
+	}
+	return rate
 }
 
 func walkPrice(p walkPolicy, guests []Guest) ([]PriceLine, int, int64) {

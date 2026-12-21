@@ -229,7 +229,7 @@ func (s *Service) block(w http.ResponseWriter, r *http.Request) {
 		seen[id] = true
 	}
 	var conflict bool
-	e = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM allocations WHERE active AND resource_id=ANY($1) AND span && tstzrange($2,$3,'[)'))", b.ResourceIDs, b.StartsAt, b.EndsAt).Scan(&conflict)
+	e = tx.QueryRow(r.Context(), blockOccupiedSQL, b.ResourceIDs, b.StartsAt, b.EndsAt, b.DepartmentID).Scan(&conflict)
 	if e != nil {
 		platform.Fail(w, e)
 		return

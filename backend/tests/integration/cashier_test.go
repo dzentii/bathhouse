@@ -15,20 +15,7 @@ func TestCashierRolesAndSale(t *testing.T) {
 	s := newSuite(t)
 	s.login()
 	d := reviewDepartment(s, "session")
-	login := func(role string) string {
-		user, password := "qa-"+uuid.NewString(), uuid.NewString()
-		var e employeeView
-		s.call("POST", "/api/v1/admin/employees", s.admin, "", map[string]any{"username": user, "display_name": "QA " + role, "role": role, "password": password, "bath_ids": []int{d.BathID}}, 201, &e)
-		t.Cleanup(func() {
-			s.call("PATCH", "/api/v1/admin/employees/"+e.ID, s.admin, "", map[string]any{"version": e.Version, "active": false}, 200, nil)
-		})
-		var session struct {
-			Token string `json:"access_token"`
-		}
-		s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": user, "password": password}, 201, &session)
-		return session.Token
-	}
-	cashier, manager, accountant := login("cashier"), login("manager"), login("accountant")
+	cashier, manager, accountant := s.loginAtBath(int(d.BathID), "cashier"), s.loginAtBath(int(d.BathID), "manager"), s.loginAtBath(int(d.BathID), "accountant")
 	const base = "/api/v1/admin/cashier/holds"
 	dep := "/api/v1/admin/departments/" + d.ID
 	for _, token := range []string{cashier, manager, accountant} {
@@ -208,4 +195,55 @@ func TestSimultaneousCashAndWeb(t *testing.T) {
 		require.NoError(t, s.db.QueryRow(context.Background(), "SELECT id::text,version FROM orders WHERE department_id=$1 AND booking_source='cashier' AND status='held'", d.ID).Scan(&held.ID, &held.Version))
 		s.call("POST", path+"/"+held.ID+"/release", s.admin, "", map[string]any{"version": held.Version}, 200, nil)
 	}
+}
+
+func (s *suite) loginAtBath(bathID int, role string) string {
+	user, password := "qa-"+uuid.NewString(), uuid.NewString()
+	var e employeeView
+	s.call("POST", "/api/v1/admin/employees", s.admin, "", map[string]any{"username": user, "display_name": "QA " + role, "role": role, "password": password, "bath_ids": []int{bathID}}, 201, &e)
+	s.t.Cleanup(func() {
+		s.call("PATCH", "/api/v1/admin/employees/"+e.ID, s.admin, "", map[string]any{"version": e.Version, "active": false}, 200, nil)
+	})
+	var session struct {
+		Token string `json:"access_token"`
+	}
+	s.call("POST", "/api/v1/admin/sessions", "", "", map[string]string{"username": user, "password": password}, 201, &session)
+	return session.Token
+}
+func TestTwoCashiers(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	d := reviewDepartment(s, "session")
+	a, b := s.loginAtBath(int(d.BathID), "cashier"), s.loginAtBath(int(d.BathID), "cashier")
+	sel := s.find(d.ID, 1)
+	var price quote
+	s.call("POST", "/api/v1/quotes", "", "", sel, 200, &price)
+	body := map[string]any{"selection": sel, "buyer": map[string]string{"name": "Тест", "phone": "+79000000011"}, "expected_amount_kopecks": price.Amount}
+	const path = "/api/v1/admin/cashier/holds"
+	var held staffOrderView
+	s.call("POST", path, a, "", body, 201, &held)
+	occupancy := "/api/v1/admin/departments/" + d.ID + "/occupancy?from=" + url.QueryEscape(sel.StartsAt.Format(time.RFC3339)) + "&until=" + url.QueryEscape(sel.EndsAt.Format(time.RFC3339))
+	check := func(expected int) {
+		for _, token := range []string{a, b} {
+			var page struct {
+				Items []struct {
+					Resource string `json:"resource_id"`
+					State    string
+				}
+			}
+			s.call("GET", occupancy, token, "", nil, 200, &page)
+			require.Len(t, page.Items, expected)
+			if expected > 0 {
+				require.Equal(t, "held", page.Items[0].State)
+				require.Equal(t, sel.ResourceIDs[0], page.Items[0].Resource)
+			}
+		}
+	}
+	check(1)
+	s.call("POST", path, b, "", body, 409, nil)
+	s.call("POST", path+"/"+held.ID+"/release", a, "", map[string]any{"version": held.Version}, 200, nil)
+	check(0)
+	s.call("POST", path, b, "", body, 201, &held)
+	check(1)
+	s.call("POST", path+"/"+held.ID+"/release", b, "", map[string]any{"version": held.Version}, 200, nil)
 }

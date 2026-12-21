@@ -27,6 +27,8 @@ export const names: Record<string, string> = {
   ticket: 'Билет',
   overtime: 'Доплата',
   refund: 'Возврат',
+    move_charge: 'Доплата при переносе',
+    move_refund: 'Возврат разницы при переносе',
   cash: 'Наличные',
   card: 'Карта',
   phone: 'Телефон',
@@ -84,6 +86,9 @@ export abstract class Workspace {
     return 'departments/' + encodeURIComponent(this.dep);
   }
   readonly me = this.auth.employee()!;
+  get workRole() {
+    return this.auth.role?.() || this.me.role;
+  }
   get admin() {
     return this.auth.can('orders');
   }
@@ -105,8 +110,14 @@ export abstract class Workspace {
   }
   async initScope(optional = false, selectFirst = true) {
     this.updateBaths(await this.api.all<ManagedBath>('baths'));
-    if (!this.baths.some((b) => b.id === this.bath)) this.bath = optional ? 0 : this.baths[0]?.id || 0;
+    if (!this.baths.some((b) => b.id === this.bath))
+      this.bath = optional && this.baths.length !== 1 ? 0 : this.baths[0]?.id || 0;
     await this.loadDeps(selectFirst);
+    if (selectFirst && !this.params['department_id']) {
+      const remembered = sessionStorage.getItem('sb-staff:dep:' + this.bath);
+      if (remembered && this.deps.some(d => d.id === remembered)) this.dep = remembered;
+    }
+    if (this.bath && (this.params['bath_id'] || ['departments','hall'].includes(this.route.routeConfig?.path || ''))) sessionStorage.setItem('sb-staff:bath', String(this.bath));
     this.scopeReady = true;
     this.cd.markForCheck();
   }
@@ -173,6 +184,9 @@ export class Status {
   selector: 'work-scope',
   imports: [FormsModule],
   template: ` <div class="work-row">
+    @if (p().baths.length === 1 && p().bath === p().baths[0].id) {
+      <strong>{{p().baths[0].name}}</strong>
+    } @else {
     <label
       >Баня<select
         [disabled]="p().busy()"
@@ -188,6 +202,7 @@ export class Status {
         }
       </select></label
     >
+    }
     @if (departments() && p().bath) {
       <label
         >Отделение<select
@@ -232,6 +247,7 @@ export class Scope {
       }
       sessionStorage.setItem('sb-staff:bath', String(v));
     } else p.dep = String(v);
+    if (p.bath && p.dep) sessionStorage.setItem('sb-staff:dep:' + p.bath, p.dep);
     p.dirty = false;
     this.changed.emit();
   }

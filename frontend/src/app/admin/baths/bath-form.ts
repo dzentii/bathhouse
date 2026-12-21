@@ -113,6 +113,7 @@ export class AdminBanyaFormPage {
       const id = this.banyaId();
       const loaded = this.record.hasValue() ? this.record.value() : undefined;
       if (!loaded || loaded.id !== id || this.record.isLoading()) return;
+      sessionStorage.setItem('sb-staff:bath', String(id));
       untracked(() => this.loadFields(loaded));
     });
     effect(onCleanup => {

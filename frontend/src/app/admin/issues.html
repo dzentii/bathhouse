@@ -1,6 +1,8 @@
 <div class="work">
-  <h1 class="admin-h1">Проблемы</h1>
-  <p><strong>Тестовые расчёты</strong> · Проверка заказов, кассовых смен и синхронизации отделений</p>
+  <h1 class="admin-h1">Требует внимания</h1>
+  <p>
+    <strong>Тестовые расчёты</strong> · Проверка заказов, кассовых смен и синхронизации отделений
+  </p>
   <fieldset [disabled]="busy() || !!pending || !!selected">
     <div class="work-row" role="group" aria-label="Раздел проверки">
       @for (tab of tabs; track tab.scope) {
@@ -53,17 +55,26 @@
   }
   @if (order; as o) {
     <p>
-      <a [routerLink]="['/admin/orders', o.id]">Заказ {{ o.id }}</a> · {{ names[o.status] || o.status }} ·
-      версия {{ o.version }}
+      <a [routerLink]="['/admin/orders', o.id]">Заказ {{ o.id }}</a> ·
+      {{ names[o.status] || o.status }}
     </p>
   }
   @if (pending; as request) {
     <section>
       <h2>Результат не подтверждён</h2>
-      <p>{{ action(request.issue) }} · {{ request.issue.order_id || request.issue.department_id }}</p>
+      <p>{{ action(request.issue) }}</p>
+      <details>
+        <summary>Технические сведения</summary>
+        <p>
+          Заказ {{ request.issue.order_id || '—' }} · отделение
+          {{ request.issue.department_id || '—' }}
+        </p>
+      </details>
       <p>Причина · {{ request.body.reason }}</p>
       <div class="work-row">
-        <button class="primary" [disabled]="busy()" (click)="retry()">Повторить исходный запрос</button>
+        <button class="primary" [disabled]="busy()" (click)="retry()">
+          Повторить исходный запрос
+        </button>
         <button [disabled]="busy()" (click)="cancel(); refresh()">Проверить без повтора</button>
       </div>
     </section>
@@ -92,7 +103,10 @@
     <article>
       <div class="heading">
         <h2>{{ title(row) }}</h2>
-        <code>{{ row.code }}</code>
+        <details>
+          <summary>Код проверки</summary>
+          <code>{{ row.code }}</code>
+        </details>
       </div>
       <div class="links">
         <strong>{{ bathName(row.bath_id) }}</strong>
@@ -104,10 +118,12 @@
           >
         }
         @if (row.order_id) {
-          <a [routerLink]="['/admin/orders', row.order_id]">Заказ {{ row.order_id }}</a>
+          <a [routerLink]="['/admin/orders', row.order_id]">Открыть заказ</a>
         }
         @if (row.shift_id) {
-          <a routerLink="/admin/shifts" [queryParams]="{ bath_id: row.bath_id, shift: row.shift_id }"
+          <a
+            routerLink="/admin/shifts"
+            [queryParams]="{ bath_id: row.bath_id, shift: row.shift_id }"
             >Смена {{ row.shift_id }}</a
           >
         }

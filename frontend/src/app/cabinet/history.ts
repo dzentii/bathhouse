@@ -1,10 +1,11 @@
+import { KeyValuePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { CabinetPage, Order } from '../core/api/contract';
+import { CabinetPage, Department, Order } from '../core/api/contract';
 import { CheckoutStore } from '../core/checkout.store';
-import { dateTimeEkb, formatMoney } from '../core/format';
+import { dateTimeEkb, formatMoney, timeEkb, todayEkb } from '../core/format';
 import { TicketPage } from '../pages/ticket/ticket';
 import { AttachOrder } from './attach';
 import { CabinetQuote, RepeatOrder, buyerData } from './repeat';
@@ -22,7 +23,16 @@ const tabs = {
 type Tab = keyof typeof tabs;
 
 @Component({
-  imports: [RouterLink, FormsModule, VisitorStatus, AttachOrder, RepeatOrder, CabinetQuote, TicketPage],
+  imports: [
+    KeyValuePipe,
+    RouterLink,
+    FormsModule,
+    VisitorStatus,
+    AttachOrder,
+    RepeatOrder,
+    CabinetQuote,
+    TicketPage,
+  ],
   providers: [VisitorAction],
   templateUrl: './history.html',
   styleUrl: './history.scss',
@@ -39,6 +49,50 @@ export class HistoryPage {
   readonly keys = Object.keys(tabs) as Tab[];
   readonly money = formatMoney;
   readonly date = dateTimeEkb;
+  readonly time = timeEkb;
+  sameDay(start: string, end: string) {
+    return todayEkb(new Date(start)) === todayEkb(new Date(end));
+  }
+  readonly rooms = signal<Record<string, string>>({});
+  readonly hints = {
+    orders:
+      'Здесь появятся заказы, оформленные после входа. Покупку без входа можно добавить по номеру заказа.',
+    tickets: 'После оплаты здесь появится билет. На входе покажите QR-код или назовите код билета.',
+    visits: 'После проверки билета здесь появятся время входа и выхода.',
+    payments: 'Здесь будут суммы оплат и доплат за посещения.',
+    refunds: 'Здесь появятся проведённые возвраты.',
+  };
+  readonly secondary: Action[] = [
+    'release',
+    'reissue_ticket',
+    'request_cancellation',
+    'share_pass',
+  ];
+  otherActions(row: Row) {
+    return row.actions.filter(
+      (a) => this.secondary.includes(a) && !this.blocked().has(row.order_id + a),
+    );
+  }
+  get filtered() {
+    return !!(this.orderId || this.department || this.status);
+  }
+  private async room(id: string) {
+    if (!id || Object.hasOwn(this.rooms(), id)) return;
+    this.rooms.update((rooms) => ({ ...rooms, [id]: id }));
+    try {
+      const room = await this.api.request<Department>(
+        'departments/' + encodeURIComponent(id),
+        'GET',
+        undefined,
+        undefined,
+        '',
+      );
+      this.rooms.update((rooms) => ({ ...rooms, [id]: room.name }));
+    } catch {
+      /* Archived departments may no longer be in the public catalogue. */
+    }
+  }
+
   readonly statuses: Record<string, string> = {
     draft: 'Черновик',
     held: 'Удерживается',
@@ -51,6 +105,8 @@ export class HistoryPage {
     visit: 'Проход',
     ticket: 'Билет',
     refund: 'Возврат',
+    move_charge: 'Доплата при переносе',
+    move_refund: 'Возврат разницы при переносе',
     deposit: 'Аванс',
     balance: 'Доплата остатка',
     overtime: 'Сверхурочное время',
@@ -67,6 +123,7 @@ export class HistoryPage {
     hold: 'Удержать места',
     release: 'Освободить',
     pay: 'Оплатить',
+    pay_move: 'Доплатить за перенос',
     pay_balance: 'Доплатить',
     request_cancellation: 'Запросить отмену',
     ticket: 'Открыть билет',
@@ -78,6 +135,7 @@ export class HistoryPage {
   tab: Tab = this.route.snapshot.queryParams['tab'] === 'tickets' ? 'tickets' : 'orders';
   orderId = this.route.snapshot.queryParamMap.get('order_id') || '';
   department = '';
+  manualRoom = false;
   status = '';
   offset = 0;
   limit = 25;
@@ -106,9 +164,10 @@ export class HistoryPage {
     this.name = this.phone = '';
   }
   filter() {
+    if (!this.action.locked()) this.action.reset();
     this.offset = 0;
-    this.notice.set('');
     this.page.set(null);
+    this.notice.set('');
     this.close();
     this.error.set('');
   }
@@ -116,7 +175,7 @@ export class HistoryPage {
     this.filter();
     this.offset = offset;
     this.tab = tab;
-    if (this.orderId && !uuid.test(this.orderId.trim())) {
+    if (this.orderId.trim() && !uuid.test(this.orderId.trim())) {
       this.error.set('Проверьте номер заказа.');
       return;
     }
@@ -128,7 +187,10 @@ export class HistoryPage {
     this.loading.set(true);
     try {
       const data = await this.api.request<CabinetPage>('cabinet/' + tab + '?' + params);
-      if (seq === this.sequence) this.page.set(data);
+      if (seq === this.sequence) {
+        this.page.set(data);
+        for (const row of data.items) void this.room(row.department_id);
+      }
     } catch (e) {
       if (seq === this.sequence) this.error.set(failure(e));
     } finally {
@@ -136,17 +198,25 @@ export class HistoryPage {
     }
   }
   clear() {
+    this.manualRoom = false;
     this.orderId = this.department = this.status = '';
     void this.load();
   }
   async added(id: string) {
+    this.manualRoom = false;
     this.department = this.status = '';
     this.orderId = id;
     await this.load(0, 'orders');
-    this.notice.set('Заказ добавлен в кабинет.');
+    if (!this.error()) this.notice.set('Заказ добавлен в кабинет.');
   }
   async act(row: Row, action: Action, save = false) {
-    if (this.locked || !row.actions.includes(action) || this.blocked().has(row.order_id + action)) return;
+    const ticketShortcut = action === 'ticket' && row.actions.includes('share_pass');
+    if (
+      this.locked ||
+      (!ticketShortcut && !row.actions.includes(action)) ||
+      this.blocked().has(row.order_id + action)
+    )
+      return;
     const id = row.order_id,
       kind = action === 'ticket' || action === 'share_pass' ? 'tickets' : 'orders';
     const buyer = this.buyer;
@@ -184,7 +254,8 @@ export class HistoryPage {
       if (this.life.destroyed) return;
       if (action === 'ticket' || action === 'share_pass') {
         const token =
-          fresh.actions.includes('ticket') && fresh.ticket_url?.match(/\/tickets\/([a-zA-Z0-9_-]+)$/)?.[1];
+          fresh.actions.includes('ticket') &&
+          fresh.ticket_url?.match(/\/tickets\/([a-zA-Z0-9_-]+)$/)?.[1];
         if (!token) {
           await this.changed();
           return;
@@ -201,7 +272,7 @@ export class HistoryPage {
         return;
       }
       if (!order) return;
-      if (action === 'pay' || action === 'pay_balance') {
+      if (action === 'pay' || action === 'pay_balance' || action === 'pay_move') {
         await this.router.navigate(['/payment', id]);
         return;
       }
@@ -235,11 +306,23 @@ export class HistoryPage {
             } catch {}
           }
           await this.load(this.offset);
+          const messages = {
+            edit: 'Данные покупателя сохранены.',
+            hold: 'Места зарезервированы. Завершите оплату до окончания резерва.',
+            release: 'Места освобождены.',
+            request_cancellation: 'Заявка на отмену отправлена. Возврат требует рассмотрения.',
+            reissue_ticket: 'Билет перевыпущен. Передайте гостям новые пропуска.',
+          };
           this.notice.set(
-            result?.price_changed ? 'Цена изменилась. Проверьте сумму перед оплатой.' : 'Заказ обновлён.',
+            result?.price_changed
+              ? 'Цена изменилась. Проверьте сумму перед оплатой.'
+              : messages[action],
           );
         },
-        { method: action === 'edit' ? 'PATCH' : 'POST', failed: (s) => this.failed(s, row, action) },
+        {
+          method: action === 'edit' ? 'PATCH' : 'POST',
+          failed: (s) => this.failed(s, row, action),
+        },
       );
     } catch (e) {
       this.error.set(failure(e));

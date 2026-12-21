@@ -25,7 +25,14 @@ type refundLine struct {
 	Created    time.Time `json:"created_at"`
 }
 
-const refundFilter = ` FROM test_refunds x JOIN orders o ON o.id=x.order_id
+// Include price credits in both the paginated register and its totals, just
+// like the turnover report. A price adjustment does not return any seats.
+const refundFilter = ` FROM (
+ SELECT id,order_id,actor_id,shift_id,method,seat_indices,amount_kopecks,withheld_kopecks,reason,comment,created_at FROM test_refunds
+ UNION ALL
+ SELECT id,order_id,actor_id,shift_id,method,'{}'::integer[],-difference,0,'move_refund','',created_at
+ FROM move_adjustments WHERE difference<0
+ ) x JOIN orders o ON o.id=x.order_id
  JOIN departments_in_scope d ON d.id=o.department_id
  WHERE x.created_at>=$1 AND x.created_at<$2 AND ($7::uuid IS NULL OR x.order_id=$7)`
 

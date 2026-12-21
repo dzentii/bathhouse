@@ -1,17 +1,104 @@
-<div class="top">
+<header class="top">
+  <button
+    class="toggle"
+    type="button"
+    aria-controls="sections"
+    [attr.aria-expanded]="menuOpen()"
+    (click)="menuOpen.set(!menuOpen())"
+  >
+    {{ menuOpen() ? 'Закрыть' : 'Меню' }}
+  </button>
   <div class="brand">
     <a routerLink="/" class="serif brand-name">Сандуновские бани</a>
-    <span class="label-caps brand-tag">Админка{{ api.isDemo ? ' · демо-данные' : '' }}</span>
+    <span class="label-caps brand-tag">Рабочее место{{ api.isDemo ? ' · демо-данные' : '' }}</span>
   </div>
   <div class="user">
-    {{ auth.session()?.name }}
+    @if (auth.employee(); as staff) {
+      @if (staff.role === 'owner' && !api.isDemo) {
+        <label title="Действия сохраняются в журнале от вашего имени">
+          Рабочее место
+          <select #workspace (change)="changeWorkspace(workspace)">
+            @for (role of workspaces; track role) {
+              <option [value]="role" [selected]="auth.role() === role">{{ roles[role] }}</option>
+            }
+          </select>
+        </label>
+      } @else {
+        <span>{{ roles[staff.role] }}</span>
+      }
+    }
+    @if (auth.can('profile')) {
+      <a routerLink="/admin/profile">{{ auth.session()?.name }} · Мой профиль</a>
+    } @else {
+      {{ auth.session()?.name }}
+    }
     <button type="button" class="link-btn text-sm" (click)="auth.logout()">Выйти</button>
   </div>
-</div>
+</header>
 <div class="body">
-  <nav aria-label="Разделы" class="side">
-    @for (l of links(); track l.path) {
-      <a class="nav" [routerLink]="l.path" routerLinkActive="active" ariaCurrentWhenActive="page">{{ l.label }}</a>
+  <nav id="sections" aria-label="Разделы" class="side" [class.open]="menuOpen()">
+    @if (links().length > 5) {
+      <input
+        type="search"
+        aria-label="Найти раздел"
+        placeholder="Найти раздел"
+        [value]="query()"
+        (input)="query.set($any($event.target).value)"
+        (keydown.escape)="query.set('')"
+      />
+    }
+    @for (l of query().trim() ? matches() : main(); track l.path) {
+      <a
+        class="nav"
+        [routerLink]="l.path"
+        routerLinkActive="active"
+        ariaCurrentWhenActive="page"
+        (click)="closeMenu()"
+      >
+        @if (icons[l.path]; as icon) {
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            width="19"
+            height="19"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+          >
+            <path [attr.d]="icon" />
+          </svg>
+        }
+        {{ l.label }}
+      </a>
+    } @empty {
+      <p role="status">Такого раздела нет. Попробуйте другое название.</p>
+    }
+    @if (!query().trim()) {
+      @for (group of groups(); track group.name) {
+        <details
+          class="nav-group"
+          [open]="activeSection.isActive"
+          [class.current-group]="activeSection.isActive"
+          routerLinkActive="has-current"
+          #activeSection="routerLinkActive"
+        >
+          <summary>{{ group.name }}</summary>
+          <nav class="group-links" [attr.aria-label]="group.name">
+            @for (l of group.links; track l.path) {
+              <a
+                (click)="closeMenu()"
+                class="nav"
+                [routerLink]="l.path"
+                routerLinkActive="active"
+                ariaCurrentWhenActive="page"
+                >{{ l.label }}</a
+              >
+            }
+          </nav>
+        </details>
+      }
     }
   </nav>
   <main class="content">

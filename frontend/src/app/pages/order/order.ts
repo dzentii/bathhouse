@@ -1,3 +1,4 @@
+import { PurchaseRules } from '../../shared/purchase-rules';
 import { GroupSummary } from '../../shared/group-summary';
 import { agePolicy, policyText, groupError } from '../../core/family';
 import { Guardians } from '../../shared/guardians';
@@ -17,7 +18,7 @@ import { MoneyPipe } from '../../shared/money.pipe';
 
 @Component({
   selector: 'app-order',
-  imports: [GroupSummary, Guardians, FormsModule, RouterLink, SiteHeader, Notice, MoneyPipe],
+  imports: [PurchaseRules, GroupSummary, Guardians, FormsModule, RouterLink, SiteHeader, Notice, MoneyPipe],
   templateUrl: './order.html',
   styleUrl: './order.scss',
 })
@@ -171,7 +172,7 @@ export class OrderPage {
   });
 
   readonly nameError = computed(() => (this.draft()?.buyer.name.trim() ? null : 'Укажите имя'));
-  readonly phoneError = computed(() => (isValidPhone(this.draft()?.buyer.phone ?? '') ? null : 'Введите номер полностью: +7 и 10 цифр'));
+  readonly phoneError = computed(() => (isValidPhone(this.draft()?.buyer.phone ?? '') ? null : 'Введите номер телефона полностью'));
 
   fieldError(field: string): string | null { const e = this.error(); return e?.field === field ? e.message : null; }
 
@@ -192,6 +193,10 @@ export class OrderPage {
   setAdults(n: number): void { const d = this.draft(); if (d) this.setGuests({ ...d.guests, adults: Math.max(1, n) }); }
   addChild(): void { const d = this.draft(); if (d) this.setGuests({ ...d.guests, children: [...d.guests.children, null] }); }
   removeChild(i: number): void { const d = this.draft(); if (d) this.setGuests({ ...d.guests, children: d.guests.children.filter((_, j) => j !== i) }); }
+  focusAge(): void {
+    const index = this.draft()?.guests.children.findIndex(age => age == null);
+    if (index != null && index >= 0) document.getElementById('child-' + index)?.focus();
+  }
   setChildAge(i: number, age: number | null): void {
     const d = this.draft();
     if (d) this.setGuests({ ...d.guests, children: d.guests.children.map((a, j) => (j === i ? age : a)) });

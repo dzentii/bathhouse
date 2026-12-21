@@ -181,9 +181,9 @@ func proposeChange(ctx context.Context, tx pgx.Tx, in changeRequest, d, src Depa
 				d.Tariffs = src.Tariffs
 			case "policy":
 				// Resource IDs and the local quota are not portable across departments.
-				ids, release := d.CounterIDs, d.ReleaseBefore
+				ids, online, release := d.CounterIDs, d.OnlineIDs, d.ReleaseBefore
 				d.AdmissionPolicy = src.rulesAt(d.ServerTime)
-				d.CounterIDs, d.ReleaseBefore = ids, release
+				d.CounterIDs, d.OnlineIDs, d.ReleaseBefore = ids, online, release
 			}
 		}
 	case in.Price != nil:

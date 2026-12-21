@@ -8,6 +8,15 @@ work-status {
 .coverage {
   max-height: 55vh;
 }
+.coverage-picker > summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.coverage-picker[open] > summary {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
 .coverage th {
   position: sticky;
   top: 0;
@@ -73,11 +82,14 @@ td:last-child {
 .problem {
   color: var(--error-text);
 }
-.day {
-  display: grid;
-  gap: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+.change-day > summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.change-day[open] > summary {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
 }
 .review {
   table-layout: fixed;
@@ -133,5 +145,14 @@ td:last-child {
     font-size: 13px;
     color: var(--muted);
     margin-bottom: 4px;
+  }
+}
+@media (max-width: 700px) {
+  .coverage {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .coverage th {
+    position: static;
   }
 }

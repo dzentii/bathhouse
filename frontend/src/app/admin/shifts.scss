@@ -34,3 +34,14 @@
     padding: 9px 3px;
   }
 }
+.work .shift-item {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  align-items: center;
+  p {
+    color: var(--text-2);
+    margin-top: 5px;
+  }
+  > strong {
+    grid-column: 1/-1;
+  }
+}

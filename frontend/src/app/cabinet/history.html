@@ -4,13 +4,16 @@
 } @else {
   <div class="work">
     <div class="heading">
-      <h2>Мои покупки</h2>
+      <h1>Мои покупки</h1>
       <a class="btn btn-primary" routerLink="/">Новая покупка</a>
     </div>
     <small>Время Екатеринбурга · Все расчёты тестовые</small>
     <visitor-status />
     @if (error()) {
       <p role="alert" class="work-error">{{ error() }}</p>
+      @if (!detail() && !page()) {
+        <button [disabled]="locked" (click)="load(offset)">Обновить список</button>
+      }
     }
     @if (notice()) {
       <p role="status" class="work-note">{{ notice() }}</p>
@@ -19,23 +22,67 @@
       <button [disabled]="locked" (click)="close()">← К списку</button>
       <p>Заказ {{ d.row.order_id }}</p>
       @if (d.action === 'repeat_quote') {
-        <repeat-order [id]="d.row.order_id" (added)="added($event)" />
+        <repeat-order
+          [department]="d.row.department_id"
+          [originalStart]="d.row.starts_at"
+          [originalEnd]="d.row.ends_at"
+          [id]="d.row.order_id"
+          (added)="added($event)"
+        />
       } @else if (d.order; as o) {
         <section [class.invalid]="action.status() === 400">
           <cabinet-quote [quote]="o.quote" />
           @if (o.expires_at && o.status === 'held') {
             <p>Удержание до {{ date(o.expires_at) }}</p>
           }
-          @if (o.balance_due_kopecks) {
-            <p>К доплате {{ money(o.balance_due_kopecks) }}</p>
+          @if (o.pending_move; as m) {
+            <p>Новый визит {{ date(m.starts_at) }} · {{ m.labels.join(', ') }}. До {{ date(m.expires_at) }} можно доплатить за перенос. Без доплаты сохранится прежний билет.</p>
+            <button class="primary" [disabled]="locked" (click)="act(d.row, 'pay_move')">Доплатить {{ money(m.difference_kopecks) }}</button>
           }
-          @if (o.cancellation_requested_at) {
+          @if (o.move_refund_kopecks) {
+            <p>За переносы оформлен возврат {{ money(o.move_refund_kopecks) }} на исходный способ оплаты. Зачисление может занять время.</p>
+          }
+          @if (o.balance_due_kopecks) {
+            <p>Внесено {{ money(o.deposit_paid_kopecks || 0) }} · Осталось {{ money(o.balance_due_kopecks) }}</p>
+            @if (d.row.actions.includes('pay_balance')) {
+              <p>Доплатите до {{ date(d.row.starts_at) }}. Билет появится после полной оплаты.</p>
+              <button class="primary" [disabled]="locked" (click)="act(d.row, 'pay_balance')">
+                Доплатить {{ money(o.balance_due_kopecks) }}
+              </button>
+            } @else {
+              <p>Срок доплаты истёк. Обратитесь к администратору бани.</p>
+            }
+          }
+          @if (o.returned_seats?.length) {
+            <p class="work-note">
+              Возвращено мест · {{ o.returned_seats?.length }} из {{ o.quote.resources.length }}.
+              Сумма возврата {{ money(o.refunded_kopecks || 0) }}.
+            </p>
+          }
+          @if (o.closure_reason) {
+            <p>Причина закрытия · {{ o.closure_reason }}</p>
+          }
+          @if (o.cancellation_reviewed_at) {
+            <p>
+              Заявка на отмену рассмотрена {{ date(o.cancellation_reviewed_at) }}. Возвраты можно
+              проверить в истории покупок.
+            </p>
+          } @else if (o.cancellation_requested_at) {
             <p>Заявка на отмену отправлена {{ date(o.cancellation_requested_at) }}</p>
           }
           @if (d.action === 'edit') {
+            @if (!buyer) {
+              <p role="status">Введите имя до 100 символов и телефон с кодом страны.</p>
+            }
             <label>Имя покупателя<input [(ngModel)]="name" [disabled]="locked" /></label>
-            <label>Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="locked" /></label>
-            <button class="primary" [disabled]="locked || !buyer" (click)="act(d.row, 'edit', true)">
+            <label
+              >Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="locked"
+            /></label>
+            <button
+              class="primary"
+              [disabled]="locked || !buyer"
+              (click)="act(d.row, 'edit', true)"
+            >
               Сохранить изменения
             </button>
           } @else {
@@ -47,7 +94,6 @@
         </section>
       }
     } @else {
-      <attach-order (added)="added($event)" />
       <nav class="work-row" aria-label="История покупок">
         @for (t of keys; track t) {
           <button [disabled]="locked" [attr.aria-pressed]="tab === t" (click)="load(0, t)">
@@ -55,10 +101,20 @@
           </button>
         }
       </nav>
-      <section>
+      <details class="filters" [open]="filtered">
+        <summary>
+          Поиск и фильтры
+          @if (filtered) {
+            · выбраны условия
+          }
+        </summary>
         <div class="work-row">
           <label
-            >Статус заказа<select [(ngModel)]="status" [disabled]="locked" (ngModelChange)="filter()">
+            >Статус заказа<select
+              [(ngModel)]="status"
+              [disabled]="locked"
+              (ngModelChange)="filter()"
+            >
               <option value="">Любой</option>
               @for (s of ['draft', 'held', 'confirmed', 'expired', 'released']; track s) {
                 <option [value]="s">{{ statuses[s] }}</option>
@@ -66,10 +122,34 @@
             </select></label
           >
           <label
-            >Код отделения<input [(ngModel)]="department" [disabled]="locked" (ngModelChange)="filter()"
-          /></label>
+            >Отделение
+            @if (manualRoom) {
+              <input
+                placeholder="Код отделения"
+                [(ngModel)]="department"
+                [disabled]="locked"
+                (ngModelChange)="filter()"
+                (keyup.enter)="!locked && load()"
+              />
+            } @else {
+              <select
+                [ngModel]="department"
+                [disabled]="locked"
+                (ngModelChange)="
+                  manualRoom = $event === '*'; department = manualRoom ? '' : $event; filter()
+                "
+              >
+                <option value="">Все отделения</option>
+                @for (room of rooms() | keyvalue; track room.key) {
+                  <option [value]="room.key">{{ room.value }}</option>
+                }
+                <option value="*">Другое отделение по коду</option>
+              </select>
+            }
+          </label>
           <label
             >Номер заказа<input
+              (keyup.enter)="!locked && load()"
               [(ngModel)]="orderId"
               [disabled]="locked"
               (ngModelChange)="filter()"
@@ -78,7 +158,10 @@
           <button class="primary" [disabled]="locked" (click)="load()">Показать</button>
           <button [disabled]="locked" (click)="clear()">Сбросить</button>
         </div>
-      </section>
+      </details>
+      @if (!page() && !loading() && !error()) {
+        <p role="status">Нажмите «Показать», чтобы применить фильтры.</p>
+      }
       @if (loading()) {
         <p role="status">Обновляем покупки…</p>
       }
@@ -86,15 +169,46 @@
         @for (row of data.items; track $index) {
           <article>
             <div class="heading">
-              <strong>{{ kinds[row.kind] }} · {{ date(row.at) }}</strong
+              <strong>{{ rooms()[row.department_id] || row.department_id }}</strong
               ><strong>{{ money(row.amount_kopecks) }}</strong>
             </div>
             <p>
-              {{ statuses[row.status] || row.status }} ·
+              {{
+                row.balance_due_kopecks
+                  ? 'Внесён аванс'
+                  : row.kind === 'move_refund' ? 'Возврат разницы оформлен' : row.kind === 'refund'
+                  ? 'Возврат оформлен'
+                  : row.kind === 'visit'
+                    ? 'Посещение'
+                    : row.kind === 'order' && row.status === 'confirmed'
+                      ? 'Заказ оформлен'
+                      : statuses[row.status] || row.status
+              }}
+              ·
               {{ sources[row.booking_source] || row.booking_source }}
             </p>
-            <p>{{ date(row.starts_at) }} — {{ date(row.ends_at) }}</p>
-            <small>Заказ {{ row.order_id }} · Отделение {{ row.department_id }}</small>
+            <p>
+              @if (row.withheld_kopecks) {
+                Внесено {{ money(row.amount_kopecks + row.withheld_kopecks) }} · Удержано {{ money(row.withheld_kopecks) }} · К возврату {{ money(row.amount_kopecks) }}<br />
+              }
+              Посещение {{ date(row.starts_at) }} –
+              {{ sameDay(row.starts_at, row.ends_at) ? time(row.ends_at) : date(row.ends_at) }}
+            </p>
+            @if (row.balance_due_kopecks) {
+              <p class="work-note">
+                Внесено {{ money(row.deposit_paid_kopecks || 0) }} · Осталось {{ money(row.balance_due_kopecks) }}.
+                @if (row.actions.includes('pay_balance')) {
+                  Доплатите до {{ date(row.starts_at) }}, чтобы получить билет.
+                } @else {
+                  Срок доплаты истёк. Обратитесь к администратору бани.
+                }
+              </p>
+            }
+            <small>{{ kinds[row.kind] }} · {{ date(row.at) }}</small>
+            <details class="number">
+              <summary>Номер заказа</summary>
+              <span>{{ row.order_id }}</span>
+            </details>
             @if (row.kind === 'visit' || row.seat_index) {
               <p>
                 {{ row.seat_index ? 'Место № ' + row.seat_index : 'Общий билет' }}
@@ -104,30 +218,68 @@
               </p>
             }
             <div class="work-row">
+              @if (
+                row.actions.includes('share_pass') &&
+                !row.actions.includes('ticket') &&
+                !blocked().has(row.order_id + 'ticket')
+              ) {
+                <button class="primary" [disabled]="locked" (click)="act(row, 'ticket')">
+                  Открыть билет
+                </button>
+              }
               @for (a of row.actions; track a) {
-                @if (buttons[a] && !blocked().has(row.order_id + a) && (a !== 'ticket' || row.ticket_url)) {
+                @if (
+                  !secondary.includes(a) &&
+                  buttons[a] &&
+                  !blocked().has(row.order_id + a) &&
+                  (a !== 'ticket' || row.ticket_url)
+                ) {
                   <button
-                    [class.primary]="a === 'pay' || a === 'pay_balance' || a === 'ticket'"
+                    [class.primary]="a === 'pay' || a === 'pay_move' || a === 'pay_balance' || a === 'ticket'"
                     [disabled]="locked"
                     (click)="act(row, a)"
                   >
                     {{ buttons[a] }}
+                    @if (a === 'pay_move' && row.move_due_kopecks) { {{ money(row.move_due_kopecks) }} }
+                    @if (a === 'pay_balance' && row.balance_due_kopecks) { {{ money(row.balance_due_kopecks) }} }
                   </button>
                 }
               }
             </div>
+            @let extra = otherActions(row);
+            @if (extra.length) {
+              <details class="number">
+                <summary>Ещё действия</summary>
+                <div class="work-row">
+                  @for (a of extra; track a) {
+                    <button [disabled]="locked" (click)="act(row, a)">{{ buttons[a] }}</button>
+                  }
+                </div>
+              </details>
+            }
           </article>
         } @empty {
-          <p>По выбранным условиям записей нет.</p>
+          <section class="empty">
+            @if (filtered || offset) {
+              <strong>Ничего не найдено</strong
+              ><button (click)="clear()" [disabled]="locked">Показать все записи</button>
+            } @else {
+              <strong>Пока нет записей</strong>
+              <p>{{ hints[tab] }}</p>
+            }
+          </section>
         }
         @if (offset || data.has_more) {
           <div class="work-row">
             <button [disabled]="locked || !offset" (click)="load(offset - limit)">Назад</button>
             <p>Страница {{ 1 + offset / limit }}</p>
-            <button [disabled]="locked || !data.has_more" (click)="load(offset + limit)">Далее</button>
+            <button [disabled]="locked || !data.has_more" (click)="load(offset + limit)">
+              Далее
+            </button>
           </div>
         }
       }
+      <attach-order (added)="added($event)" />
     }
   </div>
 }

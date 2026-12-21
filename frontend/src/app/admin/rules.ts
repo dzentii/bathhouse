@@ -8,7 +8,7 @@ import {
   Layout,
   Selection,
 } from '../core/api/contract';
-import { uuidv4 } from '../core/format';
+import { formatMoney, toMinutes, uuidv4 } from '../core/format';
 import { daySlots } from '../core/closures';
 import { validDate } from './booking-changes/draft';
 import { compareSchedule, compareTariffs } from './booking-changes/comparison';
@@ -16,7 +16,49 @@ import { BookingConfig,TariffPreview } from '../core/api/extended';
 import { PriceImpact } from './age-settings';
 import { Ready } from './readiness';
 import { firstValueFrom } from 'rxjs';
-@Component({ imports: [...controls, Ready, PriceImpact], templateUrl: './rules.html' })
+
+export function tariffSummary(rule: Tariff): string {
+  const dayLabels = { weekday: 'Будни', weekend: 'Выходные', holiday: 'Праздники' };
+  const days = rule.day_types.map((day) => dayLabels[day]).join(', ') || 'Дни не выбраны';
+  const time =
+    rule.start_minute === 0 && rule.end_minute === 1440
+      ? 'весь день'
+      : `${minuteTime(rule.start_minute)}–${minuteTime(rule.end_minute)}`;
+  const from = shortDate(rule.valid_from);
+  const until = shortDate(rule.valid_until);
+  const period = `с ${from}${until ? ` до ${until} (не включая)` : ''}`;
+  const price =
+    rule.duration_minutes > 0
+      ? `${rule.duration_minutes} мин · взрослый ${formatMoney(rule.adult_kopecks)} · ребёнок ${formatMoney(rule.child_kopecks)}`
+      : `час ${formatMoney(rule.hourly_kopecks)} · дополнительный гость ${formatMoney(rule.extra_hourly_kopecks)}`;
+  return `${days} · ${time} · ${period} · ${price}` + (rule.benefits?.length ? ' · Льготы ' + rule.benefits.length : '');
+}
+
+export function scheduleDaySummary(label: string, rows: Slot[]): string {
+  if (!rows.length) return `${label} · закрыто`;
+  const count = rows.length;
+  const countLabel =
+    count === 1 ? '1 интервал' : count >= 2 && count <= 4 ? `${count} интервала` : `${count} интервалов`;
+  return `${label} · ${countLabel} · ${rows[0].start}–${rows[rows.length - 1].end}`;
+}
+
+export function tariffMinute(value: string, end = false) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return -1;
+  return end && value === '00:00' ? 1440 : toMinutes(value);
+}
+
+function minuteTime(value: number): string {
+  if (value < 0) return '';
+  const hours = Math.floor(value / 60).toString().padStart(2, '0');
+  const minutes = (value % 60).toString().padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+function shortDate(value: string): string {
+  return value ? value.split('-').reverse().join('.') : '';
+}
+
+@Component({ imports: [...controls, Ready, PriceImpact], templateUrl: './rules.html', styleUrl: './rules.scss' })
 export class Page extends Workspace {
   schedule = this.route.snapshot.routeConfig?.path === 'schedule';
   readonly readOnly = this.auth.role() === 'cashier';
@@ -26,6 +68,8 @@ export class Page extends Workspace {
   preview?: SchedulePreview;
   price?: TariffPreview;
   source = '';
+  openRuleId = '';
+  openScheduleKey = '';
   targets: ManagedDepartment[] = [];
   comparison: string[] = [];
   keys = Object.keys;
@@ -42,6 +86,13 @@ export class Page extends Workspace {
   dayTypes = ['weekday', 'weekend', 'holiday'] as const;
   labels = { weekday: 'Будни', weekend: 'Выходные', holiday: 'Праздники' };
   readonly targetDate = validDate(this.params['date']) ? String(this.params['date']) : '';
+  readonly tariffSummary = tariffSummary;
+  readonly minuteTime = minuteTime;
+  readonly tariffMinute = tariffMinute;
+  get invalidTime() {
+    return !this.schedule && this.cfg?.tariffs.rules.some(r => r.start_minute < 0 || r.end_minute <= r.start_minute);
+  }
+  readonly scheduleSummary = scheduleDaySummary;
   get focusDate() {
     return this.params['department_id'] === this.dep ? this.targetDate : '';
   }
@@ -51,6 +102,9 @@ export class Page extends Workspace {
   }
   get focusSlots() {
     return daySlots(this.cfg!.schedule, this.focusDate).map(s => s.start + '–' + s.end).join(', ') || 'Закрыто';
+  }
+  scheduleDate(value: string) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split('-').reverse().join('.') : value;
   }
   date = this.tomorrow;
   sample = false;
@@ -109,21 +163,57 @@ export class Page extends Workspace {
     rows.push({ start: '09:00', end: '10:00', gender: 'mixed' });
     this.invalidate();
   }
+  get specialDay() {
+    if (!this.cfg || !validDate(this.date)) return undefined;
+    const schedule = this.cfg.schedule;
+    const day = new Date(this.date + 'T12:00Z');
+    const type = schedule.calendar[this.date] ?? (day.getUTCDay() % 6 === 0 ? 'weekend' : 'weekday');
+    return {
+      label: day.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }),
+      tariff: this.labels[type],
+      hours: daySlots(schedule, this.date).map(s => s.start + '–' + s.end).join(', ') || 'Закрыто',
+    };
+  }
+  closeDay() {
+    if (!this.specialDay || !this.cfg || this.readOnly) return;
+    const exceptions = this.cfg.schedule.exceptions;
+    if (exceptions[this.date]?.length && !confirm('Заменить особые интервалы на ' + this.scheduleDate(this.date) + ' закрытием на весь день?')) return;
+    exceptions[this.date] = [];
+    this.openScheduleKey = this.date;
+    this.invalidate();
+  }
   exception(remove?: string) {
     const s = this.cfg!.schedule;
-    if (remove) delete s.exceptions[remove];
-    else if (this.date)
+    if (remove) {
+      delete s.exceptions[remove];
+      this.openScheduleKey = '';
+    } else if (this.date) {
       s.exceptions[this.date] ??= structuredClone(s.week[new Date(this.date + 'T12:00Z').getUTCDay()] || []);
+      this.openScheduleKey = this.date;
+    }
     this.invalidate();
+  }
+  scheduleToggled(key: string, open: boolean) {
+    if (open) this.openScheduleKey = key;
+    else if (this.openScheduleKey === key) this.openScheduleKey = '';
   }
   calendar(remove?: string) {
     if (remove) delete this.cfg!.schedule.calendar[remove];
     else if (this.date) this.cfg!.schedule.calendar[this.date] ??= 'holiday';
     this.invalidate();
   }
+  addBenefit(r: Tariff) {
+    (r.benefits ??= []).push({ name: '', document: '', price_kopecks: 0 });
+    this.invalidate();
+  }
+  removeBenefit(r: Tariff, index: number) {
+    r.benefits?.splice(index, 1);
+    if (!r.benefits?.length) delete r.benefits;
+    this.invalidate();
+  }
   rule(r?: Tariff) {
     const sauna = this.cfg!.mode === 'sauna';
-    this.cfg!.tariffs.rules.push({
+    const created: Tariff = {
       ...structuredClone(
         r ?? {
           valid_from: this.date,
@@ -139,8 +229,16 @@ export class Page extends Workspace {
         },
       ),
       id: uuidv4(),
+    };
+    this.cfg!.tariffs.rules.push(created);
+    this.openRuleId = created.id;
+    requestAnimationFrame(() => {
+      if (!this.life.destroyed) document.getElementById('rule-' + created.id)?.scrollIntoView({block:'center'});
     });
     this.invalidate();
+  }
+  ruleToggled(rule: Tariff, open: boolean) {
+    if (!open && this.openRuleId === rule.id) this.openRuleId = '';
   }
   toggle(r: Tariff, k: Tariff['day_types'][number]) {
     r.day_types = r.day_types.includes(k) ? r.day_types.filter((t) => t !== k) : [...r.day_types, k];
@@ -222,6 +320,7 @@ export class Page extends Workspace {
     this.invalidate();
   }
   check() {
+    if (this.invalidTime) return;
     this.run(
       () => this.test(),
       () => this.latest(),
@@ -230,6 +329,7 @@ export class Page extends Workspace {
   publish() {
     if (
       this.readOnly ||
+      this.invalidTime ||
       !this.accepted ||
       this.remote ||
       !confirm('Опубликовать для отделения «' + this.cfg!.name + '»?')

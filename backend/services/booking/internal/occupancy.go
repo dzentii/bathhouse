@@ -69,6 +69,10 @@ func (s *Service) occupancy(w http.ResponseWriter, r *http.Request) {
  WHERE r.department_id=$1 AND ($4='' OR r.id=$4) AND a.active AND a.span && tstzrange($2,$3,'[)')
  AND (o.status='confirmed' OR o.status='held' AND o.expires_at>$5)
  UNION ALL
+ SELECT 'pick:'||p.id::text||':'||r.id,r.id,r.label,r.active,'held',p.starts_at,p.busy_until,p.ends_at,'','',p.expires_at,'Выбор на кассе'
+ FROM cashier_picks p JOIN resources r ON r.department_id=p.department_id AND r.id=ANY(p.resource_ids)
+ WHERE p.department_id=$1 AND ($4='' OR r.id=$4) AND p.starts_at<$3 AND p.busy_until>$2 AND p.expires_at>$5
+ UNION ALL
  SELECT 'block:'||b.id::text||':'||r.id,r.id,r.label,r.active,'blocked',b.starts_at,b.ends_at,NULL,'' AS order_id,b.id::text,NULL,b.reason
  FROM resource_blocks b JOIN resources r ON r.department_id=b.department_id AND r.id=ANY(b.resource_ids)
  WHERE b.department_id=$1 AND b.active AND ($4='' OR r.id=$4) AND b.starts_at<$3 AND b.ends_at>$2)

@@ -46,7 +46,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	resultDepartment := o.DepartmentID
-	_, err = department(ctx, tx, o.DepartmentID, true)
+	d, err := department(ctx, tx, o.DepartmentID, true)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	}
 	expected := o.Amount
 	switch result.Part {
-	case "full":
+	case "full", "move":
 	case "deposit":
 		expected = o.Quote.Deposit
 	case "balance":
@@ -110,6 +110,10 @@ func (s *Service) HandleEvent(ctx context.Context, e platform.Event) error {
 	}
 	decision.Status = "rejected"
 	switch {
+	case result.Part == "move":
+		if err = s.finishMovePayment(ctx, tx, d, o, result, &decision); err != nil {
+			return err
+		}
 	case o.StaffActorID != nil:
 		decision.Reason = "staff_order"
 	case balance && (!validDeposit || o.Status != "confirmed" || expected <= 0 || !now.Before(o.Selection.StartsAt) || paidAt.IsZero() || !paidAt.Before(o.Selection.StartsAt)):

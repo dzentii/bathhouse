@@ -170,7 +170,7 @@ const inspectOrdersSQL = `WITH page AS MATERIALIZED(
  AND ($5='' OR o.id>nullif($5,'')::uuid) AND ($6='' OR o.id=nullif($6,'')::uuid)
  ORDER BY o.id LIMIT $7
  ) SELECT o.id::text,o.version,o.department_id,o.status,o.booking_source,o.starts_at,o.ends_at,o.quote->>'gender',
- o.returned_seats,o.amount_kopecks,o.refunded_kopecks,o.deposit_paid_kopecks,o.balance_paid_at,
+ o.returned_seats,o.amount_kopecks,o.refunded_kopecks,o.move_refund_kopecks,o.deposit_paid_kopecks,o.balance_paid_at,
  coalesce(o.ticket_hash,''),o.ticket_generation,o.ticket_expires_at,
  ARRAY(SELECT z->>'id' FROM jsonb_array_elements(o.quote->'resources') z),
  ARRAY(SELECT resource_id FROM allocations WHERE order_id=o.id AND active ORDER BY resource_id),
@@ -187,6 +187,7 @@ const inspectOrdersSQL = `WITH page AS MATERIALIZED(
  ARRAY(SELECT unnest(seat_indices) FROM test_refunds WHERE order_id=o.id UNION ALL SELECT unnest(seats) FROM closure_items WHERE order_id=o.id AND state='desk_due'),
  EXISTS(SELECT FROM (
  SELECT o.shift_id,o.confirmed_at at,o.test_tender method WHERE o.status='confirmed' AND o.booking_source='cashier'
+ UNION ALL SELECT shift_id,created_at,method FROM move_adjustments WHERE order_id=o.id AND method<>'web'
  UNION ALL SELECT shift_id,confirmed_at,test_tender FROM overtime_sales WHERE order_id=o.id
  UNION ALL SELECT shift_id,created_at,method FROM test_refunds WHERE order_id=o.id AND method<>'web'
  ) m LEFT JOIN cash_shifts s ON s.id=m.shift_id WHERE s.id IS NULL OR s.bath_id<>d.bath_id OR m.at<s.opened_at OR m.at>s.closed_at OR m.method NOT IN ('cash','card')),
@@ -195,7 +196,7 @@ const inspectOrdersSQL = `WITH page AS MATERIALIZED(
 
 type orderProbe struct {
 	id, department, status, source, hash                                                               string
-	version, amount, refund, deposit, recorded, withheld                                               int64
+	version, amount, refund, moveRefund, deposit, recorded, withheld                                   int64
 	start, end                                                                                         time.Time
 	paid, expiry                                                                                       *time.Time
 	gender                                                                                             *string
@@ -206,7 +207,7 @@ type orderProbe struct {
 }
 
 func readProbe(row pgx.CollectableRow) (x orderProbe, err error) {
-	err = row.Scan(&x.id, &x.version, &x.department, &x.status, &x.source, &x.start, &x.end, &x.gender, &x.returned, &x.amount, &x.refund, &x.deposit, &x.paid, &x.hash, &x.generation, &x.expiry, &x.resources, &x.active, &x.missing, &x.span, &x.expired, &x.accepted, &x.ledger, &x.inside, &x.invalidVisit, &x.desk, &x.overdue, &x.recorded, &x.withheld, &x.refundSeats, &x.shift, &x.cancellation)
+	err = row.Scan(&x.id, &x.version, &x.department, &x.status, &x.source, &x.start, &x.end, &x.gender, &x.returned, &x.amount, &x.refund, &x.moveRefund, &x.deposit, &x.paid, &x.hash, &x.generation, &x.expiry, &x.resources, &x.active, &x.missing, &x.span, &x.expired, &x.accepted, &x.ledger, &x.inside, &x.invalidVisit, &x.desk, &x.overdue, &x.recorded, &x.withheld, &x.refundSeats, &x.shift, &x.cancellation)
 	return
 }
 func (x orderProbe) badRefund() bool {
@@ -387,7 +388,7 @@ func (s *Service) inspectOrders(ctx context.Context, f reportFilters, after, id 
 
 func (x orderProbe) allows(action, state string) bool {
 	if action == "retry_refund_check" {
-		return x.source == "web" && x.status == "confirmed" && x.refund > 0 && x.ledger && !x.badRefund() && (state == "refund_not_received" || x.overdue && (state == "matched" || state == "mock" || state == "refund_pending"))
+		return x.source == "web" && x.status == "confirmed" && x.refund+x.moveRefund > 0 && x.ledger && !x.badRefund() && (state == "refund_not_received" || x.overdue && (state == "matched" || state == "mock" || state == "refund_pending"))
 	}
 	if x.source == "web" && state != "mock" && state != "matched" {
 		return false

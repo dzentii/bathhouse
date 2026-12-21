@@ -36,7 +36,7 @@ export class Page extends Workspace {
   }
   save() {
     if (!validStaffPassword(this.password) || this.password === this.oldPassword) {
-      this.error.set('Введите новый пароль длиной от 12 до 72 байт UTF-8, отличный от прежнего.');
+      this.error.set('Введите новый пароль, отличный от прежнего.');
       return;
     }
     this.run(async () => {

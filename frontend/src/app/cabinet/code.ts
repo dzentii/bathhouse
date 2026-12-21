@@ -20,7 +20,12 @@ export class CodeLimits {
   wait(phone: string, now: number) {
     this.revision();
     const { sent, blocked } = this.for(phone);
-    return Math.max(0, blocked - now, (sent.at(-1) ?? 0) + 60000 - now, (sent.at(-5) ?? 0) + 900000 - now);
+    return Math.max(
+      0,
+      blocked - now,
+      (sent.at(-1) ?? 0) + 60000 - now,
+      (sent.at(-5) ?? 0) + 900000 - now,
+    );
   }
   sent(phone: string, at: number) {
     const stats = this.for(phone);
@@ -57,7 +62,8 @@ export class VisitorCode {
   );
   readonly proof = computed(() => (this.remaining() ? this.active()?.proof || '' : ''));
   readonly valid = computed(
-    () => phonePattern.test(this.number()) && (this.purpose() !== 'claim' || uuid.test(this.orderId())),
+    () =>
+      phonePattern.test(this.number()) && (this.purpose() !== 'claim' || uuid.test(this.orderId())),
   );
   readonly wait = computed(() =>
     this.valid() ? Math.ceil(this.limits.wait(this.number(), this.now()) / 1000) : 0,
@@ -97,7 +103,15 @@ export class VisitorCode {
   }
   verify() {
     const c = this.active();
-    if (!c || !this.remaining() || c.proof || !this.digits.test(this.code) || this.disabled()) return;
+    if (
+      this.action.locked() ||
+      !c ||
+      !this.remaining() ||
+      c.proof ||
+      !this.digits.test(this.code) ||
+      this.disabled()
+    )
+      return;
     const start = Date.now(),
       stats = this.limits.for(this.number());
     return this.action.send<{ proof: string }>(

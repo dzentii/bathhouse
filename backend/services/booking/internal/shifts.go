@@ -16,6 +16,7 @@ import (
 const overnightSQL = `(s.closed_at IS NULL AND s.opened_at < (date_trunc('day',statement_timestamp() AT TIME ZONE 'Asia/Yekaterinburg') AT TIME ZONE 'Asia/Yekaterinburg'))`
 
 type cashShift struct {
+	Register     *int32     `json:"register_number,omitempty"`
 	ID           string     `json:"id"`
 	Bath         int32      `json:"bath_id"`
 	Actor        string     `json:"actor_id"`
@@ -42,7 +43,7 @@ type cashShift struct {
 	Test         bool       `json:"test_mode"`
 }
 
-const shiftSQL = `SELECT s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
+const shiftSQL = `SELECT s.register_number,s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
  t.n,t.cash,t.card,s.opening_kopecks+t.cash,s.actual_kopecks-s.opening_kopecks-t.cash,` + overnightSQL + `,
  t.cash_ticket,t.card_ticket,t.cash_overtime,t.card_overtime,t.cash_refund,t.card_refund,true
  FROM cash_shifts s CROSS JOIN LATERAL (
@@ -54,7 +55,8 @@ const shiftSQL = `SELECT s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.op
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='overtime' AND test_tender='card'),0)::bigint card_overtime,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='refund' AND test_tender='cash'),0)::bigint cash_refund,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='refund' AND test_tender='card'),0)::bigint card_refund
- FROM (SELECT amount_kopecks,test_tender,'ticket' kind FROM orders WHERE shift_id=s.id AND status='confirmed'
+ FROM (SELECT ` + originalReceipt + ` AS amount_kopecks,test_tender,'ticket' kind FROM orders o WHERE shift_id=s.id AND status='confirmed'
+ UNION ALL SELECT abs(difference),method,CASE WHEN difference>0 THEN 'ticket' ELSE 'refund' END FROM move_adjustments WHERE shift_id=s.id
  UNION ALL SELECT amount_kopecks,test_tender,'overtime' FROM overtime_sales WHERE shift_id=s.id
  UNION ALL SELECT amount_kopecks,method,'refund' FROM test_refunds WHERE shift_id=s.id) sales) t
  WHERE (NOT $1::boolean OR s.bath_id=ANY($2::integer[])) AND ($3::text='' OR s.actor_id=NULLIF($3,'')::uuid) `
@@ -128,8 +130,9 @@ func (s *Service) shifts(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) mutateShift(w http.ResponseWriter, r *http.Request) {
 	var open struct {
-		Bath    int32  `json:"bath_id" validate:"min=1"`
-		Opening *int64 `json:"opening_kopecks" validate:"required,min=0,max=1000000000000"`
+		Register *int32 `json:"register_number" validate:"omitempty,min=1,max=9999"`
+		Bath     int32  `json:"bath_id" validate:"min=1"`
+		Opening  *int64 `json:"opening_kopecks" validate:"required,min=0,max=1000000000000"`
 	}
 	var closeInput struct {
 		Version int64  `json:"version" validate:"min=1"`
@@ -188,11 +191,11 @@ func (s *Service) mutateShift(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id = uuid.NewHash(sha256.New(), uuid.NameSpaceOID, []byte("cash-shift:"+a.ID+":"+key), 8).String()
-		tag, err := tx.Exec(ctx, `INSERT INTO cash_shifts(id,bath_id,actor_id,actor_name,opening_kopecks)
- SELECT $1,$2,$3,$4,$5 WHERE EXISTS(SELECT FROM departments WHERE bath_id=$2 AND NOT archived) ON CONFLICT DO NOTHING`, id, open.Bath, a.ID, a.DisplayName, *open.Opening)
+		tag, err := tx.Exec(ctx, `INSERT INTO cash_shifts(id,bath_id,actor_id,actor_name,opening_kopecks,register_number)
+ SELECT $1,$2,$3,$4,$5,$6 WHERE EXISTS(SELECT FROM departments WHERE bath_id=$2 AND NOT archived) ON CONFLICT DO NOTHING`, id, open.Bath, a.ID, a.DisplayName, *open.Opening, open.Register)
 		e = err
 		if e == nil && tag.RowsAffected() != 1 {
-			e = platform.Conflict("shift_unavailable", "Проверьте открытую смену и доступность отделений")
+			e = platform.Conflict("shift_unavailable", "Проверьте, нет ли открытой смены у вас или на указанной кассе, и доступность отделений")
 		}
 	} else {
 		// Every sale updates this same row. Read totals in a fresh statement after waiting.
@@ -259,8 +262,10 @@ func (s *Service) shiftSales(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,amount_kopecks,'ticket' AS kind,0 AS seat_index FROM orders
+	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,`+originalReceipt+` AS amount_kopecks,'ticket' AS kind,0 AS seat_index FROM orders o
  WHERE shift_id=$1 AND status='confirmed'
+ UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,x.difference,CASE WHEN x.difference>0 THEN 'move_charge' ELSE 'move_refund' END,0
+ FROM move_adjustments x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
  UNION ALL SELECT o.id::text,o.department_id,x.confirmed_at,x.test_tender,x.amount_kopecks,'overtime',x.seat_index
  FROM overtime_sales x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
  UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,-x.amount_kopecks,'refund',x.seat_indices[1]

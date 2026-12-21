@@ -28,6 +28,7 @@ type WebRefund struct {
 	Total     int64  `json:"total_kopecks"`
 }
 type PaymentResult struct {
+	MoveHash    string     `json:"move_hash,omitempty"`
 	Part        string     `json:"part,omitempty"`
 	DepositedAt *time.Time `json:"deposited_at,omitempty"`
 	PaymentID   string     `json:"payment_id"`

@@ -66,6 +66,10 @@ func TestSplitSauna(t *testing.T) {
 		require.Empty(t, o.TicketURL)
 		require.Equal(t, dep, o.Deposit)
 		require.Equal(t, due, o.Due)
+		var partial staffOrderView
+		s.call("GET", base, s.admin, "", nil, 200, &partial)
+		s.call("POST", base+"/reschedule", s.admin, "", map[string]any{"version": partial.Version, "reason": "Проверка предоплаты", "placement": map[string]any{
+			"resource_ids": sel.ResourceIDs, "starts_at": sel.StartsAt.Add(24 * time.Hour), "ends_at": sel.EndsAt.Add(24 * time.Hour), "expected_amount_kopecks": o.Amount}}, 409, nil)
 		var blocked bool
 		require.NoError(t, s.db.QueryRow(context.Background(), "SELECT ticket_hash IS NULL AND ticket_expires_at IS NULL AND EXISTS(SELECT FROM allocations WHERE order_id=$1 AND active) FROM orders WHERE id=$1", id).Scan(&blocked))
 		require.True(t, blocked)

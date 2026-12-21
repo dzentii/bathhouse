@@ -1,41 +1,85 @@
 <div class="work">
-  <h1 class="admin-h1">Сводка по баням</h1>
-  <div class="work-row">
-    <work-scope [p]="this" [all]="true" [departments]="false" (changed)="refresh()" />
-    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
+  <div class="overview-head">
+    <h1 class="admin-h1">Сводка за сегодня</h1>
+    <div class="work-row">
+      <work-scope [p]="this" [all]="true" [departments]="false" (changed)="refresh()" />
+      <button [disabled]="busy()" (click)="refresh()">Обновить</button>
+    </div>
   </div>
   <work-status [page]="this" />
+  <nav class="work-row quick-actions" aria-label="Частые действия">
+    <a
+      class="btn btn-primary"
+      routerLink="/admin/today"
+      [queryParams]="{ bath_id: bath || null, create: 1 }"
+      >Создать бронь</a
+    >
+    <a class="btn btn-ghost" routerLink="/admin/orders" [queryParams]="{ bath_id: bath || null }"
+      >Найти заказ</a
+    >
+    <a class="btn btn-ghost" routerLink="/admin/cashier" [queryParams]="{ bath_id: bath || null }"
+      >Открыть кассу</a
+    >
+    <a routerLink="/admin/issues">Все обращения и проблемы →</a>
+  </nav>
+  @if (!busy() && rows.length) {
+    <day-overview [bath]="bath || (rows.length === 1 ? rows[0].bath_id : 0)" />
+  }
   @for (r of rows; track r.bath_id) {
-    <section>
+    <section class="bath-summary">
       <h2>{{ bathName(r.bath_id) }}</h2>
-      <p>
-        Открытых смен {{ r.open_shifts }} · открытых проходов {{ r.inside }} · людей внутри с детьми
-        {{ r.inside_guests ?? '—' }} · превышений {{ r.overdue }} · билетов без входа
-        {{ r.awaiting_entry }}
-      </p>
-      <div class="balances">
-        <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: 'balance_due' }">
-          {{ labels.balance_due }} <strong>{{ r.balance_due ?? '—' }}</strong>
+
+      <div class="metrics daily-state">
+        <a routerLink="/admin/visits" [queryParams]="{ bath_id: r.bath_id }">
+          <b>{{ r.inside_guests ?? '—' }}</b>
+          <span>Гостей внутри</span>
+          <small>Проходов: {{ r.inside }}</small>
         </a>
-        @if (r.balance_overdue != null) {
-          <div class="subset">
-            <span>Из них</span>
-            <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: 'balance_overdue' }">
-              {{ labels.balance_overdue }} <strong>{{ r.balance_overdue }}</strong>
-            </a>
-          </div>
-        }
+        <a routerLink="/admin/shifts" [queryParams]="{ bath_id: r.bath_id, status: 'open' }">
+          <b>{{ r.open_shifts }}</b>
+          <span>Открытых смен</span>
+        </a>
+        <a routerLink="/admin/visits" [queryParams]="{ bath_id: r.bath_id, status: 'overdue' }">
+          <b>{{ r.overdue }}</b>
+          <span>Визитов сверх времени</span>
+        </a>
+        <span class="metric-static">
+          <b>{{ r.awaiting_entry }}</b>
+          <span>Билетов без входа</span>
+        </span>
       </div>
-      <div class="work-row">
-        @for (k of keys; track k) {
-          <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: k }"
-            >{{ labels[k] }}
-            @if (r[k] != null) {
-              · {{ r[k] }}
-            }
-          </a>
+      <div class="attention" [class.clear]="!hasAttention(r)">
+        @if (hasAttention(r)) {
+          <h3>Требуют проверки</h3>
         }
-        <a routerLink="/admin/visits" [queryParams]="{ bath_id: r.bath_id }">Гости в бане</a>
+        <div class="attention-list">
+          @if (r.balance_due !== 0 || r.balance_overdue) {
+            <a
+              routerLink="/admin/orders"
+              [queryParams]="{ bath_id: r.bath_id, issue: 'balance_due' }"
+            >
+              {{ labels.balance_due }} <strong>{{ r.balance_due ?? '—' }}</strong>
+            </a>
+            @if (r.balance_overdue != null) {
+              <a
+                routerLink="/admin/orders"
+                [queryParams]="{ bath_id: r.bath_id, issue: 'balance_overdue' }"
+              >
+                {{ labels.balance_overdue }} <strong>{{ r.balance_overdue }}</strong>
+              </a>
+            }
+          }
+          @for (k of keys; track k) {
+            @if (r[k]) {
+              <a routerLink="/admin/orders" [queryParams]="{ bath_id: r.bath_id, issue: k }">
+                {{ labels[k] }} <strong>{{ r[k] }}</strong>
+              </a>
+            }
+          }
+          @if (!hasAttention(r)) {
+            <p class="all-clear">Срочных проблем нет.</p>
+          }
+        </div>
       </div>
     </section>
   } @empty {

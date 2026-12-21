@@ -14,6 +14,7 @@ import (
 )
 
 type refundPreview struct {
+	Manual   string `json:"manual_review,omitempty"`
 	Version  int64  `json:"version"`
 	Seats    []int  `json:"seat_indices"`
 	Base     int64  `json:"base_kopecks"`
@@ -27,11 +28,17 @@ func refundFor(o Order, indices []int, now time.Time) (refundPreview, error) {
 	return calculateRefund(o, indices, now, false)
 }
 func calculateRefund(o Order, indices []int, now time.Time, facility bool) (refundPreview, error) {
+	return refundCalculation(o, indices, now, facility, false)
+}
+
+// The facility closure path has its own settlement rules. Manual review never
+// waives a sauna fee or overrides a pending closure.
+func refundCalculation(o Order, indices []int, now time.Time, facility, late bool) (refundPreview, error) {
 	v := refundPreview{Version: o.Version, Test: true, Method: o.TestTender}
 	if o.BookingSource == "web" {
 		v.Method = "web"
 	}
-	if (!facility && o.ClosureDue > 0) || o.Status != "confirmed" || (o.BookingSource != "web" && o.BookingSource != "cashier") || len(o.Quote.Resources) == 0 || (!facility && !now.Before(o.Selection.StartsAt)) {
+	if (!facility && o.ClosureDue > 0) || o.Status != "confirmed" || (o.BookingSource != "web" && o.BookingSource != "cashier") || len(o.Quote.Resources) == 0 || (!facility && !now.Before(o.Selection.StartsAt) && !(late && o.Quote.Mode == "session")) {
 		return v, platform.Conflict("refund_unavailable", "Возврат доступен только для оплаченного заказа до начала посещения")
 	}
 	left := len(o.Quote.Resources) - len(o.Returned)
@@ -93,6 +100,16 @@ func calculateRefund(o Order, indices []int, now time.Time, facility bool) (refu
 	return v, nil
 }
 
+func reviewType(o Order) string {
+	if !o.ServerTime.Before(o.Selection.StartsAt) && o.Quote.Mode == "session" {
+		return "after_start"
+	}
+	if o.ConfirmedAt != nil && o.ConfirmedAt.In(Location).Format(time.DateOnly) != o.ServerTime.In(Location).Format(time.DateOnly) {
+		return "other_day"
+	}
+	return ""
+}
+
 func (s *Service) previewRefund(w http.ResponseWriter, r *http.Request) {
 	s.processRefund(w, r, true)
 }
@@ -101,18 +118,21 @@ func (s *Service) refund(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Service) processRefund(w http.ResponseWriter, r *http.Request, preview bool) {
 	var in struct {
-		Reason   string  `json:"reason" validate:"omitempty,oneof=customer_request duplicate staff_error other"`
-		Comment  string  `json:"comment" validate:"max=500"`
-		Version  int64   `json:"version" validate:"min=1"`
-		Seats    []int   `json:"seat_indices" validate:"max=100,unique,dive,min=1,max=100"`
-		Expected int64   `json:"expected_amount_kopecks" validate:"min=0"`
-		Shift    *string `json:"shift_id" validate:"omitempty,uuid"`
+		Manual    string  `json:"manual_review" validate:"omitempty,oneof=after_start other_day"`
+		Statement string  `json:"statement_ref" validate:"max=60"`
+		Receipt   string  `json:"receipt_ref" validate:"max=60"`
+		Reason    string  `json:"reason" validate:"omitempty,oneof=customer_request duplicate staff_error other"`
+		Comment   string  `json:"comment" validate:"max=500"`
+		Version   int64   `json:"version" validate:"min=1"`
+		Seats     []int   `json:"seat_indices" validate:"max=100,unique,dive,min=1,max=100"`
+		Expected  int64   `json:"expected_amount_kopecks" validate:"min=0"`
+		Shift     *string `json:"shift_id" validate:"omitempty,uuid"`
 	}
 	if err := platform.Decode(w, r, &in); err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	if preview && (in.Reason != "" || in.Comment != "") {
+	if preview && (in.Statement != "" || in.Receipt != "" || in.Reason != "" || in.Comment != "") {
 		platform.Fail(w, platform.Bad("Причина указывается при оформлении возврата"))
 		return
 	}
@@ -148,7 +168,13 @@ func (s *Service) processRefund(w http.ResponseWriter, r *http.Request, preview 
 		platform.Fail(w, err)
 		return
 	}
-	v, err := refundFor(o, in.Seats, o.ServerTime)
+	review := reviewType(o)
+	if in.Manual != "" && in.Manual != review {
+		platform.Fail(w, platform.Conflict("refund_changed", "Условия возврата изменились. Обновите расчёт"))
+		return
+	}
+	v, err := refundCalculation(o, in.Seats, o.ServerTime, false, in.Manual == "after_start")
+	v.Manual = review
 	if err != nil {
 		platform.Fail(w, err)
 		return
@@ -166,6 +192,25 @@ func (s *Service) processRefund(w http.ResponseWriter, r *http.Request, preview 
 	}
 	if preview {
 		platform.JSON(w, 200, v)
+		return
+	}
+	if review != "" {
+		if in.Manual != review {
+			platform.Fail(w, platform.Conflict("refund_changed", "Нужна ручная проверка заявления и чека. Обновите расчёт"))
+			return
+		}
+		statement, receipt := strings.TrimSpace(in.Statement), strings.TrimSpace(in.Receipt)
+		if !platform.SafeText(statement, 1, 60, false) || !platform.SafeText(receipt, 1, 60, false) || in.Reason == "unspecified" || !platform.SafeText(in.Comment, 1, 300, false) {
+			platform.Fail(w, platform.Bad("Укажите номера заявления и чека, причину и основание возврата до 300 символов"))
+			return
+		}
+		label := "Возврат в другой день"
+		if review == "after_start" {
+			label = "Возврат после начала"
+		}
+		in.Comment = label + ". Заявление № " + statement + ", чек № " + receipt + ". " + in.Comment
+	} else if in.Statement != "" || in.Receipt != "" {
+		platform.Fail(w, platform.Bad("Реквизиты заявления нужны только для ручного возврата"))
 		return
 	}
 	if v.Amount != in.Expected || (v.Method == "web") != (in.Shift == nil) {
@@ -210,6 +255,9 @@ func (s *Service) processRefund(w http.ResponseWriter, r *http.Request, preview 
 // A group scan consumes the whole order. After individual scans, use the
 // same partial-refund rules as the preview, including the family restriction.
 func canRefundUnused(o Order, visited []int) bool {
+	return refundableSelection(o, visited, false)
+}
+func refundableSelection(o Order, visited []int, late bool) bool {
 	if slices.Contains(visited, 0) {
 		return false
 	}
@@ -229,7 +277,7 @@ func canRefundUnused(o Order, visited []int) bool {
 	if len(seats) == 0 {
 		return false
 	}
-	_, err := refundFor(o, seats, o.ServerTime)
+	_, err := refundCalculation(o, seats, o.ServerTime, false, late)
 	return err == nil
 }
 
@@ -240,20 +288,15 @@ func recordRefund(ctx context.Context, tx pgx.Tx, o Order, v refundPreview, shif
 	if err == nil {
 		tag, updateErr := tx.Exec(ctx, `UPDATE orders SET returned_seats=CASE WHEN $5 THEN returned_seats ELSE returned_seats||$2::int[] END,refunded_kopecks=refunded_kopecks+$3,version=version+1,
  cancellation_reviewed_at=CASE WHEN cancellation_requested_at IS NOT NULL THEN coalesce(cancellation_reviewed_at,clock_timestamp()) END
- WHERE id=$1 AND ($4 OR starts_at>clock_timestamp())`, o.ID, v.Seats, v.Amount, facility, facility && shift != nil)
+ WHERE id=$1 AND ($4 OR starts_at>clock_timestamp())
+ AND ($6 OR confirmed_at IS NULL OR (confirmed_at AT TIME ZONE 'Asia/Yekaterinburg')::date=(clock_timestamp() AT TIME ZONE 'Asia/Yekaterinburg')::date)`, o.ID, v.Seats, v.Amount, facility || v.Manual == "after_start", facility && shift != nil, facility || v.Manual != "")
 		err = updateErr
 		if err == nil && tag.RowsAffected() != 1 {
-			err = platform.Conflict("refund_unavailable", "Сеанс уже начался")
+			err = platform.Conflict("refund_changed", "Изменились условия возврата. Обновите расчёт")
 		}
 	}
 	if err == nil && v.Method == "web" && v.Amount > 0 {
-		total := o.Refunded + v.Amount
-		err = emitRefunds(ctx, tx, o.ID, total)
-		if err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO refund_checks(order_id,expected) VALUES($1,$2)
- ON CONFLICT(order_id) DO UPDATE SET expected=excluded.expected, next_check=excluded.next_check,
- checks=0,last_state=NULL`, o.ID, total)
-		}
+		err = queueWebRefund(ctx, tx, o.ID, o.MoveRefund+o.Refunded+v.Amount)
 	}
 	if err == nil {
 		err = operationalEvent(ctx, tx, "order.test_refund", o.ID, struct {
@@ -264,4 +307,16 @@ func recordRefund(ctx context.Context, tx pgx.Tx, o Order, v refundPreview, shif
 	}
 
 	return refundID, err
+}
+
+// Each new cancellation or cheaper move supersedes the earlier cumulative
+// target. Do not mix move credits with refunded seats or their penalties.
+func queueWebRefund(ctx context.Context, tx pgx.Tx, id string, total int64) error {
+	if err := emitRefunds(ctx, tx, id, total); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO refund_checks(order_id,expected) VALUES($1,$2)
+ ON CONFLICT(order_id) DO UPDATE SET expected=excluded.expected, next_check=excluded.next_check,
+ requested_at=excluded.requested_at,checks=0,last_state=NULL`, id, total)
+	return err
 }

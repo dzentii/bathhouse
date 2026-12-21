@@ -58,7 +58,7 @@ export interface WTariff {
 
 export interface WConfig extends AgeConfig, Pick<import('./contract').BookingConfig,
   'web_hold_minutes' | 'advance_days' | 'max_order_seats' | 'sauna_extra_from_age' |
-  'counter_resource_ids' | 'release_before_minutes' | 'layout_publish_at'> {
+  'online_resource_ids' | 'counter_resource_ids' | 'release_before_minutes' | 'layout_publish_at'> {
   id: string;
   bath_id: number;
   name: string;
@@ -117,6 +117,9 @@ export interface WOrder extends Pick<import('./contract').Order,
   deposit_paid_kopecks?: number;
   balance_due_kopecks?: number;
   balance_paid_at?: string;
+  pending_move?: import('./contract').Order['pending_move'];
+  move_paid_kopecks?: number;
+  move_refund_kopecks?: number;
   cancellation_requested_at?: string;
   cancellation_reviewed_at?: string;
   payment_link_status?: string;
@@ -195,11 +198,19 @@ export interface WHistoryEntry {
   actor_display_name?: string;
   details?: {
     action?: string;
+    from?: string;
+    to?: string;
+    ticket_reissued?: boolean;
+    difference_kopecks?: number;
+    previous_labels?: string[];
+    new_labels?: string[];
     previous_tender?: 'cash' | 'card';
     contact?: import('./contract').ClosureContact['contact'];
     seat_indices?: number[];
+    age_checks?: number;
     refund_kopecks?: number;
-    test_tender?: 'cash' | 'card';
+    withheld_kopecks?: number;
+    test_tender?: 'cash' | 'card' | 'web';
     seat_index?: number;
     correction?: { seat_index: number; reason: string };
     comment?: string;

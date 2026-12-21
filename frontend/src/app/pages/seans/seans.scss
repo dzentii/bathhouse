@@ -20,7 +20,7 @@
 /* Схема по координатам; на узком экране — список мест */
 .plan-wrap { width: 100%; }
 .plan { position: relative; width: 100%; min-height: 240px; background: var(--bg); border: 1px solid var(--line-soft); }
-.plan-seat { position: absolute; transform: translate(-50%, -50%); width: 42px; height: 42px; font-size: 14px; }
+.plan-seat { position: absolute; transform: translate(-50%, -50%); width: 56px; height: 56px; font-size: 18px; }
 .zone-fallback { display: none; }
 @media (max-width: 640px) {
   .plan-wrap { display: none; }
@@ -29,3 +29,5 @@
 .seat.conflict { outline: 2px solid var(--error-accent); outline-offset: 2px; }
 
 .lg-counter, .seat.counter:disabled {background: #f7d682; color:#533800; border: 1px solid #8d5b14; opacity:1;}
+
+.zone .seat { width: 56px; height: 56px; font-size: 18px; }

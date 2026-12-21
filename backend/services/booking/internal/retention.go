@@ -11,6 +11,9 @@ import (
 func (s *Service) PurgeContacts(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	if _, err := s.DB.Exec(ctx, "DELETE FROM cashier_picks WHERE expires_at<=statement_timestamp()"); err != nil {
+		return err
+	}
 	for {
 		tag, err := s.DB.Exec(ctx, `WITH expired AS (SELECT id FROM orders WHERE contacts_purged_at IS NULL AND contact_purge_at<=clock_timestamp() ORDER BY contact_purge_at LIMIT 500 FOR UPDATE SKIP LOCKED),
  purged AS (UPDATE orders SET status=CASE WHEN status='draft' THEN 'expired' ELSE status END,original_phone=NULL,buyer='{}'::jsonb,access_hash='',request_hash='',contacts_purged_at=clock_timestamp() WHERE id IN(SELECT id FROM expired) RETURNING id),

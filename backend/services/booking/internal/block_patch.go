@@ -86,7 +86,7 @@ func (s *Service) patchBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var conflict bool
-	err = tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM allocations WHERE active AND resource_id=ANY($1) AND span && tstzrange($2,$3,'[)'))", b.ResourceIDs, b.StartsAt, b.EndsAt).Scan(&conflict)
+	err = tx.QueryRow(r.Context(), blockOccupiedSQL, b.ResourceIDs, b.StartsAt, b.EndsAt, b.DepartmentID).Scan(&conflict)
 	if err != nil {
 		platform.Fail(w, err)
 		return

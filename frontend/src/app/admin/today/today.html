@@ -1,4 +1,4 @@
-<h1 class="admin-h1">{{ moveId() ? 'Перенос брони' : 'Сегодня' }}</h1>
+<h1 class="admin-h1">{{ moveId() ? 'Перенос брони' : 'Бронирования' }}</h1>
 @if (demo) {
   <p class="note">Рабочий день доступен при подключении к серверу.</p>
 } @else {
@@ -12,41 +12,130 @@
   } @else if (move.isLoading()) {
     <p class="note" role="status">Загружаем исходную бронь…</p>
   } @else if (original(); as o) {
-    <p>Текущий визит: {{ o.department.name }} · {{ long(o.selection.date) }} · {{ o.selection.start }}–{{ o.selection.end }}.</p>
+    <p>
+      Текущий визит: {{ o.department.name }} · {{ long(o.selection.date) }} ·
+      {{ o.selection.start }}–{{ o.selection.end }}.
+    </p>
     <p class="note">Статус брони: {{ orderStatus(o) }}.</p>
     <a [routerLink]="['/admin/orders', o.id]">К карточке брони</a>
-    @if (!mayMove()) { <p class="note">Перенос доступен для действующей брони сотрудника.</p> }
+    @if (mayMove() && o.ticketToken) {
+      <p class="note">Оплачено {{ o.quote.total | money }}. Сохраните тип сеанса и длительность. @if (o.bookingSource === 'cashier') { Разницу можно провести в своей открытой смене. } @else { Если билет дороже, посетитель доплатит онлайн. Если дешевле, разница вернётся на исходный способ оплаты. } Старый билет и гостевые пропуска перестанут действовать только после подтверждения переноса.</p>
+      @if (o.selection.kind === 'session') {
+        <p>Текущие места · {{ o.selection.seats.join(', ') }}</p>
+      }
+    }
+    @if (!mayMove()) {
+      <p class="note">Перенос доступен до начала визита для ручной брони или полностью оплаченного билета без проходов, возвратов и открытой заявки на отмену.</p>
+    }
   }
   @if (!moveId() || mayMove()) {
     <div class="filters">
-      <label class="fl">Баня
-        <select class="sel" [ngModel]="bath()" (ngModelChange)="selectBath($event)" [disabled]="!!moveId() || busy() || !!retryOperation()">
-          @for (c of catalog.hasValue() ? catalog.value() : []; track c.banya.id) { <option [value]="c.banya.id">{{ c.banya.name }}</option> }
+      @if (catalog.hasValue() && catalog.value().length === 1) {
+        <strong>{{ catalog.value()[0].banya.name }}</strong>
+      } @else {
+        <label class="fl"
+          >Баня
+          <select
+            class="sel"
+            [ngModel]="bath()"
+            (ngModelChange)="selectBath($event)"
+            [disabled]="!!moveId() || busy() || !!retryOperation()"
+          >
+            @for (c of catalog.hasValue() ? catalog.value() : []; track c.banya.id) {
+              <option [value]="c.banya.id">{{ c.banya.name }}</option>
+            }
+          </select>
+        </label>
+      }
+      <label class="fl"
+        >Отделение
+        <select
+          class="sel"
+          [ngModel]="departmentId()"
+          (ngModelChange)="selectDepartment($event)"
+          [disabled]="!!moveId() || busy() || !!retryOperation()"
+        >
+          @for (d of departments(); track d.id) {
+            <option [value]="d.id">{{ d.name }}</option>
+          }
         </select>
       </label>
-      <label class="fl">Отделение
-        <select class="sel" [ngModel]="departmentId()" (ngModelChange)="selectDepartment($event)" [disabled]="!!moveId() || busy() || !!retryOperation()">
-          @for (d of departments(); track d.id) { <option [value]="d.id">{{ d.name }}</option> }
-        </select>
-      </label>
-      <label class="fl">Дата визита
-        <input class="sel" type="date" [ngModel]="date()" (ngModelChange)="selectDate($event)" [disabled]="busy() || !!retryOperation()">
+      <label class="fl"
+        >Дата визита
+        <input
+          class="sel"
+          type="date"
+          [ngModel]="date()"
+          (ngModelChange)="selectDate($event)"
+          [disabled]="busy() || !!retryOperation()"
+        />
       </label>
     </div>
 
-    <div class="filters">
-    <label class="fl">Конец периода включительно<input type="date" class="sel" [ngModel]="until()" (ngModelChange)="until.set($event);offset.set(0)"></label>
-    <label class="fl">ID места<input class="sel" [ngModel]="resource()" (ngModelChange)="resource.set($event);offset.set(0)"></label>
-    @if(!valid()){<p role="alert">Выберите от 1 до 31 дня.</p>}
-    @if(auth.can('orders')){<a routerLink="/admin/cashier" [queryParams]="{bath_id:bath(),department_id:departmentId(),date:date(),link:1}">Новый заказ по ссылке</a>}
+    <div class="cluster">
+      @if (auth.can('orders') && !moveId()) {
+        <button
+          type="button"
+          class="btn btn-primary"
+          [disabled]="busy() || !!retryOperation()"
+          (click)="bookingOpen.set(!bookingOpen())"
+        >
+          {{ bookingOpen() ? 'Свернуть форму' : 'Создать бронь' }}
+        </button>
+        <a
+          routerLink="/admin/cashier"
+          [queryParams]="{ bath_id: bath(), department_id: departmentId(), date: date(), link: 1 }"
+          >Новый заказ по ссылке</a
+        >
+      }
     </div>
-    @if(catalog.hasValue()&&!catalog.value().length){<p>Нет доступных бань. Обратитесь к владельцу.</p>}
-    @if (department() && date()&&valid()) {
+    <details (toggle)="more.set($any($event.target).open)" [open]="!!resource() || !!until()">
+      <summary>Период и место</summary>
+      <div class="filters">
+        <label class="fl"
+          >По дату включительно<input
+            type="date"
+            class="sel"
+            [ngModel]="until()"
+            (ngModelChange)="until.set($event); offset.set(0)"
+        /></label>
+        @if (places.hasValue() && places.value().resources.length) {
+          <label class="fl"
+            >Место<select
+              class="sel"
+              [ngModel]="resource()"
+              (ngModelChange)="resource.set($event); offset.set(0)"
+            >
+              <option value="">Все места</option>
+              @for (seat of places.value().resources; track seat.id) {
+                <option [value]="seat.id">{{ seat.label }}</option>
+              }
+            </select></label
+          >
+        } @else {
+          <label class="fl"
+            >Код места<input
+              class="sel"
+              [ngModel]="resource()"
+              (ngModelChange)="resource.set($event); offset.set(0)"
+          /></label>
+        }
+      </div>
+    </details>
+    @if (!valid()) {
+      <p role="alert">Выберите от 1 до 31 дня.</p>
+    }
+    @if (catalog.hasValue() && !catalog.value().length) {
+      <p>Нет доступных бань. Обратитесь к владельцу.</p>
+    }
+    @if (department() && date() && valid()) {
       <div class="grid">
         <section class="card admin">
           <div class="spread">
             <h2 class="ct">Занятость · {{ long(date()) }}</h2>
-            <button type="button" class="btn btn-ghost btn-sm" (click)="occupancy.reload()">Обновить</button>
+            <button type="button" class="btn btn-ghost btn-sm" (click)="occupancy.reload()">
+              Обновить
+            </button>
           </div>
           @if (occupancy.error(); as e) {
             <app-load-error [message]="err(e)" (retry)="occupancy.reload()" />
@@ -60,140 +149,380 @@
                 @for (row of occupancy.value().items; track row.id) {
                   <li>
                     <strong>{{ row.resource_label }} · {{ state(row) }}</strong>
-                    <span>{{ dateTime(row.starts_at) }} – {{ dateTime(row.visit_ends_at ?? row.ends_at) }}</span>
-                    @if(row.visit_ends_at&&row.visit_ends_at!==row.ends_at){<span>Уборка {{dateTime(row.visit_ends_at)}} — {{dateTime(row.ends_at)}}</span>}
-                    @if(auth.can('cashier')){<a routerLink="/admin/cashier" [queryParams]="{bath_id:bath(),department_id:departmentId(),date:date(),resource_id:row.resource_id}">В кассу</a>}
-                    @if(auth.can('blocks')){<a routerLink="/admin/blocks" [queryParams]="{bath_id:bath(),department_id:departmentId(),date:date(),resource_id:row.resource_id}">Блокировки</a>}
-                    @if (row.order_id&&auth.can('orders')) { <a [routerLink]="['/admin/orders', row.order_id]">Открыть бронь {{channels.hasValue()?channels.value()[row.order_id]:''}}</a> }
-                    @if (row.reason) { <span class="note">{{ row.reason }}</span> }
+                    <span
+                      >{{ dateTime(row.starts_at) }} –
+                      {{ dateTime(row.visit_ends_at ?? row.ends_at) }}</span
+                    >
+                    @if (row.visit_ends_at && row.visit_ends_at !== row.ends_at) {
+                      <span
+                        >Уборка {{ dateTime(row.visit_ends_at) }} —
+                        {{ dateTime(row.ends_at) }}</span
+                      >
+                    }
+                    @if (auth.can('cashier')) {
+                      <a
+                        routerLink="/admin/cashier"
+                        [queryParams]="{
+                          bath_id: bath(),
+                          department_id: departmentId(),
+                          date: date(),
+                          resource_id: row.resource_id,
+                        }"
+                        >В кассу</a
+                      >
+                    }
+                    @if (auth.can('blocks')) {
+                      <a
+                        routerLink="/admin/blocks"
+                        [queryParams]="{
+                          bath_id: bath(),
+                          department_id: departmentId(),
+                          date: date(),
+                          resource_id: row.resource_id,
+                        }"
+                        >Блокировки</a
+                      >
+                    }
+                    @if (row.order_id && auth.can('orders')) {
+                      <a [routerLink]="['/admin/orders', row.order_id]"
+                        >Открыть бронь
+                        {{ channels.hasValue() ? channels.value()[row.order_id] : '' }}</a
+                      >
+                    }
+                    @if (row.reason) {
+                      <span class="note">{{ row.reason }}</span>
+                    }
                   </li>
                 }
               </ul>
             }
             @if (occupancyPage() > 1 || occupancy.value().hasNext) {
               <nav class="cluster" aria-label="Страницы занятости">
-                <button class="btn btn-ghost btn-sm" type="button" [disabled]="occupancyPage() === 1" (click)="page(-1)">Назад</button>
+                <button
+                  class="btn btn-ghost btn-sm"
+                  type="button"
+                  [disabled]="occupancyPage() === 1"
+                  (click)="page(-1)"
+                >
+                  Назад
+                </button>
                 <span>Страница {{ occupancyPage() }}</span>
-                <button class="btn btn-ghost btn-sm" type="button" [disabled]="!occupancy.value().hasNext" (click)="page(1)">Далее</button>
+                <button
+                  class="btn btn-ghost btn-sm"
+                  type="button"
+                  [disabled]="!occupancy.value().hasNext"
+                  (click)="page(1)"
+                >
+                  Далее
+                </button>
               </nav>
             }
           }
         </section>
 
-        @if(auth.can('orders')){<form class="card admin" (ngSubmit)="submit()">
-          <h2 class="ct">{{ moveId() ? 'Новое время и места' : 'Ручная бронь' }}</h2>
-          <fieldset [disabled]="busy() || !!retryOperation() || moveNeedsRefresh() || move.isLoading()" class="booking-fields">
-            @if (department()?.mode === 'session') {
-              @if (sessions.error(); as e) {
-                <app-load-error [message]="err(e)" (retry)="sessions.reload()" />
-              } @else if (sessions.hasValue() && sessions.value().length) {
-                <label class="fl">Сеанс
-                  <select class="sel" name="session" [ngModel]="sessionId()" (ngModelChange)="setSession($event)">
-                    <option value="">Выберите сеанс</option>
-                    @for (s of sessions.value(); track s.id) {
-                      <option [value]="s.id">{{ s.start }}–{{ s.end }} · свободно {{ s.free }} @if(s.remainingGuests!=null){ · гостей до {{s.remainingGuests}} }</option>
+        @if (auth.can('orders') && (bookingOpen() || moveId() || retryOperation())) {
+          <form class="card admin" (ngSubmit)="submit()">
+            <h2 class="ct">{{ moveId() ? 'Новое время и места' : 'Ручная бронь' }}</h2>
+            <fieldset
+              [disabled]="busy() || !!retryOperation() || moveNeedsRefresh() || move.isLoading()"
+              class="booking-fields"
+            >
+              @if (department()?.mode === 'session') {
+                <h3 class="booking-step">1. Время и места</h3>
+                @if (sessions.error(); as e) {
+                  <app-load-error [message]="err(e)" (retry)="sessions.reload()" />
+                } @else if (sessions.hasValue() && sessions.value().length) {
+                  <label class="fl"
+                    >Сеанс
+                    <select
+                      class="sel"
+                      name="session"
+                      [ngModel]="sessionId()"
+                      (ngModelChange)="setSession($event)"
+                    >
+                      <option value="">Выберите сеанс</option>
+                      @for (s of sessions.value(); track s.id) {
+                        <option [value]="s.id">
+                          {{ s.start }}–{{ s.end }} · свободно {{ s.free }}
+                          @if (s.remainingGuests != null) {
+                            · гостей до {{ s.remainingGuests }}
+                          }
+                        </option>
+                      }
+                    </select>
+                  </label>
+                  @if (hall.error(); as e) {
+                    <app-load-error [message]="err(e)" (retry)="hall.reload()" />
+                  } @else if (hall.hasValue() && !hall.isLoading()) {
+                    @if (seatsRemoved().length) {
+                      <p class="note" role="status">
+                        Больше недоступны места {{ seatsRemoved().join(', ') }}.
+                      </p>
+                    }
+                    @if (guests(); as family) {
+                      <p class="note">
+                        Выберите свободные места для группы: {{ requiredSeats(family, rule()) }}.
+                      </p>
+                    }
+                    @if (hall.value().scheme.plan?.layout; as layout) {
+                      <seat-map
+                        [plan]="layout"
+                        [state]="hall.value().seats"
+                        [selected]="seats()"
+                        (choose)="toggleSeat($event)"
+                      />
+                    } @else {
+                      <div class="cluster" role="group" aria-label="Места">
+                        @for (zone of hall.value().scheme.zones; track zone.name) {
+                          @for (seat of zone.seats; track seat) {
+                            <button
+                              class="chip compact"
+                              type="button"
+                              [class.on]="seats().includes(seat)"
+                              [disabled]="hall.value().seats[seat] !== 'free'"
+                              [attr.aria-pressed]="seats().includes(seat)"
+                              [attr.aria-label]="'Место ' + seat"
+                              (click)="toggleSeat(seat)"
+                            >
+                              {{ seat }}
+                            </button>
+                          }
+                        }
+                      </div>
+                    }
+                  } @else if (hall.isLoading()) {
+                    <span class="note">Проверяем места…</span>
+                  }
+                } @else if (sessions.isLoading()) {
+                  <span class="note">Загружаем сеансы…</span>
+                } @else {
+                  <span class="note">На выбранную дату нет доступных для оформления сеансов.</span>
+                }
+              } @else {
+                <h3 class="booking-step">1. Время визита</h3>
+                <label class="fl"
+                  >Длительность
+                  <select
+                    class="sel"
+                    name="minutes"
+                    [disabled]="!!original()?.ticketToken"
+                    [ngModel]="sauna.hasValue() ? sauna.value().duration : minutes()"
+                    (ngModelChange)="minutes.set($event); saunaStart.set('')"
+                  >
+                    @for (length of saunaDurations(); track length) {
+                      <option [ngValue]="length">{{ duration(length) }}</option>
                     }
                   </select>
                 </label>
-                @if (hall.error(); as e) {
-                  <app-load-error [message]="err(e)" (retry)="hall.reload()" />
-                } @else if (hall.hasValue() && !hall.isLoading()) {
-                  @if (seatsRemoved().length) {
-                    <p class="note" role="status">Больше недоступны места {{ seatsRemoved().join(', ') }}.</p>
-                  }
-                  @if (hall.value().scheme.plan?.layout; as layout) {
-                    <seat-map [plan]="layout" [state]="hall.value().seats" [selected]="seats()" (choose)="toggleSeat($event)" />
-                  } @else {
-                  <div class="cluster" role="group" aria-label="Места">
-                    @for (zone of hall.value().scheme.zones; track zone.name) {
-                      @for (seat of zone.seats; track seat) {
-                        <button class="chip compact" type="button" [class.on]="seats().includes(seat)"
-                                [disabled]="hall.value().seats[seat] !== 'free'" [attr.aria-pressed]="seats().includes(seat)"
-                                [attr.aria-label]="'Место ' + seat" (click)="toggleSeat(seat)">{{ seat }}</button>
-                      }
+                @if (moveId()) {
+                  <p class="note">
+                    Текущая бронь учитывается при подборе. Выберите интервал, который сервер
+                    показывает свободным.
+                  </p>
+                }
+                @if (sauna.error(); as e) {
+                  <app-load-error [message]="err(e)" (retry)="sauna.reload()" />
+                } @else if (sauna.isLoading()) {
+                  <span class="note">Проверяем свободное время…</span>
+                } @else if (sauna.hasValue() && sauna.value().intervals.length) {
+                  <div class="cluster" role="group" aria-label="Время аренды">
+                    @for (s of sauna.value().intervals; track s.startsAt) {
+                      <button
+                        class="chip compact"
+                        type="button"
+                        [class.on]="saunaStart() === s.startsAt && s.free"
+                        [disabled]="!s.free"
+                        [attr.aria-pressed]="saunaStart() === s.startsAt && s.free"
+                        (click)="saunaStart.set(s.startsAt)"
+                      >
+                        {{ s.start }}–{{ s.end }}
+                      </button>
                     }
                   </div>
-                  }
-                } @else if (hall.isLoading()) { <span class="note">Проверяем места…</span> }
-              } @else if (sessions.isLoading()) {
-                <span class="note">Загружаем сеансы…</span>
-              } @else { <span class="note">На выбранную дату нет доступных для оформления сеансов.</span> }
-            } @else {
-              <label class="fl">Длительность
-                <select class="sel" name="minutes" [ngModel]="sauna.hasValue() ? sauna.value().duration : minutes()"
-                        (ngModelChange)="minutes.set($event); saunaStart.set('')">
-                  @for (length of saunaDurations(); track length) { <option [ngValue]="length">{{ duration(length) }}</option> }
-                </select>
-              </label>
+                } @else {
+                  <span class="note">На выбранную дату нет интервалов для оформления.</span>
+                }
+              }
+
               @if (moveId()) {
-                <p class="note">Текущая бронь учитывается при подборе. Выберите интервал, который сервер показывает свободным.</p>
-              }
-              @if (sauna.error(); as e) {
-                <app-load-error [message]="err(e)" (retry)="sauna.reload()" />
-              } @else if (sauna.isLoading()) {
-                <span class="note">Проверяем свободное время…</span>
-              } @else if (sauna.hasValue() && sauna.value().intervals.length) {
-                <div class="cluster" role="group" aria-label="Время аренды">
-                  @for (s of sauna.value().intervals; track s.startsAt) {
-                    <button class="chip compact" type="button" [class.on]="saunaStart() === s.startsAt && s.free" [disabled]="!s.free"
-                            [attr.aria-pressed]="saunaStart() === s.startsAt && s.free" (click)="saunaStart.set(s.startsAt)">{{ s.start }}–{{ s.end }}</button>
-                  }
-                </div>
-              } @else { <span class="note">На выбранную дату нет интервалов для оформления.</span> }
-            }
-
-            @if (moveId()) {
-              <label class="fl">Причина переноса<input class="sel" name="reason" maxlength="500" required [(ngModel)]="reason"></label>
-            } @else {
-              <label class="fl">Канал
-                <select class="sel" name="channel" [(ngModel)]="channel"><option value="phone">Телефон</option><option value="front_desk">Стойка</option></select>
-              </label>
-              <label class="fl">Имя гостя<input class="sel" name="buyerName" maxlength="100" required [(ngModel)]="name"></label>
-              <label class="fl">Телефон<input class="sel" type="tel" name="phone" maxlength="32" required [(ngModel)]="phone"></label>
-              <label class="fl">Взрослые<input class="sel" type="number" name="adults" min="1" max="100" [ngModel]="adults()" (ngModelChange)="adults.set($event); guardians.set(undefined)"></label>
-              <label class="fl">Возраст детей через запятую
-                <input class="sel" name="childAges" maxlength="300" placeholder="Например, 4, 9" [ngModel]="childAges()" (ngModelChange)="childAges.set($event); guardians.set(undefined)">
-              </label>
-              @if(department()?.mode==='session' && guests();as g){
-                <app-guardians [guests]="g" [labels]="quote.hasValue()?quote.value().resourceLabels:undefined" (changed)="guardians.set($event)"/>
-              }
-              @if (!guests()) { <span class="note" role="status">Укажите число взрослых и возраст детей от 0 до 17 лет.</span> }
-            }
-
-            @if(department()?.mode==='session'){
-              <p class="note">{{policyText(rule())}}</p>
-              @if(familyError()){<p role="status">{{familyError()}}</p>}
-            }
-            @if (moveId() && selection(); as next) {
-              <p>Новый визит: {{ long(next.date) }} · {{ next.start }}–{{ next.end }}.</p>
-            }
-            @if(moveId()){
-              @if(preview.error();as e){<app-load-error [message]="err(e)" (retry)="preview.reload();move.reload()"/>}
-              @if(preview.hasValue()){<p>Новая цена {{preview.value().proposed_quote.amount_kopecks|money}} · разница {{preview.value().price_difference_kopecks|money}}</p>
-              @if(!preview.value().manual_move_allowed){<p>Ручной перенос недоступен.</p>}}
-            } @else if (quote.isLoading()) { <span class="note" role="status">Рассчитываем стоимость…</span> }
-            @else if (quote.error(); as e) { <app-load-error [message]="err(e)" (retry)="quote.reload()" /> }
-            @else if (quote.hasValue()) {
-              <app-group-summary [groups]="quote.value().admission_groups" [labels]="quote.value().resourceLabels"/>
-              @if (previousAmount() !== undefined) {
-                <p role="status">Цена изменилась: было {{ previousAmount() | money }}, стало {{ quote.value().total | money }}. Подтвердите обновлённую сумму.</p>
+                <label class="fl"
+                  >Причина переноса<input
+                    class="sel"
+                    name="reason"
+                    maxlength="500"
+                    required
+                    [(ngModel)]="reason"
+                /></label>
               } @else {
-                <strong>Стоимость по тарифу · {{ quote.value().total | money }}</strong>
+                <h3 class="booking-step">2. Покупатель и гости</h3>
+                <label class="fl"
+                  >Канал
+                  <select class="sel" name="channel" [(ngModel)]="channel">
+                    <option value="phone">Телефон</option>
+                    <option value="front_desk">Стойка</option>
+                  </select>
+                </label>
+                <label class="fl"
+                  >Имя гостя<input
+                    class="sel"
+                    name="buyerName"
+                    maxlength="100"
+                    required
+                    [(ngModel)]="name"
+                /></label>
+                <label class="fl"
+                  >Телефон<input
+                    class="sel"
+                    type="tel"
+                    name="phone"
+                    maxlength="32"
+                    required
+                    [(ngModel)]="phone"
+                /></label>
+                <label class="fl"
+                  >Взрослые<input
+                    class="sel"
+                    type="number"
+                    name="adults"
+                    min="1"
+                    max="100"
+                    [ngModel]="adults()"
+                    (ngModelChange)="adults.set($event); guardians.set(undefined)"
+                /></label>
+                <label class="fl"
+                  >Возраст детей через запятую
+                  <input
+                    class="sel"
+                    name="childAges"
+                    maxlength="300"
+                    placeholder="Например, 4, 9"
+                    [ngModel]="childAges()"
+                    (ngModelChange)="childAges.set($event); guardians.set(undefined)"
+                  />
+                </label>
+                @if (department()?.mode === 'session' && guests(); as g) {
+                  <app-guardians
+                    [guests]="g"
+                    [labels]="quote.hasValue() ? quote.value().resourceLabels : undefined"
+                    (changed)="guardians.set($event)"
+                  />
+                }
+                @if (!guests()) {
+                  <span class="note" role="status"
+                    >Укажите число взрослых и возраст детей от 0 до 17 лет.</span
+                  >
+                }
               }
+
+              @if (department()?.mode === 'session') {
+                <p class="note">{{ policyText(rule()) }}</p>
+                @if (familyError()) {
+                  <p class="work-error" role="alert">{{ familyError() }}</p>
+                }
+              }
+              @if (moveId() && selection(); as next) {
+                <p>Новый визит: {{ long(next.date) }} · {{ next.start }}–{{ next.end }}.</p>
+              }
+              @if (department()?.mode === 'sauna') {
+                @if (!moveId()) {
+                  <p class="note">Оплата в кассе до конца сегодняшнего дня. Если до визита 7 дней или больше, бронь действует три дня, включая сегодня. Срок заканчивается не позднее начала визита. Время Екатеринбурга.</p>
+                } @else if (original()?.status === 'held') {
+                  <p class="note">Срок оплаты не продлевается. Оплатите до начала нового визита, если он наступит раньше.</p>
+                }
+              }
+              @if (moveId()) {
+                @if (preview.error(); as e) {
+                  <app-load-error [message]="err(e)" (retry)="preview.reload(); move.reload()" />
+                }
+                @if (preview.hasValue()) {
+                  <p>
+                    Новая цена {{ preview.value().proposed_quote.amount_kopecks | money }} · разница
+                    {{ preview.value().price_difference_kopecks | money }}
+                  </p>
+                  @if (!preview.value().manual_move_allowed) {
+                    <p role="alert">{{ preview.value().unavailable_reason || 'Перенос недоступен.' }}</p>
+                  } @else if (adjustment(); as adj) {
+                    <p role="status"><strong>{{ adj.action }} {{ adj.amount | money }} {{ adj.tender }}</strong></p>
+                    @if (adj.higher) {
+                      <p>Новые места займём на срок до 10 минут, максимум до начала любого из двух визитов. Покупатель сможет доплатить в кабинете или на странице заказа.</p>
+                    } @else if (adj.online) {
+                      <p>Возврат будет оформлен при переносе. Срок зачисления зависит от банка.</p>
+                    } @else if (moveShift.isLoading()) {
+                      <p>Проверяем смену…</p>
+                    } @else if (moveShift.error()) {
+                      <p role="alert">Проверьте, открыта ли ваша смена в этой бане.</p>
+                      <a routerLink="/admin/cashier" [queryParams]="{bath_id: adj.bath}" target="_blank" rel="noopener">Открыть кассу в новой вкладке</a>
+                      <button type="button" class="btn btn-ghost" (click)="moveShift.reload()">Проверить смену</button>
+                    }
+                  } @else if (original()?.ticketToken) {
+                    <p role="status">Стоимость не изменится. Повторная оплата не нужна.</p>
+                  }
+                }
+              } @else if (quote.isLoading()) {
+                <span class="note" role="status">Рассчитываем стоимость…</span>
+              } @else if (quote.error(); as e) {
+                <app-load-error [message]="err(e)" (retry)="quote.reload()" />
+              } @else if (quote.hasValue()) {
+                <app-group-summary
+                  [groups]="quote.value().admission_groups"
+                  [labels]="quote.value().resourceLabels"
+                />
+                @if (previousAmount() !== undefined) {
+                  <p role="status">
+                    Цена изменилась: было {{ previousAmount() | money }}, стало
+                    {{ quote.value().total | money }}. Подтвердите обновлённую сумму.
+                  </p>
+                } @else {
+                  <strong>Стоимость по тарифу · {{ quote.value().total | money }}</strong>
+                }
+              }
+              <button
+                class="btn btn-primary"
+                type="submit"
+                [disabled]="
+                  busy() ||
+                  !selection() ||
+                  (moveId()
+                    ? preview.isLoading() ||
+                      !preview.hasValue() ||
+                      !preview.value().manual_move_allowed ||
+                      (adjustment() && !adjustment()?.online && (!moveShift.hasValue() || moveShift.isLoading()))
+                    : quote.isLoading() || !quote.hasValue())
+                "
+              >
+                {{
+                  adjustment()?.higher ? 'Зарезервировать до доплаты' : adjustment() ? adjustment()!.action + ' и перенести' : previousAmount() !== undefined
+                    ? 'Подтвердить новую стоимость'
+                    : moveId()
+                      ? (original()?.ticketToken ? 'Перенести и перевыпустить билет' : 'Подтвердить перенос')
+                      : department()?.mode === 'sauna' ? 'Зарезервировать до оплаты' : 'Подтвердить бронь'
+                }}
+              </button>
+            </fieldset>
+            @if (error()) {
+              <p class="note" role="alert">{{ error() }}</p>
             }
-            <button class="btn btn-primary" type="submit" [disabled]="busy()||!selection()||(moveId()?preview.isLoading()||!preview.hasValue()||!preview.value().manual_move_allowed:quote.isLoading()||!quote.hasValue())">
-              {{ previousAmount() !== undefined ? 'Подтвердить новую стоимость' : moveId() ? 'Подтвердить перенос' : 'Подтвердить бронь' }}
-            </button>
-          </fieldset>
-          @if (error()) { <p class="note" role="alert">{{ error() }}</p> }
-          @if (moveNeedsRefresh()) {
-            <button type="button" class="btn btn-ghost" (click)="refreshMove()" [disabled]="move.isLoading()">Обновить исходную бронь</button>
-          }
-          @if (retryOperation()) {
-            <p class="note">Результат не получен. Повторите исходный запрос, чтобы проверить, сохранилась ли бронь.</p>
-            <button type="button" class="btn btn-ghost" (click)="retry()" [disabled]="busy()">Повторить запрос</button>
-          }
-        </form>}
+            @if (moveNeedsRefresh()) {
+              <button
+                type="button"
+                class="btn btn-ghost"
+                (click)="refreshMove()"
+                [disabled]="move.isLoading()"
+              >
+                Обновить исходную бронь
+              </button>
+            }
+            @if (retryOperation()) {
+              <p class="note">
+                Результат не получен. Повторите исходный запрос, чтобы проверить, сохранилась ли
+                бронь.
+              </p>
+              <button type="button" class="btn btn-ghost" (click)="retry()" [disabled]="busy()">
+                Повторить запрос
+              </button>
+            }
+          </form>
+        }
       </div>
     }
   }

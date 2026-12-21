@@ -44,4 +44,4 @@ export type {
 export type Provider = NonNullable<Api.Attempt['provider']>;
 export type PaymentPart = NonNullable<Api.Attempt['part']>;
 export type AgeConfig = Pick<Api.BookingConfig, keyof Api.AgePolicy | 'age_schedule'>;
-export type QuoteDetails = Pick<Api.Quote, 'deposit_kopecks' | 'admission_groups' | 'age_policy'>;
+export type QuoteDetails = Pick<Api.Quote, 'deposit_kopecks' | 'admission_groups' | 'age_policy' | 'benefits' | 'benefit_seats' | 'extra_from_age' | 'base_guests' | 'overtime_minutes' | 'overtime_kopecks'>;

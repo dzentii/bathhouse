@@ -60,6 +60,7 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 		ChildFrom        *int         `json:"child_from_age" validate:"omitempty,min=1,max=17"`
 		FullFrom         *int         `json:"full_from_age" validate:"omitempty,min=2,max=18"`
 		DepositPercent   *int         `json:"sauna_deposit_percent" validate:"omitempty,oneof=0 50"`
+		OnlineIDs        *[]string    `json:"online_resource_ids" validate:"omitempty,max=1000,unique,dive,required,max=100"`
 		CounterIDs       *[]string    `json:"counter_resource_ids" validate:"omitempty,max=1000,unique,dive,required,max=100"`
 		ReleaseBefore    *int         `json:"release_before_minutes" validate:"omitempty,min=0,max=1440"`
 		ExtraFromAge     *int         `json:"sauna_extra_from_age" validate:"omitempty,min=0,max=18"`
@@ -82,7 +83,7 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	if in.AgeSchedule == nil && in.MaxMinors == nil && in.ChildFrom == nil && in.FullFrom == nil && in.BaseGuests == nil && in.MaxGuests == nil && in.MinDuration == nil && in.DurationStep == nil && in.StartStep == nil && in.Buffer == nil && in.WebHoldMinutes == nil && in.CashHoldMinutes == nil && in.EntryLeadMinutes == nil && in.AdvanceDays == nil && in.MaxOrderSeats == nil && in.Minutes == nil && in.Rate == nil && in.CounterIDs == nil && in.ReleaseBefore == nil && in.ExtraFromAge == nil && in.DepositPercent == nil && !in.present() {
+	if in.AgeSchedule == nil && in.MaxMinors == nil && in.ChildFrom == nil && in.FullFrom == nil && in.BaseGuests == nil && in.MaxGuests == nil && in.MinDuration == nil && in.DurationStep == nil && in.StartStep == nil && in.Buffer == nil && in.WebHoldMinutes == nil && in.CashHoldMinutes == nil && in.EntryLeadMinutes == nil && in.AdvanceDays == nil && in.MaxOrderSeats == nil && in.Minutes == nil && in.Rate == nil && in.OnlineIDs == nil && in.CounterIDs == nil && in.ReleaseBefore == nil && in.ExtraFromAge == nil && in.DepositPercent == nil && !in.present() {
 		platform.Fail(w, platform.Bad("Не заданы изменения"))
 		return
 	}
@@ -149,17 +150,29 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		proposed.ExtraFromAge = in.ExtraFromAge
 	}
-	if in.CounterIDs != nil {
+	for _, group := range []struct {
+		ids    *[]string
+		target *[]string
+	}{
+		{in.CounterIDs, &proposed.CounterIDs}, {in.OnlineIDs, &proposed.OnlineIDs},
+	} {
+		if group.ids == nil {
+			continue
+		}
 		var count int
-		if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM resources WHERE department_id=$1 AND active AND id=ANY($2::text[])", d.ID, *in.CounterIDs).Scan(&count); err != nil {
+		if err = tx.QueryRow(r.Context(), "SELECT count(*) FROM resources WHERE department_id=$1 AND active AND id=ANY($2::text[])", d.ID, *group.ids).Scan(&count); err != nil {
 			platform.Fail(w, err)
 			return
 		}
-		if len(*in.CounterIDs) != count {
+		if len(*group.ids) != count {
 			platform.Fail(w, platform.Bad("Проверьте номера активных мест отделения"))
 			return
 		}
-		proposed.CounterIDs = *in.CounterIDs
+		*group.target = *group.ids
+	}
+	if hasOnlineSeat(proposed, proposed.CounterIDs) {
+		platform.Fail(w, platform.Bad("Одно место нельзя одновременно оставить для кассы и для онлайн-продаж"))
+		return
 	}
 	for _, field := range []struct {
 		value  *int
@@ -246,6 +259,6 @@ func (s *Service) patchPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func persistPolicy(ctx context.Context, tx pgx.Tx, proposed Department) error {
-	_, err := tx.Exec(ctx, "UPDATE departments SET base_guests=$2,max_guests=$3,min_duration_minutes=$4,duration_step_minutes=$5,start_step_minutes=$6,buffer_minutes=$7,online_sales_enabled=$8,sales_paused_until=$9,sales_pause_reason=$10,web_hold_minutes=$11,cash_hold_minutes=$12,entry_lead_minutes=$13,advance_days=$14,max_order_seats=$15,overtime_minutes=$16,overtime_kopecks=$17,counter_resource_ids=$18,release_before_minutes=$19,sauna_extra_from_age=$20,sauna_deposit_percent=$21,child_from_age=$22,full_from_age=$23,max_minors_per_adult=$24,age_schedule=$25,policy_version=policy_version+1 WHERE id=$1", proposed.ID, proposed.BaseGuests, proposed.MaxGuests, proposed.MinDurationMinutes, proposed.DurationStepMinutes, proposed.StartStepMinutes, proposed.BufferMinutes, proposed.OnlineSalesEnabled, proposed.SalesPausedUntil, proposed.SalesPauseReason, proposed.WebHoldMinutes, proposed.CashHoldMinutes, proposed.EntryLeadMinutes, proposed.AdvanceDays, proposed.MaxOrderSeats, proposed.Minutes, proposed.Rate, proposed.CounterIDs, proposed.ReleaseBefore, proposed.ExtraFromAge, proposed.DepositPercent, proposed.ChildFrom, proposed.FullFrom, proposed.MaxMinors, proposed.AgeSchedule)
+	_, err := tx.Exec(ctx, "UPDATE departments SET base_guests=$2,max_guests=$3,min_duration_minutes=$4,duration_step_minutes=$5,start_step_minutes=$6,buffer_minutes=$7,online_sales_enabled=$8,sales_paused_until=$9,sales_pause_reason=$10,web_hold_minutes=$11,cash_hold_minutes=$12,entry_lead_minutes=$13,advance_days=$14,max_order_seats=$15,overtime_minutes=$16,overtime_kopecks=$17,counter_resource_ids=$18,release_before_minutes=$19,sauna_extra_from_age=$20,sauna_deposit_percent=$21,child_from_age=$22,full_from_age=$23,max_minors_per_adult=$24,age_schedule=$25,online_resource_ids=$26,policy_version=policy_version+1 WHERE id=$1", proposed.ID, proposed.BaseGuests, proposed.MaxGuests, proposed.MinDurationMinutes, proposed.DurationStepMinutes, proposed.StartStepMinutes, proposed.BufferMinutes, proposed.OnlineSalesEnabled, proposed.SalesPausedUntil, proposed.SalesPauseReason, proposed.WebHoldMinutes, proposed.CashHoldMinutes, proposed.EntryLeadMinutes, proposed.AdvanceDays, proposed.MaxOrderSeats, proposed.Minutes, proposed.Rate, proposed.CounterIDs, proposed.ReleaseBefore, proposed.ExtraFromAge, proposed.DepositPercent, proposed.ChildFrom, proposed.FullFrom, proposed.MaxMinors, proposed.AgeSchedule, proposed.OnlineIDs)
 	return err
 }

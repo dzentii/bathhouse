@@ -209,6 +209,7 @@ describe('Cashier order actions', () => {
     expect(cash.shift).toEqual(corrected);
     expect(cash.journal).toContain('Карта');
     expect(support.preview?.method).toBe('card');
+    expect(support.note()).not.toContain('подтвердите возврат');
     expect(api.send).toHaveBeenLastCalledWith('orders/h/refund-preview', { version: 4 });
     expect(api.send).toHaveBeenCalledTimes(2);
   });

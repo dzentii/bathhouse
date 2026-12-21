@@ -63,7 +63,7 @@ func TestRefundRules(t *testing.T) {
 	for _, tc := range []struct {
 		lead     time.Duration
 		withheld int64
-	}{{12 * time.Hour, 0}, {12*time.Hour - time.Second, 1000}, {4 * time.Hour, 1000}, {4*time.Hour - time.Second, 2500}} {
+	}{{12 * time.Hour, 0}, {12*time.Hour - time.Second, 1000}, {6 * time.Hour, 1000}, {4 * time.Hour, 1000}, {4*time.Hour - time.Second, 2500}, {2 * time.Hour, 2500}} {
 		v, err := refundFor(o, nil, start.Add(-tc.lead))
 		require.NoError(t, err)
 		require.Equal(t, tc.withheld, v.Withheld)

@@ -225,3 +225,25 @@ func TestShiftCloseVersusSale(t *testing.T) {
 	require.NotNil(t, shift.Difference)
 	require.Zero(t, *shift.Difference)
 }
+
+func TestRegisterNumber(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	d := reviewDepartment(s, "session")
+	a, b := s.loginAtBath(int(d.BathID), "cashier"), s.loginAtBath(int(d.BathID), "cashier")
+	open := func(actor string, number, want int) shiftView {
+		var result shiftView
+		s.call("POST", shifts, actor, "", map[string]any{"bath_id": d.BathID, "opening_kopecks": 0, "register_number": number}, want, &result)
+		return result
+	}
+	closeShift := func(actor string, v shiftView) {
+		s.call("POST", shifts+"/"+v.ID+"/close", actor, "", map[string]any{"version": v.Version, "actual_kopecks": 0}, 200, nil)
+	}
+	open(a, 0, 400)
+	first := open(a, 1, 201)
+	open(b, 1, 409)
+	second := open(b, 2, 201)
+	closeShift(a, first)
+	closeShift(b, second)
+	closeShift(b, open(b, 1, 201))
+}

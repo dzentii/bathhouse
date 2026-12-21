@@ -58,6 +58,24 @@ describe('Employee access', () => {
     vi.restoreAllMocks();
     TestBed.inject(HttpTestingController).verify();
   });
+  it('returns to the filtered directory and discards an edit only with consent', async () => {
+    const { c, http } = await screen();
+    http.expectOne(shifts + 0).flush({ items: [] });
+    http.expectOne(holds + 0).flush({ items: [] });
+    c.search = ' TEST ';
+    c.roleFilter = 'cashier';
+    c.dirty = true;
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    c.closeEditor();
+    expect(c.form).toBeDefined();
+    c.closeEditor();
+    expect(c.form).toBeUndefined();
+    expect(c.listOpen).toBe(true);
+    expect(c.visibleEmployees).toEqual([employee]);
+    c.roleFilter = 'manager';
+    expect(c.visibleEmployees).toEqual([]);
+  });
+
   it('re-reads a conflicting reset and requires new confirmation with the latest version', async () => {
     const { c, http } = await screen();
     http.expectOne(shifts + 0).flush({ items: [] });

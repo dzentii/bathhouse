@@ -24,7 +24,15 @@
       <app-load-error [message]="msg(e)" (retry)="order.reload()" />
     }
   } @else if (order.hasValue() ? order.value() : undefined; as o) {
-    @if (balance(o)) {
+    @if (o.pendingMove; as m) {
+      <section class="card gap-12">
+        <h1 class="h2">Доплата за перенос</h1>
+        <strong>{{ dt(m.starts_at) }} · {{ m.labels.join(', ') }}</strong>
+        <p>Новая цена {{ o.quote.total + m.difference_kopecks | money }}. Уже оплачено {{ o.quote.total | money }}.</p>
+        <p>Подтвердите оплату до {{ dt(m.expires_at) }} по Екатеринбургу. Осталось <strong role="timer">{{ clock() }}</strong>.</p>
+        <p>После доплаты вы получите новый билет. Если не платить, прежний билет останется действительным.</p>
+      </section>
+    } @else if (balance(o)) {
       <section class="card gap-12">
         <h1 class="h2">Сауна забронирована</h1>
         <p>
@@ -48,7 +56,7 @@
     }
     <div class="split mt-24">
       <div class="main">
-        @if (!balance(o) && o.previousTotal != null) {
+        @if (!o.pendingMove && !balance(o) && o.previousTotal != null) {
           <section class="changed" role="alert">
             <strong class="title-17 changed-title">Сумма изменилась</strong>
             <span class="changed-text"
@@ -69,7 +77,7 @@
         }
 
         <section class="card gap-16">
-          <h2 class="h2-card">Состав заказа</h2>
+          <h2 class="h2-card">{{ o.pendingMove ? 'Действующий билет' : 'Состав заказа' }}</h2>
           <dl class="dl-grid">
             <div>
               <dt>Посещение</dt>
@@ -111,7 +119,7 @@
           }
         </section>
 
-        @if (!balance(o)) {
+        @if (!o.pendingMove && !balance(o)) {
           <section class="card gap-12">
             <div class="spread center">
               <div class="stack stack-xs">
@@ -155,10 +163,15 @@
             </div>
           </fieldset>
           @if (useDeposit()) {
-            <p>Остаток нужно оплатить до начала визита. Билет появится после доплаты.</p>
+            <p>Остаток {{ o.quote.total - (o.quote.deposit_kopecks || 0) | money }} нужно оплатить
+              до {{ long(o.selection.date) }} в {{ o.selection.start }} по Екатеринбургу.
+              Билет появится после доплаты.</p>
           }
         } @else {
-          <span class="text-2 text-sm">{{ balance(o) ? 'Остаток за сауну' : 'Полная стоимость заказа' }}</span>
+          <span class="text-2 text-sm">{{ o.pendingMove ? 'Доплата за перенос' : balance(o) ? 'Остаток за сауну' : 'Полная стоимость заказа' }}</span>
+        }
+        @if (!o.pendingMove) {
+          <purchase-rules [quote]="o.quote" [sauna]="o.selection.kind === 'sauna'" />
         }
         @if (!o.paymentProvider || o.paymentProvider === 'mock') {
           <fieldset class="seg" [disabled]="paying()">

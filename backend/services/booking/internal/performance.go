@@ -47,6 +47,7 @@ type sessionLine struct {
 	traffic
 }
 type closingLine struct {
+	Register   *int32    `json:"register_number,omitempty"`
 	Bath       int32     `json:"bath_id"`
 	Shift      string    `json:"shift_id"`
 	Closed     time.Time `json:"closed_at"`
@@ -123,7 +124,7 @@ func loadPerformance(ctx context.Context, tx pgx.Tx, from, to, now time.Time, f 
 			return nil, reportLimit()
 		}
 		for _, sh := range shifts {
-			v.Closings = append(v.Closings, closingLine{sh.Bath, sh.ID, *sh.Closed, sh.Expected, *sh.Actual, *sh.Difference})
+			v.Closings = append(v.Closings, closingLine{sh.Register, sh.Bath, sh.ID, *sh.Closed, sh.Expected, *sh.Actual, *sh.Difference})
 		}
 	}
 	rows, err := tx.Query(ctx, trafficSQL, args...)

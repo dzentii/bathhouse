@@ -1,3 +1,4 @@
+import { rememberDepartment } from '../admin-common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { rxResource } from '@angular/core/rxjs-interop';
@@ -32,7 +33,7 @@ export class AdminTariffsPage {
   readonly err = adminErrorHandler();
   readonly catalog = catalogResource();
 
-  readonly banyaId = signal('');
+  readonly banyaId = signal(sessionStorage.getItem('sb-staff:bath') || '');
   readonly departmentId = signal('');
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
@@ -47,6 +48,7 @@ export class AdminTariffsPage {
   readonly conditions = computed(() => [...new Set(((this.rules.hasValue() ? this.rules.value() : undefined) ?? []).map((r) => r.condition))]);
 
   constructor() {
+    rememberDepartment(this.banyaId, this.departmentId, this.departments);
     // По умолчанию — первая баня из каталога.
     effect(() => {
       const all = (this.catalog.hasValue() ? this.catalog.value() : undefined);
@@ -54,7 +56,7 @@ export class AdminTariffsPage {
     });
     effect(() => {
       const list = this.departments();
-      if (list.length && !list.some((d) => d.id === untracked(this.departmentId))) untracked(() => this.departmentId.set(list[0].id));
+      if (list.length && !list.some((d) => d.id === untracked(this.departmentId))) untracked(() => this.departmentId.set(list.find(d => d.id === sessionStorage.getItem('sb-staff:dep:' + this.banyaId()))?.id ?? list[0].id));
     });
     effect(() => {
       const c = this.conditions();

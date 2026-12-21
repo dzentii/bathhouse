@@ -1,7 +1,7 @@
 <div class="work">
   @if (admin && order.bookingSource === 'cashier') {
     @if (order.status === 'confirmed') {
-      <cash-visitor-code class="work" [bathId]="+order.banya.id" [orderId]="order.id" />
+      <details><summary>Привязать покупку к кабинету</summary><cash-visitor-code class="work" [bathId]="+order.banya.id" [orderId]="order.id" /></details>
     }
     <cash-operations class="work" [order]="order" [blocked]="busy() || !!pendingRefund" (reload)="cashChanged($event)" />
   }
@@ -23,8 +23,14 @@
       <button (click)="retryRefund()" [disabled]="busy()">Повторить запрос возврата</button>
     </section>
   } @else if (refundable) {
-    <section>
-      <h2>Тестовый возврат</h2>
+    <details>
+      <summary>{{ balance?.late_refund_enabled ? 'Рассмотреть возврат после начала сеанса' : 'Оформить тестовый возврат' }}</summary>
+      @if (balance?.late_refund_enabled) {
+        <p class="work-note">Сеанс уже начался. Для возврата неиспользованных мест нужны согласованное основание, заявление и чек.</p>
+      }
+      @if (order.pendingMove) {
+        <p class="work-note">Возврат отменит предложение переноса. Новые места освободятся.</p>
+      }
       @if (groups.length) {
         <p>Выберите неиспользованные группы. Все места одной группы возвращаются вместе.</p>
         @for (g of availableGroups; track g.guardian_seat) {
@@ -44,7 +50,7 @@
         <label
           ><input
             type="checkbox"
-            [disabled]="busy()"
+            [disabled]="busy() || !!order.enteredSeats?.length"
             [(ngModel)]="part"
             (ngModelChange)="preview = undefined; indices = []"
           />Выбрать места для частичного возврата</label
@@ -92,23 +98,31 @@
             </select></label
           >
           <label
-            >Комментарий {{ commentRequired ? '(обязателен)' : '' }}
+            >{{ p.manual_review ? 'Основание одобренного возврата' : 'Комментарий' }} {{ commentRequired ? '(обязателен)' : '' }}
             <textarea
-              maxlength="500"
+              [maxlength]="p.manual_review ? 300 : 500"
               [(ngModel)]="comment"
               [required]="commentRequired"
               [disabled]="busy()"
             ></textarea>
           </label>
         </div>
+        @if (p.manual_review) {
+          <p>{{ p.manual_review === 'other_day' ? 'Оплата была в другой день.' : 'Сеанс уже начался.' }}
+            Сверьте документы и укажите их номера без персональных данных и реквизитов карты.</p>
+          <div class="work-row">
+            <label>Номер заявления<input required maxlength="60" [disabled]="busy()" [(ngModel)]="statement" /></label>
+            <label>Номер чека<input required maxlength="60" [disabled]="busy()" [(ngModel)]="receipt" /></label>
+          </div>
+        }
         <button class="primary" [disabled]="busy() || cash()?.locked || !validReason" (click)="confirmRefund()">
           Подтвердить возврат
         </button>
       }
-    </section>
+    </details>
   }
-  <section>
-    <h2>Сверка оплаты</h2>
+  <details [open]="balance?.state === 'review' || !!balance?.balance_due_kopecks || unavailable">
+    <summary>Сверка оплаты</summary>
     @if (balance; as b) {
       <p>
         Цена {{ money(b.quoted_kopecks) }} · {{ states[b.state] }}
@@ -146,11 +160,13 @@
     }
     @for (a of attempts; track a.id) {
       <p>
-        {{ dt(a.created_at) }} · {{ a.id }} · {{ a.provider || 'mock' }} · {{ parts[a.part ?? 'full'] }} ·
+        {{ dt(a.created_at) }} · {{ parts[a.part ?? 'full'] }} ·
         {{ statuses[a.status] }} · {{ money(a.amount_kopecks) }}
       </p>
+      <details><summary>Данные платёжной системы</summary>{{a.provider || 'Тестовый провайдер'}} · {{a.id}}</details>
     }
     <button [disabled]="busy() || cash()?.locked" (click)="refresh()">Обновить сверку</button>
+  </details>
     @if (order.linkStatus; as status) {
       <p>Ссылка на оплату · {{ links[status] }}</p>
       @if (status === 'pending') {
@@ -172,8 +188,8 @@
         Завершить просроченный резерв
       </button>
     }
-  </section>
-  <section>
+  <details [open]="partial || !!replaces">
+    <summary>Комментарии и предыдущие события · {{notes.length}}</summary>
     @for (h of older; track h.id) {
       <p>{{ dt(h.at) }} · {{ h.actorName || h.actorId }} · {{ h.text }}</p>
     }
@@ -201,5 +217,5 @@
         <button (click)="replaces = undefined; text = ''">Отменить исправление</button>
       }
     </div>
-  </section>
+  </details>
 </div>

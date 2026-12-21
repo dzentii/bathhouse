@@ -155,7 +155,7 @@ func (s *Service) recoverOrder(w http.ResponseWriter, r *http.Request) {
 		}
 	case "retry_refund_check":
 		_, e = tx.Exec(ctx, `INSERT INTO refund_checks(order_id,expected,next_check) VALUES($1,$2,clock_timestamp())
- ON CONFLICT(order_id) DO UPDATE SET expected=excluded.expected,next_check=excluded.next_check`, o.ID, probe.refund)
+ ON CONFLICT(order_id) DO UPDATE SET expected=excluded.expected,next_check=excluded.next_check`, o.ID, probe.refund+probe.moveRefund)
 	case "expire_hold":
 		// Never synthesize a payment decision, resurrect a hold or remove confirmed capacity.
 		tag, err := tx.Exec(ctx, `UPDATE orders SET status='expired',version=version+1 WHERE id=$1 AND department_id=$2 AND version=$3 AND status='held' AND expires_at<=statement_timestamp()
@@ -206,8 +206,8 @@ func (s *Service) settlement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback(ctx)
-	e = tx.QueryRow(ctx, `SELECT version,amount_kopecks,status,booking_source,refunded_kopecks,quote,returned_seats,starts_at,statement_timestamp(),
- ARRAY(SELECT seat_index FROM ticket_visits WHERE order_id=o.id),deposit_paid_kopecks,balance_paid_at,coalesce((SELECT sum(amount) FROM closure_items WHERE order_id=o.id AND state='desk_due'),0),`+ledgerMatches+` FROM orders o WHERE id=$1`, id).Scan(&o.Version, &o.Amount, &o.Status, &o.BookingSource, &o.Refunded, &o.Quote, &o.Returned, &o.Selection.StartsAt, &o.ServerTime, &visited, &o.DepositPaid, &o.BalancePaidAt, &o.ClosureDue, &matches)
+	e = tx.QueryRow(ctx, `SELECT version,amount_kopecks,status,booking_source,refunded_kopecks,move_refund_kopecks,quote,returned_seats,starts_at,statement_timestamp(),
+ ARRAY(SELECT seat_index FROM ticket_visits WHERE order_id=o.id),deposit_paid_kopecks,balance_paid_at,coalesce((SELECT sum(amount) FROM closure_items WHERE order_id=o.id AND state='desk_due'),0),`+ledgerMatches+` FROM orders o WHERE id=$1`, id).Scan(&o.Version, &o.Amount, &o.Status, &o.BookingSource, &o.Refunded, &o.MoveRefund, &o.Quote, &o.Returned, &o.Selection.StartsAt, &o.ServerTime, &visited, &o.DepositPaid, &o.BalancePaidAt, &o.ClosureDue, &matches)
 	if e == pgx.ErrNoRows {
 		e = platform.Err(404, "not_found", "Заказ не найден")
 	}
@@ -244,9 +244,12 @@ func (s *Service) settlement(w http.ResponseWriter, r *http.Request) {
 			view["closure_due_kopecks"] = o.ClosureDue
 		}
 		view["refund_enabled"] = canRefundUnused(o, visited)
-		view["refunded_kopecks"] = o.Refunded
+		if reviewType(o) == "after_start" && refundableSelection(o, visited, true) {
+			view["late_refund_enabled"] = true
+		}
+		view["refunded_kopecks"] = o.Refunded + o.MoveRefund
 		view["net_kopecks"] = o.received() - o.Refunded
-		view["recorded_kopecks"] = o.received()
+		view["recorded_kopecks"] = o.received() + o.MoveRefund
 	case o.Status == "confirmed":
 		view["state"] = "manual_unrecorded"
 	default:

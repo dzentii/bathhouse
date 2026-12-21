@@ -45,6 +45,8 @@ export class Performance {
     balance: 'Доплата остатка',
     overtime: 'Доплата за время',
     refund: 'Возврат',
+    move_charge: 'Доплата при переносе',
+    move_refund: 'Возврат разницы при переносе',
   };
   private readonly baths = computed(() => new Map(this.departments().map((d) => [d.bath_id, d.bath_name])));
   private readonly units = computed(

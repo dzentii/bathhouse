@@ -11,7 +11,11 @@ export function intersection(b: Block, ids: string[], start: string, end: string
     ? { version: b.version, resource_ids, starts_at, ends_at }
     : undefined;
 }
-@Component({ imports: [...controls, SeatMap], templateUrl: './closures.html' })
+@Component({
+  imports: [...controls, SeatMap],
+  templateUrl: './closures.html',
+  styleUrl: './closures.scss',
+})
 export class Page extends Workspace {
   plan?: Layout;
   ids: string[] = [];
@@ -22,6 +26,7 @@ export class Page extends Workspace {
   off = 0;
   resource = this.params['resource_id'] || '';
   active = '';
+  listOpen = false;
   editing?: Block;
   start = '';
   end = '';
@@ -42,7 +47,12 @@ export class Page extends Workspace {
     return this.days > 0 && this.days <= 366 && this.ids.length > 0 && this.ids.length <= 500;
   }
   get window() {
-    return { department_id: this.dep, resource_ids: this.ids, starts_at: iso(this.from), ends_at: iso(this.until) };
+    return {
+      department_id: this.dep,
+      resource_ids: this.ids,
+      starts_at: iso(this.from),
+      ends_at: iso(this.until),
+    };
   }
   async read() {
     this.plan = undefined;
@@ -53,16 +63,24 @@ export class Page extends Workspace {
     this.blocks = [];
     this.off = 0;
     if (!this.dep || this.current?.mode === 'info') return;
-    this.plan = await this.api.get<{ published: Layout }>(this.base + '/layout').then((v) => v.published);
+    this.plan = await this.api
+      .get<{ published: Layout }>(this.base + '/layout')
+      .then((v) => v.published);
     this.rows = [...new Set(this.plan.resources.map((r) => r.row).filter(Boolean))];
-    if (this.resource && this.plan.resources.some((r) => r.id === this.resource)) this.ids = [this.resource];
+    if (this.resource && this.plan.resources.some((r) => r.id === this.resource))
+      this.ids = [this.resource];
     await this.fetch();
   }
   times() {
     this.run(async () => {
-      const { schedule } = await this.api.get<BookingConfig>('schedules/' + encodeURIComponent(this.dep));
+      const { schedule } = await this.api.get<BookingConfig>(
+        'schedules/' + encodeURIComponent(this.dep),
+      );
       const day = this.from.slice(0, 10);
-      this.intervals = schedule.exceptions[day] ?? schedule.week[new Date(day + 'T12:00Z').getUTCDay()] ?? [];
+      this.intervals =
+        schedule.exceptions[day] ?? schedule.week[new Date(day + 'T12:00Z').getUTCDay()] ?? [];
+      if (!this.intervals.length)
+        this.note.set('На выбранную дату нет сеансов. Время можно указать вручную.');
     });
   }
   selectTime(t: { start: string; end: string }) {
@@ -113,7 +131,10 @@ export class Page extends Workspace {
   }
   async inspect(offset = 0) {
     const sig = JSON.stringify(this.window);
-    const c = await this.api.send<BlockPreview>(path + '/preview', this.window, 'POST', { limit: 25, offset });
+    const c = await this.api.send<BlockPreview>(path + '/preview', this.window, 'POST', {
+      limit: 25,
+      offset,
+    });
     if (sig === JSON.stringify(this.window)) this.check = c;
   }
   preview(n: number) {
@@ -121,10 +142,18 @@ export class Page extends Workspace {
   }
   block() {
     if (!this.check?.can_block || !this.valid) return;
-    const body = { ...this.window, scheme_version: this.check.scheme_version, reason: this.reason.trim() };
+    const body = {
+      ...this.window,
+      scheme_version: this.check.scheme_version,
+      reason: this.reason.trim(),
+    };
     this.run(
       async () => {
         await this.api.send(path, body);
+        this.reason = '';
+        this.listOpen = true;
+        this.off = 0;
+        this.note.set('Блокировка создана.');
         this.invalidate();
         await this.fetch();
       },
@@ -136,6 +165,7 @@ export class Page extends Workspace {
     );
   }
   edit(b: Block) {
+    this.listOpen = true;
     this.editing = { ...b };
     this.dirty = true;
     this.start = local(b.starts_at);
@@ -156,6 +186,7 @@ export class Page extends Workspace {
         );
         this.editing = undefined;
         this.dirty = false;
+        this.note.set('Блокировка изменена.');
         this.invalidate();
         await this.fetch();
       },
@@ -187,6 +218,7 @@ export class Page extends Workspace {
     this.run(
       async () => {
         await this.api.send(path + '/' + b.id + '/release', p);
+        this.note.set('Блокировка снята для выбранных мест и времени.');
         this.invalidate();
         await this.fetch();
       },
@@ -198,6 +230,7 @@ export class Page extends Workspace {
       this.run(
         async () => {
           await this.api.send(path + '/' + b.id, undefined, 'DELETE', { version: b.version });
+          this.note.set('Блокировка полностью снята.');
           this.invalidate();
           await this.fetch();
         },
@@ -215,11 +248,22 @@ export class Page extends Workspace {
           from: body.starts_at,
           until: body.ends_at,
         });
-        const count = all.filter((b) => intersection(b, body.resource_ids, body.starts_at, body.ends_at)).length;
+        const count = all.filter((b) =>
+          intersection(b, body.resource_ids, body.starts_at, body.ends_at),
+        ).length;
         if (!count || count > 100) throw new Error('В области должно быть от 1 до 100 блокировок');
-        if (!confirm('Снять пересечение с ' + count + ' блокировками для ' + body.resource_ids.length + ' мест?'))
+        if (
+          !confirm(
+            'Снять пересечение с ' +
+              count +
+              ' блокировками для ' +
+              body.resource_ids.length +
+              ' мест?',
+          )
+        )
           return;
         await this.api.send(path + '/release', body);
+        this.note.set('Блокировки сняты в выбранной области.');
         this.invalidate();
         await this.fetch();
       },

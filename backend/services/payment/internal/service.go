@@ -27,6 +27,11 @@ type Service struct {
 	Redis    *redis.Client
 }
 type OrderContext struct {
+	Move *struct {
+		Amount  int64     `json:"difference_kopecks"`
+		Hash    string    `json:"price_hash"`
+		Expires time.Time `json:"expires_at"`
+	} `json:"pending_move"`
 	Deposit   int64           `json:"deposit_kopecks"`
 	Due       int64           `json:"balance_due_kopecks"`
 	StartsAt  time.Time       `json:"starts_at"`
@@ -114,7 +119,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		Amount    int64  `json:"amount_kopecks" validate:"required,gt=0"`
 		Currency  string `json:"currency" validate:"required,eq=RUB"`
 		PriceHash string `json:"price_hash" validate:"required,len=64"`
-		Part      string `json:"part,omitempty" validate:"omitempty,oneof=full deposit balance"`
+		Part      string `json:"part,omitempty" validate:"omitempty,oneof=full deposit balance move"`
 		Outcome   string `json:"outcome" validate:"omitempty,oneof=success declined"`
 	}
 	if e := platform.Decode(w, r, &in); e != nil {
@@ -147,12 +152,19 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
+	moveHash := ""
 	expected, active := o.Amount, o.Status == "held"
 	switch in.Part {
 	case "":
 		in.Part = "full"
 	case "deposit":
 		expected = o.Deposit
+	case "move":
+		active = o.Status == "confirmed" && o.Move != nil
+		if active {
+			expected, moveHash = o.Move.Amount, o.Move.Hash
+			o.PriceHash, o.ExpiresAt = moveHash, &o.Move.Expires
+		}
 	case "balance":
 		expected, active = o.Due, o.Status == "confirmed" && o.Due > 0
 		// Do not lock retries for the entire time until the visit.
@@ -212,13 +224,15 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, e := tx.Exec(r.Context(), `INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status,provider,bath_id,merchant,deadline,next_check,fiscal_items,part)
- SELECT $1,$2::uuid,$3,$4,$5,$6,$7,'pending',$9,$10,$11,$8::timestamptz,case when $9<>'mock' then now() end,$12,$13
+	result, e := tx.Exec(r.Context(), `INSERT INTO attempts(id,order_id,idempotency_hash,request_hash,amount_kopecks,currency,outcome,status,provider,bath_id,merchant,deadline,next_check,fiscal_items,part,move_hash)
+ SELECT $1,$2::uuid,$3,$4,$5,$6,$7,'pending',$9,$10,$11,$8::timestamptz,case when $9<>'mock' then now() end,$12,$13,$15
  WHERE clock_timestamp()<$8 AND NOT EXISTS(SELECT FROM attempts WHERE order_id=$2 AND status IN ('pending','accepted') AND (provider<>'mock' OR $9<>'mock' OR part<>'full' OR $13<>'full')
+ AND NOT ($13='move' AND status='accepted' AND provider=$9 AND merchant=$11 AND bath_id=$10 AND move_hash<>$15)
  AND NOT ($13='balance' AND part='deposit' AND status='accepted'))
  AND ($13<>'balance' OR EXISTS(SELECT FROM attempts WHERE order_id=$2 AND part='deposit' AND status='accepted'
  AND provider=$9 AND merchant=$11 AND bath_id=$10 AND refund_target=0 AND amount_kopecks=$14))
- ON CONFLICT(order_id,idempotency_hash) DO NOTHING`, id, o.ID, key, hash, in.Amount, in.Currency, outcome, o.ExpiresAt, mode, o.Bath, account.User, items, in.Part, o.Deposit)
+ AND ($13<>'move' OR EXISTS(SELECT FROM attempts WHERE order_id=$2 AND part IN ('full','balance') AND status='accepted' AND provider=$9 AND merchant=$11 AND bath_id=$10))
+ ON CONFLICT DO NOTHING`, id, o.ID, key, hash, in.Amount, in.Currency, outcome, o.ExpiresAt, mode, o.Bath, account.User, items, in.Part, o.Deposit, moveHash)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -227,7 +241,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request) {
 	var a Attempt
 	if result.RowsAffected() == 1 {
 		if !bank {
-			e = platform.Emit(r.Context(), tx, "payment.result", o.ID, platform.PaymentResult{Part: in.Part, PaymentID: id, OrderID: o.ID, Amount: in.Amount, Currency: in.Currency, Outcome: outcome})
+			e = platform.Emit(r.Context(), tx, "payment.result", o.ID, platform.PaymentResult{MoveHash: moveHash, Part: in.Part, PaymentID: id, OrderID: o.ID, Amount: in.Amount, Currency: in.Currency, Outcome: outcome})
 		}
 		if e == nil {
 			a, e = scan(tx.QueryRow(r.Context(), "SELECT "+columns+" FROM attempts WHERE id=$1", id))

@@ -56,6 +56,8 @@ func TestEmployeeBathAccess(t *testing.T) {
 	second := s.create(foreign).Order.ID
 	secondPath := orders + "/" + second
 	wide := login()
+	s.call("PATCH", "/api/v1/admin/departments/b1-male-general/layout/draft", wide, "", map[string]any{}, 403, nil)
+	s.call("POST", "/api/v1/admin/departments/b1-male-general/resources", wide, "", map[string]any{}, 403, nil)
 	const archive = "/api/v1/admin/reports/snapshots"
 	archiveKey := uuid.NewString()
 	dates := map[string]string{"from": "2026-12-01", "to": "2026-12-02"}

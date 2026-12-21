@@ -26,9 +26,10 @@ func (g geometry) valid() bool {
 }
 
 type seatPlacement struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-	Row   string `json:"row"`
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Row     string `json:"row"`
+	Comment string `json:"comment,omitempty"`
 	geometry
 }
 type layoutElement struct {
@@ -68,13 +69,13 @@ func loadLayout(ctx context.Context, tx pgx.Tx, d Department, admin bool) (layou
 	if err != nil && err != pgx.ErrNoRows {
 		return plan, nil, err
 	}
-	rows, err := tx.Query(ctx, "SELECT id,label,row_label,x,y,width,height,rotation FROM resources WHERE department_id=$1 AND active ORDER BY length(label),label", d.ID)
+	rows, err := tx.Query(ctx, "SELECT id,label,row_label,x,y,width,height,rotation,CASE WHEN $2 THEN seat_comment ELSE '' END FROM resources WHERE department_id=$1 AND active ORDER BY length(label),label", d.ID, admin)
 	if err != nil {
 		return plan, nil, err
 	}
 	plan.Resources, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (seatPlacement, error) {
 		var a seatPlacement
-		err := row.Scan(&a.ID, &a.Label, &a.Row, &a.X, &a.Y, &a.Width, &a.Height, &a.Rotation)
+		err := row.Scan(&a.ID, &a.Label, &a.Row, &a.X, &a.Y, &a.Width, &a.Height, &a.Rotation, &a.Comment)
 		return a, err
 	})
 	return plan, draft, err
@@ -124,7 +125,7 @@ func (plan *layout) apply(in layoutPatch, mode string, published []seatPlacement
 				return platform.Bad("Некорректный объект схемы или повтор ID")
 			}
 			switch e.Kind {
-			case "wall", "window", "door", "washing_entrance", "entrance", "exit", "plunge_pool", "pool", "shower", "bench", "column", "stairs", "label", "other":
+			case "wall", "window", "door", "washing_entrance", "entrance", "exit", "plunge_pool", "pool", "shower", "bench", "column", "stairs", "label", "other", "emergency_exit", "passage", "steam_room", "restroom", "changing_room", "mirror", "furniture", "locker", "hanger", "technical", "rectangle":
 			default:
 				return platform.Bad("Неизвестный тип объекта схемы")
 			}
@@ -157,6 +158,10 @@ func (plan *layout) apply(in layoutPatch, mode string, published []seatPlacement
 	seen := map[string]bool{}
 	for _, a := range in.Resources {
 		a.Row = strings.TrimSpace(a.Row)
+		a.Comment = strings.TrimSpace(a.Comment)
+		if !platform.SafeText(a.Comment, 0, 200, false) {
+			return platform.Bad("Комментарий к месту должен быть в одну строку до 200 символов")
+		}
 		if !a.valid() || !platform.SafeText(a.Row, 0, 32, false) {
 			return platform.Bad("Некорректное положение места или ряд")
 		}
@@ -287,7 +292,7 @@ func (s *Service) changeLayout(w http.ResponseWriter, r *http.Request, action st
 				platform.Fail(w, err)
 				return
 			}
-			in = templatePatch(published, source)
+			in = templatePatch(published, source, sourceID != d.ID)
 		}
 		next := layoutDraft{Plan: published}
 		if draft != nil {
@@ -364,21 +369,22 @@ func commitLayout(ctx context.Context, tx pgx.Tx, d Department, current, next la
 	}
 	var conflict bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM allocations WHERE resource_id=ANY($1) AND active AND upper(span)>clock_timestamp())
+ OR EXISTS(SELECT 1 FROM cashier_picks WHERE department_id=$2 AND resource_ids && $1 AND expires_at>clock_timestamp())
  OR EXISTS(SELECT 1 FROM resource_blocks WHERE department_id=$2 AND active AND resource_ids && $1 AND ends_at>clock_timestamp())`, changed, d.ID).Scan(&conflict)
 	if err != nil {
 		return err
 	}
 	if conflict {
-		return platform.Conflict("existing_order_conflict", "Изменяемые места заняты или заблокированы")
+		return platform.Conflict("existing_order_conflict", "Изменяемые места заняты, удерживаются или заблокированы")
 	}
 	for _, a := range next.Resources {
 		if old[a.ID] == a {
 			continue
 		}
 		if _, exists := old[a.ID]; exists {
-			_, err = tx.Exec(ctx, `UPDATE resources SET x=$3,y=$4,width=$5,height=$6,rotation=$7,row_label=$8,version=version+1 WHERE id=$1 AND department_id=$2`, a.ID, d.ID, a.X, a.Y, a.Width, a.Height, a.Rotation, a.Row)
+			_, err = tx.Exec(ctx, `UPDATE resources SET x=$3,y=$4,width=$5,height=$6,rotation=$7,row_label=$8,seat_comment=$9,version=version+1 WHERE id=$1 AND department_id=$2`, a.ID, d.ID, a.X, a.Y, a.Width, a.Height, a.Rotation, a.Row, a.Comment)
 		} else {
-			tag, e := tx.Exec(ctx, `INSERT INTO resources(id,department_id,x,y,width,height,rotation,row_label,label) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`, a.ID, d.ID, a.X, a.Y, a.Width, a.Height, a.Rotation, a.Row, a.Label)
+			tag, e := tx.Exec(ctx, `INSERT INTO resources(id,department_id,x,y,width,height,rotation,row_label,label,seat_comment) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`, a.ID, d.ID, a.X, a.Y, a.Width, a.Height, a.Rotation, a.Row, a.Label, a.Comment)
 			if e != nil {
 				return e
 			}

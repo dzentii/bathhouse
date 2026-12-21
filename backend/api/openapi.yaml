@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Сандуновские бани — backend MVP
-  version: 1.33.0
+  version: 1.34.0
   description: 'Для административных операций x-staff-roles перечисляет допустимые роли до проверки области бань и принадлежности объекта. Пустой список у входа означает публичную операцию. Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
     суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, controller — контролёр, accountant — бухгалтер),
     история, предпросмотры, PDF. Владелец управляет доступом администратора по баням через bath_ids. Списки фильтруются до пагинации, прямые обращения к чужим объектам возвращают 404. Создание новой бани и общий журнал требуют доступа ко всем баням.
@@ -162,8 +162,7 @@ paths:
       operationId: post__api_v1_visitor_register
       tags:
       - Личный кабинет
-      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
-        и код нового телефона.
+      description: Подтвердите телефон кодом регистрации и задайте пароль. Резервный ключ не выдаётся.
       security: []
       requestBody:
         required: true
@@ -220,8 +219,7 @@ paths:
       operationId: post__api_v1_visitor_login
       tags:
       - Личный кабинет
-      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
-        и код нового телефона.
+      description: Вход по телефону и паролю без кода. Для совместимости вместо телефона допускается ранее подтверждённый proof входа.
       security: []
       requestBody:
         required: true
@@ -231,9 +229,15 @@ paths:
               type: object
               additionalProperties: false
               required:
-              - proof
               - password
+              oneOf:
+              - required: [phone]
+              - required: [proof]
               properties:
+                phone:
+                  type: string
+                  example: '+79990000000'
+                  description: Для России принимаются +7 и 8 с десятью цифрами.
                 proof:
                   type: string
                   pattern: ^[a-f0-9]{64}$
@@ -278,8 +282,7 @@ paths:
       operationId: post__api_v1_visitor_reset
       tags:
       - Личный кабинет
-      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
-        и код нового телефона.
+      description: Подтвердите текущий номер одноразовым кодом с целью reset. Передайте полученный proof и новый пароль с любого устройства. Успех отзывает прежние сеансы.
       security: []
       requestBody:
         required: true
@@ -291,7 +294,6 @@ paths:
               required:
               - proof
               - password
-              - recovery_key
               properties:
                 proof:
                   type: string
@@ -302,9 +304,6 @@ paths:
                   minLength: 12
                   maxLength: 72
                   description: 12–72 байта UTF-8
-                recovery_key:
-                  type: string
-                  pattern: ^[a-f0-9]{64}$
       parameters:
       - in: header
         name: X-Idempotency-Key
@@ -340,8 +339,7 @@ paths:
       operationId: post__api_v1_visitor_restore
       tags:
       - Личный кабинет
-      description: При регистрации и сбросе сохраните новый recovery_key вне браузера. Для restore нужны действующий пароль, одобрение владельца
-        и код нового телефона.
+      description: При утрате номера нужны пароль, одобрение директора и код нового телефона.
       security: []
       requestBody:
         required: true
@@ -2500,7 +2498,9 @@ paths:
         full оплачивает весь заказ. deposit доступен до expires_at на сумму quote.deposit_kopecks.
         После accepted для deposit заказ confirmed сохраняет сауну без билета. До начала визита оплатите
         balance на сумму balance_due_kopecks через тот же терминал. Ссылка для доплаты действует до 10 минут. Результат должен поступить до starts_at.
-        После declined повторите с новым ключом в пределах срока платежа. Для mock обязателен outcome. Для банковского режима исключите outcome.
+        Для переноса move передайте difference_kopecks как amount_kopecks и price_hash из pending_move.
+        При отказе или истечении expires_at предложения сохраняется исходный билет. Для повтора нужен новый резерв.
+        Для остальных платежей после declined повторите с новым ключом в пределах срока платежа. Для mock обязателен outcome. Для банковского режима исключите outcome.
         Опрашивайте GET попытки для получения payment_url и итогового статуса. Возврат на сайт не подтверждает оплату.
       responses:
         '202':
@@ -3258,7 +3258,7 @@ paths:
       summary: Создать подтверждённую ручную бронь
       operationId: create_staff_booking
       tags: [Администрирование]
-      description: Подтверждение сотрудником резервирует посещение. Операция не проводит оплату и не выпускает билет.
+      description: Ручная бронь сауны действует до конца дня оформления, при визите через 7 календарных дней или позже — до конца третьего дня включая день оформления (Екатеринбург), максимум до начала визита. Операция не проводит оплату и не выпускает билет.
       security:
       - adminBearer: []
       - adminCookie: []
@@ -3299,10 +3299,10 @@ paths:
   /api/v1/admin/orders/{orderID}/reschedule:
     post:
       x-staff-roles: [owner, admin]
-      summary: Перенести ручную бронь внутри отделения
+      summary: Перенести ручную бронь или оплаченный билет внутри отделения
       operationId: reschedule_staff_booking
       tags: [Администрирование]
-      description: Подтверждение сотрудником резервирует посещение. Операция не проводит оплату и не выпускает билет.
+      description: Для оплаченного билета сохраняются длительность, состав группы, тип сеанса. При повышении цены веб-заказа новый вариант резервируется до 10 минут в ожидании доплаты move с price_hash из pending_move. До подтверждения действует прежний билет. При изменении цены веб-заказа передайте settlement с test_tender=web без смены. Возврат разницы направляется на исходные платежи асинхронно. Для кассового билета разница проводится через settlement тем же способом оплаты в открытой смене сотрудника. При успехе выдаётся новый билет, старые коды и гостевые пропуска теряют силу.
       security:
       - adminBearer: []
       - adminCookie: []
@@ -3344,7 +3344,7 @@ paths:
       summary: Отменить ручную бронь до начала визита
       operationId: cancel_staff_booking
       tags: [Администрирование]
-      description: Подтверждение сотрудником резервирует посещение. Операция не проводит оплату и не выпускает билет.
+      description: Ручная бронь сауны действует до конца дня оформления, при визите через 7 календарных дней или позже — до конца третьего дня включая день оформления (Екатеринбург), максимум до начала визита. Операция не проводит оплату и не выпускает билет.
       security:
       - adminBearer: []
       - adminCookie: []
@@ -6584,7 +6584,7 @@ paths:
           maximum: 10000
           default: 0
     post:
-      x-staff-roles: [owner, admin, manager]
+      x-staff-roles: [owner, manager]
       summary: Добавить ресурс
       operationId: post__api_v1_admin_departments_departmentID_resources
       tags:
@@ -6687,7 +6687,7 @@ paths:
               $ref: '#/components/schemas/ResourceCreate'
   /api/v1/admin/departments/{departmentID}/resources/{resourceID}:
     patch:
-      x-staff-roles: [owner, admin, manager]
+      x-staff-roles: [owner, manager]
       summary: Изменить или архивировать ресурс
       operationId: patch__api_v1_admin_departments_departmentID_resources_resourceID
       tags:
@@ -8571,6 +8571,7 @@ paths:
       description: >-
         CSV UTF-8 с BOM, разделитель точка с запятой. Период до 14 календарных дней Екатеринбурга включительно.
         Каждая строка относится к дате проведения операции. Целые копейки RUB. Итог равен приходу за вычетом возврата.
+        Последний столбец «Ключ строки» объединяет вид, идентификатор операции и номер места. Стабилен при повторной выгрузке.
         До 50000 строк, при 413 сузить фильтр.
       security: [{adminBearer: []}, {adminCookie: []}]
       parameters:
@@ -8667,6 +8668,46 @@ paths:
               schema: {$ref: '#/components/schemas/Settlement'}
         default:
           description: Ошибка ввода, доступа, версии, занятости или сервиса
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/cashier/picks:
+    post:
+      x-staff-roles: [owner, admin, cashier]
+      operationId: selectCashSeats
+      summary: Временно удержать выбранные места до оформления заказа
+      description: Для изменения передайте previous_id. Срок не продлевается. Пустой список снимает выбор. Для оформления передайте полученный id как pick_id в кассовое удержание или ссылку на оплату.
+      tags: [Администрирование]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      parameters:
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [department_id, resource_ids]
+              properties:
+                department_id: {type: string, maxLength: 80}
+                previous_id: {type: string, format: uuid}
+                starts_at: {type: string, format: date-time}
+                ends_at: {type: string, format: date-time}
+                resource_ids: {type: array, maxItems: 100, uniqueItems: true, items: {type: string, maxLength: 100}}
+      responses:
+        '200':
+          description: Временный резерв или подтверждение снятия
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - {$ref: '#/components/schemas/CashPick'}
+                - {type: object, required: [released], properties: {released: {type: boolean}}}
+        default:
+          description: Ошибка выбора или доступа
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -8783,7 +8824,7 @@ paths:
       - adminBearer: []
       - adminCookie: []
       description: >-
-        Для admin и owner до начала. Без seat_indices выбираются все оставшиеся места.
+        Без seat_indices выбираются все оставшиеся места. Для неиспользованных мест после начала сеанса нужен manual_review=after_start. При наличии manual_review в результате передайте это значение, statement_ref, receipt_ref, reason и основание в comment до 300 символов при оформлении.
       parameters:
       - {name: orderID, in: path, required: true, schema: {type: string, format: uuid}}
       - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string, format: uuid}}
@@ -8825,6 +8866,7 @@ paths:
                 additionalProperties: false
                 properties:
                   version: {type: integer, minimum: 1}
+                  expires_at: {type: string, format: date-time}
                   quote: {$ref: '#/components/schemas/Quote'}
         default:
           description: Бронь недоступна
@@ -9611,7 +9653,7 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/departments/{departmentID}/layout/draft:
     patch:
-      x-staff-roles: [owner, admin, manager]
+      x-staff-roles: [owner, manager]
       operationId: patch__api_v1_admin_departments_departmentID_layout_draft
       summary: Изменить черновик схемы
       tags: [Администрирование]
@@ -9641,7 +9683,7 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/departments/{departmentID}/layout/publish:
     post:
-      x-staff-roles: [owner, admin, manager]
+      x-staff-roles: [owner, manager]
       operationId: post__api_v1_admin_departments_departmentID_layout_publish
       summary: Опубликовать черновик целиком
       tags: [Администрирование]
@@ -9671,7 +9713,7 @@ paths:
               schema: {$ref: '#/components/schemas/Error'}
   /api/v1/admin/departments/{departmentID}/layout/discard:
     post:
-      x-staff-roles: [owner, admin, manager]
+      x-staff-roles: [owner, manager]
       operationId: post__api_v1_admin_departments_departmentID_layout_discard
       summary: Удалить черновик без изменения опубликованной схемы
       tags: [Администрирование]
@@ -10317,9 +10359,6 @@ components:
         token:
           type: string
           pattern: ^v1\.[a-f0-9]{64}$
-        recovery_key:
-          type: string
-          pattern: ^[a-f0-9]{64}$
     VisitorOK:
       type: object
       additionalProperties: false
@@ -10423,6 +10462,12 @@ components:
                 - balance
                 - overtime
                 - refund
+                - move_charge
+                - move_refund
+              withheld_kopecks: {type: integer, minimum: 0}
+              move_due_kopecks: {type: integer, minimum: 1}
+              balance_due_kopecks: {type: integer, minimum: 1}
+              deposit_paid_kopecks: {type: integer, minimum: 1}
               amount_kopecks:
                 type: integer
               seat_index:
@@ -10441,6 +10486,7 @@ components:
                   - release
                   - pay
                   - pay_balance
+                  - pay_move
                   - request_cancellation
                   - ticket
                   - share_pass
@@ -10677,9 +10723,25 @@ components:
       - exceptions
       - calendar
       additionalProperties: false
+    Benefit:
+      type: object
+      additionalProperties: false
+      required: [name, document, price_kopecks]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 60}
+        document: {type: string, minLength: 1, maxLength: 120}
+        price_kopecks: {type: integer, minimum: 1, maximum: 99999999}
+    BenefitSeat:
+      type: object
+      additionalProperties: false
+      required: [seat_index, name]
+      properties:
+        seat_index: {type: integer, minimum: 1, maximum: 100}
+        name: {type: string, minLength: 1, maxLength: 60}
     Tariff:
       type: object
       properties:
+        benefits: {type: array, maxItems: 12, items: {$ref: '#/components/schemas/Benefit'}}
         id:
           type: string
         valid_from:
@@ -10760,6 +10822,12 @@ components:
       properties:
         layout_publish_at: {type: string, format: date-time}
         sauna_deposit_percent: {type: integer, enum: [0, 50], description: Для веб-заказа сауны разрешает предоплату 50%. По умолчанию 0.}
+        online_resource_ids:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          description: Активные места только для самостоятельного заказа на сайте. Не могут входить в кассовый резерв.
+          items: {type: string, minLength: 1, maxLength: 100}
         counter_resource_ids:
           type: array
           maxItems: 1000
@@ -10919,6 +10987,11 @@ components:
     Quote:
       type: object
       properties:
+        benefits: {type: array, items: {$ref: '#/components/schemas/Benefit'}}
+        benefit_seats: {type: array, items: {$ref: '#/components/schemas/BenefitSeat'}}
+        age_checks: {type: integer, minimum: 1, description: Число детей с проверкой возраста при входе в сауну.}
+        extra_from_age: {type: integer, minimum: 0}
+        base_guests: {type: integer, minimum: 0}
         admission_groups:
           type: array
           items: {$ref: '#/components/schemas/AdmissionGroup'}
@@ -11001,6 +11074,7 @@ components:
       additionalProperties: false
       required: [selection, buyer, expected_amount_kopecks]
       properties:
+        pick_id: {type: string, format: uuid}
         selection: {$ref: '#/components/schemas/Selection'}
         buyer: {$ref: '#/components/schemas/Buyer'}
         expected_amount_kopecks: {type: integer, minimum: 1}
@@ -11646,6 +11720,7 @@ components:
         bath_id:
           type: integer
           minimum: 1
+        register_number: {type: integer, minimum: 1, maximum: 9999, description: Номер кассы внутри бани. Указывается при открытии смены.}
         opening_kopecks:
           type: integer
           minimum: 0
@@ -11704,6 +11779,7 @@ components:
         opened_at:
           type: string
           format: date-time
+        register_number: {type: integer, minimum: 1, maximum: 9999, description: Номер кассы внутри бани. Указывается при открытии смены.}
         opening_kopecks:
           type: integer
           minimum: 0
@@ -11759,7 +11835,7 @@ components:
       - test_tender
       - amount_kopecks
       properties:
-        kind: {type: string, enum: [ticket, overtime, refund]}
+        kind: {type: string, enum: [ticket, overtime, refund, move_charge, move_refund]}
         seat_index: {type: integer, minimum: 0, maximum: 100}
         order_id:
           type: string
@@ -11845,8 +11921,9 @@ components:
         child_from_age: {type: integer, minimum: 1, maximum: 17, description: С этого возраста применяется детский тариф. По умолчанию 3. Должно быть меньше full_from_age.}
         full_from_age: {type: integer, minimum: 2, maximum: 18, description: Полный тариф и отдельное место для сеансов с указанного возраста. По умолчанию 8.}
         child_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: Детский тариф. До child_from_age бесплатно. Нужен взрослый. Отсутствие означает единый тариф.}
+        child_overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: При наличии обе доплаты начисляются за каждого гостя своей категории. Требует детского тарифа. Без поля действует общая доплата за группу.}
         overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
-        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал для группы или каждого гостя полного тарифа при заданной детской доплате.}
         version:
           type: integer
           minimum: 0
@@ -11872,8 +11949,9 @@ components:
         child_from_age: {type: integer, minimum: 1, maximum: 17, description: С этого возраста применяется детский тариф. По умолчанию 3. Должно быть меньше full_from_age.}
         full_from_age: {type: integer, minimum: 2, maximum: 18, description: Полный тариф и отдельное место для сеансов с указанного возраста. По умолчанию 8.}
         child_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: Детский тариф. До child_from_age бесплатно. Нужен взрослый. Отсутствие означает единый тариф.}
+        child_overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: При наличии обе доплаты начисляются за каждого гостя своей категории. Требует детского тарифа. Без поля действует общая доплата за группу.}
         overtime_minutes: {type: integer, minimum: 1, maximum: 1440, description: Длина оплачиваемого интервала. Изначально 30 минут.}
-        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал на один проход. Ноль или отсутствие в ответе отключает доплаты.}
+        overtime_kopecks: {type: integer, minimum: 0, maximum: 100000000, description: За каждый начатый интервал для группы или каждого гостя полного тарифа при заданной детской доплате.}
         version:
           type: integer
           minimum: 0
@@ -11997,6 +12075,7 @@ components:
       - action
       - bath_id
       properties:
+        age_checked: {type: boolean, description: Проверка документов для детей при льготном расчёте сауны.}
         department_id: {type: string, minLength: 1, maxLength: 80}
         code:
           type: string
@@ -12159,6 +12238,7 @@ components:
         test_mode:
           type: boolean
           const: true
+        late_refund_enabled: {type: boolean, description: Только ручная проверка неиспользованных мест после начала сеанса.}
         refund_enabled:
           type: boolean
           description: Есть допустимый возврат за неиспользованные места. Перед оформлением выполните refund-preview.
@@ -12213,7 +12293,8 @@ components:
         current_amount_kopecks: {type: integer}
         proposed_quote: {$ref: '#/components/schemas/Quote'}
         price_difference_kopecks: {type: integer}
-        manual_move_allowed: {type: boolean}
+        manual_move_allowed: {type: boolean, description: Сотрудник может подтвердить предложенный перенос.}
+        unavailable_reason: {type: string}
     CashierList:
       type: object
       required: [items, limit, offset]
@@ -12222,11 +12303,21 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/Order'}}
         limit: {type: integer}
         offset: {type: integer}
+    CashPick:
+      type: object
+      required: [id, server_time, expires_at]
+      properties:
+        id: {type: string, format: uuid}
+        server_time: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
     CashierInput:
       type: object
       additionalProperties: false
       required: [selection, buyer, expected_amount_kopecks]
       properties:
+        benefit_seats: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/BenefitSeat'}, description: Номера мест взрослых в порядке ресурсов расчёта от единицы. Только для кассового удержания.}
+        benefit_quote_hash: {type: string, maxLength: 128, description: При выборе льгот обязателен price_hash исходного расчёта без льгот.}
+        pick_id: {type: string, format: uuid}
         selection: {$ref: '#/components/schemas/Selection'}
         buyer: {$ref: '#/components/schemas/Buyer'}
         expected_amount_kopecks: {type: integer, minimum: 1}
@@ -12236,6 +12327,7 @@ components:
       additionalProperties: false
       required: [version]
       properties:
+        manual_review: {type: string, enum: [after_start, other_day]}
         version: {type: integer, minimum: 1}
         seat_indices: {type: array, maxItems: 100, uniqueItems: true, items: {type: integer, minimum: 1, maximum: 100}}
     RefundLine:
@@ -12254,7 +12346,7 @@ components:
         seat_indices: {type: array, items: {type: integer, minimum: 1}}
         refund_kopecks: {type: integer, minimum: 0}
         withheld_kopecks: {type: integer, minimum: 0}
-        reason: {type: string, enum: [unspecified, customer_request, duplicate, staff_error, other, facility_closure]}
+        reason: {type: string, enum: [unspecified, customer_request, duplicate, staff_error, other, facility_closure, move_refund]}
         comment: {type: string, maxLength: 500}
         created_at: {type: string, format: date-time}
     RefundInput:
@@ -12262,6 +12354,9 @@ components:
       additionalProperties: false
       required: [version, expected_amount_kopecks]
       properties:
+        manual_review: {type: string, enum: [after_start, other_day]}
+        statement_ref: {type: string, minLength: 1, maxLength: 60}
+        receipt_ref: {type: string, minLength: 1, maxLength: 60}
         reason: {type: string, enum: [customer_request, duplicate, staff_error, other], description: Для старых клиентов без причины сохраняется unspecified.}
         comment: {type: string, maxLength: 500, description: Обязателен для staff_error и other. Не указывайте контакты или банковские реквизиты.}
         version: {type: integer, minimum: 1}
@@ -12272,6 +12367,7 @@ components:
       type: object
       required: [version, seat_indices, base_kopecks, withheld_kopecks, refund_kopecks, method, test_mode]
       properties:
+        manual_review: {type: string, enum: [after_start, other_day]}
         version: {type: integer, minimum: 1}
         seat_indices: {type: array, maxItems: 100, uniqueItems: true, items: {type: integer, minimum: 1, maximum: 100}}
         base_kopecks: {type: integer}
@@ -12284,6 +12380,7 @@ components:
       additionalProperties: false
       required: [version, test_tender, expected_amount_kopecks, shift_id]
       properties:
+        benefits_checked: {type: boolean, description: При оплате льготных билетов кассир подтверждает проверку документов.}
         shift_id: {type: string, format: uuid}
         version: {type: integer, minimum: 1}
         expected_amount_kopecks: {type: integer, minimum: 1}
@@ -12362,6 +12459,14 @@ components:
             starts_at: {type: string, format: date-time}
             ends_at: {type: string, format: date-time}
             expected_amount_kopecks: {type: integer, minimum: 1}
+            settlement:
+              type: object
+              additionalProperties: false
+              required: [difference_kopecks, test_tender]
+              properties:
+                shift_id: {type: string, format: uuid}
+                difference_kopecks: {type: integer, description: Положительная сумма для доплаты и отрицательная для возврата разницы.}
+                test_tender: {type: string, enum: [cash, card, web]}
     StaffBookingCancel:
       type: object
       additionalProperties: false
@@ -12378,6 +12483,18 @@ components:
         deposit_paid_kopecks: {type: integer, minimum: 1}
         balance_due_kopecks: {type: integer, minimum: 1, description: Остаток до полного расчёта. Отсутствует после возврата сауны или доплаты.}
         balance_paid_at: {type: string, format: date-time}
+        move_paid_kopecks: {type: integer, minimum: 1}
+        pending_move:
+          type: object
+          required: [difference_kopecks, price_hash, expires_at, starts_at, ends_at, labels]
+          properties:
+            difference_kopecks: {type: integer, minimum: 1}
+            price_hash: {type: string}
+            expires_at: {type: string, format: date-time}
+            starts_at: {type: string, format: date-time}
+            ends_at: {type: string, format: date-time}
+            labels: {type: array, items: {type: string}}
+        move_refund_kopecks: {type: integer, minimum: 1, description: Сумма оформленных возвратов разницы за переносы онлайн-билета. Не включает отмены и не подтверждает зачисление.}
         returned_seats: {type: array, items: {type: integer, minimum: 1}, uniqueItems: true}
         processing_until: {type: string, format: date-time, description: Технический срок ожидания результата. Начинать оплату можно только до expires_at.}
         refunded_kopecks: {type: integer, minimum: 0}
@@ -12509,7 +12626,7 @@ components:
     PaymentInput:
       type: object
       properties:
-        part: {type: string, enum: [full, deposit, balance], default: full}
+        part: {type: string, enum: [full, deposit, balance, move], default: full}
         amount_kopecks:
           type: integer
           format: int64
@@ -12537,7 +12654,7 @@ components:
     Attempt:
       type: object
       properties:
-        part: {type: string, enum: [full, deposit, balance], default: full}
+        part: {type: string, enum: [full, deposit, balance, move], default: full}
         provider: {type: string, enum: [mock, alfa_emulator, alfa_test]}
         payment_url: {type: string, format: uri, description: Только для владельца активной попытки в GET конкретной оплаты.}
         refund_target_kopecks: {type: integer, minimum: 0, description: Сумма возвратов к исполнению нарастающим итогом}
@@ -12844,6 +12961,7 @@ components:
         height: {type: integer, minimum: 1, maximum: 1000}
         rotation: {type: integer, minimum: 0, maximum: 359, default: 0}
         row: {type: string, maxLength: 32}
+        comment: {type: string, maxLength: 200, description: Служебная заметка в редакторе. Не выдаётся в публичной схеме.}
     LayoutElement:
       type: object
       description: Центр объекта на поле 1000 × 1000. Угол в градусах по часовой стрелке.
@@ -12857,7 +12975,7 @@ components:
         width: {type: integer, minimum: 1, maximum: 1000}
         height: {type: integer, minimum: 1, maximum: 1000}
         rotation: {type: integer, minimum: 0, maximum: 359, default: 0}
-        kind: {type: string, enum: [wall, window, washing_entrance, door, entrance, exit, plunge_pool, pool, shower, bench, column, stairs, label, other]}
+        kind: {type: string, enum: [wall, window, washing_entrance, door, entrance, exit, plunge_pool, pool, shower, bench, column, stairs, label, other, emergency_exit, passage, steam_room, restroom, changing_room, mirror, furniture, locker, hanger, technical, rectangle]}
     Layout:
       type: object
       properties:
@@ -13264,6 +13382,7 @@ components:
         method: {type: string}
         kind: {type: string}
         reason: {type: string}
+        register_number: {type: integer, minimum: 1, maximum: 9999, description: Номер кассы внутри бани. Указывается при открытии смены.}
         valid_shift: {type: boolean}
         count: {type: integer}
         gross_kopecks: {type: integer}
@@ -13275,6 +13394,7 @@ components:
       required: [bath_id, shift_id, closed_at, expected_kopecks, actual_kopecks, difference_kopecks]
       properties:
         bath_id: {type: integer}
+        register_number: {type: integer, minimum: 1, maximum: 9999, description: Номер кассы внутри бани. Указывается при открытии смены.}
         shift_id: {type: string}
         closed_at: {type: string, format: date-time}
         expected_kopecks: {type: integer}
@@ -14072,6 +14192,12 @@ components:
       type: object
       properties:
         sauna_deposit_percent: {type: integer, enum: [0, 50], description: Для веб-заказа сауны разрешает предоплату 50%. По умолчанию 0.}
+        online_resource_ids:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          description: Активные места только для самостоятельного заказа на сайте. Не могут входить в кассовый резерв.
+          items: {type: string, minLength: 1, maxLength: 100}
         counter_resource_ids:
           type: array
           maxItems: 1000
@@ -14148,6 +14274,12 @@ components:
       type: object
       properties:
         sauna_deposit_percent: {type: integer, enum: [0, 50], description: Для веб-заказа сауны разрешает предоплату 50%. По умолчанию 0.}
+        online_resource_ids:
+          type: array
+          maxItems: 1000
+          uniqueItems: true
+          description: Активные места только для самостоятельного заказа на сайте. Не могут входить в кассовый резерв.
+          items: {type: string, minLength: 1, maxLength: 100}
         counter_resource_ids:
           type: array
           maxItems: 1000

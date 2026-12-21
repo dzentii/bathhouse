@@ -400,7 +400,7 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  getSessionAvailability(departmentId: string, date: string, sessionId: string): Observable<SessionAvailability> {
+  getSessionAvailability(departmentId: string, date: string, sessionId: string, staff?: boolean): Observable<SessionAvailability> {
     return forkJoin({
       cfg: this.config(departmentId),
       layout: this.layout(departmentId),
@@ -426,6 +426,10 @@ export class HttpBookingApi extends BookingApi {
         const seats: SessionAvailability['seats'] = {};
         for (const r of active) {
           const st = state.get(r.id);
+          if (staff && st === 'free' && cfg.online_resource_ids?.includes(r.id)) {
+            seats[r.label] = 'online';
+            continue;
+          }
           seats[r.label] =
             st === 'blocked' && counter.has(r.id) && now < release
               ? 'counter'
@@ -454,7 +458,7 @@ export class HttpBookingApi extends BookingApi {
     );
   }
 
-  getSaunaDay(departmentId: string, date: string, durationMinutes?: number): Observable<SaunaDay> {
+  getSaunaDay(departmentId: string, date: string, durationMinutes?: number, staff?: boolean): Observable<SaunaDay> {
     return this.config(departmentId).pipe(switchMap((cfg) => {
       const slots = cfg.schedule.exceptions[date] ?? cfg.schedule.week[String(weekday(date))] ?? [];
       const open = slots.length ? Math.min(...slots.map((s) => minutesOf(s.start))) : 0;
@@ -472,7 +476,7 @@ export class HttpBookingApi extends BookingApi {
       return this.availability(departmentId, date, duration).pipe(map((a) => ({
         ...day,
         intervals: a.items.map((i) => {
-          const room = i.resources.find((r) => r.state === 'free');
+          const room = i.resources.find((r) => r.state === 'free' && !(staff && cfg.online_resource_ids?.includes(r.id)));
           return {
             start: ekb(i.starts_at).time, end: ekb(i.ends_at).time,
             startsAt: i.starts_at, endsAt: i.ends_at,
@@ -761,10 +765,11 @@ export class HttpBookingApi extends BookingApi {
     outcome: TestPaymentOutcome,
     key: string,
     part: PaymentPart = 'full',
+    moveHash?: string,
   ): Observable<OrderView> {
     // Serialize the history check and submission across tabs when Web Locks are available.
     // The API still arbitrates competing clients via payment_in_progress.
-    const submit = () => this.submitPayment(orderId, token, outcome, key, part);
+    const submit = () => this.submitPayment(orderId, token, outcome, key, part, moveHash);
     return navigator.locks
       ? defer(async () => await navigator.locks.request('sb-pay:' + orderId, () => firstValueFrom(submit())))
       : submit();
@@ -776,6 +781,7 @@ export class HttpBookingApi extends BookingApi {
     outcome: TestPaymentOutcome,
     key: string,
     part: PaymentPart,
+    moveHash?: string,
   ): Observable<OrderView> {
     const saved = this.savedPayment(orderId);
     if (saved && (!saved.finished || saved.key === key))
@@ -786,10 +792,13 @@ export class HttpBookingApi extends BookingApi {
         const order = this.view(o);
         const deadline = paymentDeadline(order);
         const amount = paymentAmount(order, part);
-        if (order.status === 'confirmed' && !owesBalance(order)) return of(order);
+        if (part === 'move' && (!moveHash || o.pending_move?.price_hash !== moveHash))
+          return throwError(() => ({ code: 'conflict', message: 'Условия переноса изменились. Обновите страницу и проверьте дату и сумму.' }));
+        if (order.status === 'confirmed' && !owesBalance(order) && part !== 'move') return of(order);
         if (
           o.payment?.attempts_unavailable ||
-          ['unavailable', 'accepted', 'pending'].includes(o.payment?.status || '')
+          (part !== 'move' && o.payment?.status === 'accepted') ||
+          ['unavailable', 'pending'].includes(o.payment?.status || '')
         )
           return paymentTimeoutError();
         if (!deadline || Date.parse(deadline) <= Date.now() || amount == null) return of(order);
@@ -799,8 +808,8 @@ export class HttpBookingApi extends BookingApi {
             if (Date.parse(deadline) <= Date.now()) return of(order);
             if (
               attempt?.status === 'pending' ||
-              attempt?.status === 'rejected' ||
-              (attempt?.status === 'accepted' && !(part === 'balance' && attempt.part === 'deposit'))
+              (attempt?.status === 'rejected' && part !== 'move') ||
+              (attempt?.status === 'accepted' && part !== 'move' && !(part === 'balance' && attempt.part === 'deposit'))
             )
               return of(order);
             const mock = provider === 'mock' || !provider; // Pre-1.22 is mock-only.
@@ -810,7 +819,7 @@ export class HttpBookingApi extends BookingApi {
               body: {
                 amount_kopecks: amount,
                 currency: 'RUB',
-                price_hash: o.quote.price_hash,
+                price_hash: part === 'move' ? moveHash! : o.quote.price_hash,
                 ...(provider || part !== 'full' ? { part } : {}),
               },
             };
@@ -897,7 +906,7 @@ export class HttpBookingApi extends BookingApi {
             const link = a?.payment_url;
             const isBank = a?.provider === 'alfa_test' || a?.provider === 'alfa_emulator';
             return {
-              order,
+              order: a?.part === 'move' && a.status === 'declined' ? { ...order, moveDeclined: true } : order,
               result,
               paymentId: a?.id,
               paymentUrl:
@@ -1086,6 +1095,7 @@ export class HttpBookingApi extends BookingApi {
       map(({ o, h }) => ({
         ...o,
         enteredSeats: usedPasses(h.items),
+        hasMoveAdjustment: h.items.some(item => !!item.details?.difference_kopecks),
         historyCursor:
           h.next_before && h.next_before_id ? { before: h.next_before, before_id: h.next_before_id } : undefined,
         history: [...h.items]
@@ -1174,12 +1184,12 @@ export class HttpBookingApi extends BookingApi {
       ),
     );
   }
-  rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string): Observable<OrderView> {
+  rescheduleStaffBooking(token: string, order: OrderView, selection: Selection, reason: string, amount: number, key: string, settlement?: import('./contract').StaffBookingMove['placement']['settlement']): Observable<OrderView> {
     return this.toWireSelection(selection, order.guests).pipe(
       shareReplay({ bufferSize: 1, refCount: false }),
     ).pipe(
       switchMap(({ resource_ids, starts_at, ends_at }) => this.staffBookingRequest(`/admin/orders/${encodeURIComponent(order.id)}/reschedule`, {
-        version: order.version, reason, placement: { resource_ids, starts_at, ends_at, expected_amount_kopecks: amount },
+        version: order.version, reason, placement: { resource_ids, starts_at, ends_at, expected_amount_kopecks: amount, ...(settlement ? { settlement } : {}) },
       }, token, key)),
     );
   }
@@ -1435,6 +1445,9 @@ function tariffRows(cfg: WConfig): TariffLine[] {
 
 function toQuote(q: WQuote): Quote {
   return {
+    benefits: q.benefits, benefit_seats: q.benefit_seats,
+    extra_from_age: q.extra_from_age, base_guests: q.base_guests,
+    overtime_minutes: q.overtime_minutes, overtime_kopecks: q.overtime_kopecks,
     admission_groups:q.admission_groups, age_policy:q.age_policy, deposit_kopecks:q.deposit_kopecks,
     resourceLabels:q.resources.map(r=>r.label),
     lines: q.lines.map((l) => ({
@@ -1498,6 +1511,10 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     serverTime: o.server_time,
     visitDeadline: new Date(Date.parse(visit.ends_at) + skew).toISOString(),
     paidAmount: o.payment?.paid_kopecks,
+    pendingMove: o.pending_move,
+    movePaid: o.move_paid_kopecks,
+    moveDeadline: o.pending_move ? new Date(Date.parse(o.pending_move.expires_at) + skew).toISOString() : undefined,
+    moveRefund: o.move_refund_kopecks,
     depositPaid:o.deposit_paid_kopecks, balanceDue:o.balance_due_kopecks, balancePaidAt:o.balance_paid_at,
     balanceDeadline: o.balance_due_kopecks ? new Date(Date.parse(o.selection?.starts_at ?? visit.starts_at) + skew).toISOString() : undefined,
     linkStatus: o.payment_link_status,
@@ -1536,7 +1553,7 @@ function publicStatus(s: WOrder['status']): OrderStatus { return s; }
 
 function paymentResult(order: OrderView, attempt?: WAttempt): PaymentCheck['result'] {
   if (attempt?.status === 'pending') return 'pending';
-  if (attempt?.status === 'rejected' || (!attempt && order.paymentStatus === 'rejected')) return 'rejected';
+  if (!order.pendingMove && (attempt?.status === 'rejected' || (!attempt && order.paymentStatus === 'rejected'))) return 'rejected';
   if (order.status === 'confirmed') {
     if (owesBalance(order)) {
       if (attempt?.part === 'balance' && attempt.status === 'accepted') return 'pending';
@@ -1586,7 +1603,7 @@ export function historyText(h: WHistoryEntry): string {
   if (h.action === 'order.closure_contact')
     return 'Связь по отмене посещения' + (h.details?.contact ? ' · ' + contactResults[h.details.contact] : '');
   if (h.action === 'order.tender_corrected') {
-    const tender = { cash: 'наличные', card: 'карта' };
+    const tender = { cash: 'наличные', card: 'карта', web: 'онлайн' };
     const { previous_tender, test_tender, reason } = h.details ?? {};
     const change = previous_tender && test_tender && tender[previous_tender] + ' → ' + tender[test_tender];
     return ['Исправлен способ расчёта', change, reason].filter(Boolean).join(' · ');
@@ -1600,7 +1617,13 @@ export function historyText(h: WHistoryEntry): string {
       default: return 'Выполнено исправление по заказу';
     }
   }
-  if(h.action==='order.test_refund')return ['Тестовый возврат',refundReason(h.details?.reason),h.details?.comment].filter(Boolean).join(' · ');
+  if (h.action === 'visit.enter' && h.details?.age_checks) return 'Зарегистрирован вход · Возраст детей проверен по документам · ' + h.details.age_checks;
+  if (h.action === 'order.test_refund') return [
+    'Тестовый возврат',
+    h.details?.refund_kopecks != null ? formatMoney(h.details.refund_kopecks) : '',
+    h.details?.withheld_kopecks ? 'Удержано ' + formatMoney(h.details.withheld_kopecks) : '',
+    refundReason(h.details?.reason), h.details?.comment,
+  ].filter(Boolean).join(' · ');
   if(h.action==='order.note')return (h.details?.replaces?'Исправление комментария':'Комментарий')+' · '+(h.details?.text||'Текст удалён по сроку хранения');
   const known: Record<string, string> = {
     'order.link_created':'Создана ссылка на оплату','order.link_claimed':'Ссылка открыта покупателем','order.link_revoked':'Ссылка отозвана',
@@ -1624,8 +1647,10 @@ export function historyText(h: WHistoryEntry): string {
     'order.released': 'Удержание снято покупателем',
     'order.expired': 'Удержание истекло',
     'order.confirmed': 'Заказ подтверждён',
+    'order.staff_held': 'Сотрудник зарезервировал сауну до оплаты',
     'order.staff_confirmed': 'Бронь подтверждена сотрудником',
     'order.staff_cancelled': 'Бронь отменена сотрудником',
+    'order.move_offered': 'Запрошена доплата за перенос',
     'order.staff_rescheduled': 'Бронь перенесена сотрудником',
     'payment.created': 'Создана попытка тестовой оплаты',
     'payment.accepted': 'Тестовая оплата принята',
@@ -1635,6 +1660,20 @@ export function historyText(h: WHistoryEntry): string {
   if (h.details?.correction) {
     const {seat_index, reason} = h.details.correction;
     return [label, seat_index ? 'Проход №' + seat_index : 'Вся группа', reason].filter(Boolean).join(' · ');
+  }
+  if (h.action === 'order.staff_rescheduled' && h.details?.from && h.details.to) {
+    const placement = (at: string, labels?: string[]) =>
+      [dateTimeEkb(at), labels?.join(', ')].filter(Boolean).join(' · ');
+    const from = placement(h.details.from, h.details.previous_labels);
+    const to = placement(h.details.to, h.details.new_labels);
+    const diff = h.details.difference_kopecks;
+    const adjustment = diff ? [
+      diff > 0 ? 'Доплата' : 'Возврат разницы',
+      formatMoney(Math.abs(diff)),
+      h.details.test_tender === 'web' ? (diff > 0 ? 'онлайн' : 'на исходный онлайн-платёж') : h.details.test_tender === 'cash' ? 'наличными' : diff > 0 ? 'картой' : 'на карту',
+    ].join(' ') : '';
+    return [h.details.ticket_reissued ? 'Билет перенесён и перевыпущен' : label,
+      from + ' → ' + to, adjustment, h.details.reason].filter(Boolean).join(' · ');
   }
   if (h.action.startsWith('order.cashier_') && h.details?.reason) return label + ' · ' + h.details.reason;
   return h.action.startsWith('order.staff_') && h.details?.reason ? `${label}. Причина: ${h.details.reason}` : label;

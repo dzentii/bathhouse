@@ -5,7 +5,7 @@ export function validStaffPassword(value: string) {
 
 export function recoveryError(temporary: string, personal: string, repeat: string): string {
   if (!validStaffPassword(temporary) || !validStaffPassword(personal))
-    return 'Длина каждого пароля должна быть от 12 до 72 байт UTF-8.';
+    return 'Проверьте длину паролей. Используйте не менее 12 символов.';
   if (personal === temporary) return 'Личный пароль должен отличаться от временного.';
   if (personal !== repeat) return 'Пароли не совпадают. Повторите личный пароль.';
   return '';

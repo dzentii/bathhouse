@@ -12,6 +12,24 @@ export type DayDraft = {
   slots: Slot[];
 };
 
+export function dayDraftSummary(day: DayDraft): string {
+  const date = day.date ? day.date.split('-').reverse().join('.') : 'Дата не выбрана';
+  const type = {
+    '': 'тип дня без изменений',
+    weekday: 'будний день',
+    weekend: 'выходной',
+    holiday: 'праздник',
+    default: 'сбросить тип дня',
+  }[day.type || ''];
+  const intervals = {
+    keep: 'расписание без изменений',
+    closed: 'закрыть день',
+    reset: 'вернуть расписание по неделе',
+    custom: `${day.slots.length} ${day.slots.length === 1 ? 'интервал' : day.slots.length >= 2 && day.slots.length <= 4 ? 'интервала' : 'интервалов'}`,
+  }[day.mode];
+  return `${date} · ${type} · ${intervals}`;
+}
+
 export const copyParts: { key: Part; label: string }[] = [
   { key: 'week', label: 'Недельное расписание' },
   { key: 'exceptions', label: 'Все исключения и календарь' },

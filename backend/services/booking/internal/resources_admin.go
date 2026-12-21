@@ -2,6 +2,7 @@ package booking
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"banya.local/backend/internal/platform"
@@ -143,6 +144,16 @@ func (s *Service) createResource(w http.ResponseWriter, r *http.Request) {
 	op.Commit(w, r, 201, map[string]any{"resource": a, "scheme_version": d.SchemeVersion + 1})
 }
 func (s *Service) patchResource(w http.ResponseWriter, r *http.Request) {
+	// chi routes against RawPath when present, preserving escaped colons in seat IDs.
+	resourceID := chi.URLParam(r, "resourceID")
+	if r.URL.RawPath != "" {
+		decoded, err := url.PathUnescape(resourceID)
+		if err != nil || strings.Contains(decoded, "/") {
+			platform.Fail(w, platform.Bad("Некорректный идентификатор места"))
+			return
+		}
+		resourceID = decoded
+	}
 	var in struct {
 		Version int64   `json:"version" validate:"required,min=1"`
 		Label   *string `json:"label"`
@@ -185,7 +196,7 @@ func (s *Service) patchResource(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	a, err := scanResource(tx.QueryRow(r.Context(), "SELECT id,label,x,y,active,version FROM resources WHERE department_id=$1 AND id=$2 FOR UPDATE", d.ID, chi.URLParam(r, "resourceID")))
+	a, err := scanResource(tx.QueryRow(r.Context(), "SELECT id,label,x,y,active,version FROM resources WHERE department_id=$1 AND id=$2 FOR UPDATE", d.ID, resourceID))
 	if err != nil {
 		platform.Fail(w, err)
 		return

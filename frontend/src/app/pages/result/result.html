@@ -55,8 +55,26 @@
               <h1 class="ttl">Бронь сауны возвращена</h1>
               <p>Оформлен возврат {{ o?.refunded | money }}.</p>
             } @else {
-              <h1 class="ttl">{{ o?.fullyReturned ? 'Все места возвращены' : 'Заказ оплачен' }}</h1>
-              <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
+              <h1 class="ttl">{{ o?.fullyReturned ? 'Все места возвращены' : o?.pendingMove ? 'Предложен перенос' : o?.moveDeclined ? 'Билет сохранён' : 'Заказ оплачен' }}</h1>
+              @if (o?.pendingMove; as m) {
+                @if (now() < moveUntil()) {
+                  <p>Перенос на {{ dt(m.starts_at) }} · {{ m.labels.join(', ') }}. Доплатите до {{ dt(m.expires_at) }} по Екатеринбургу.</p>
+                  <a class="btn btn-primary" [routerLink]="['/payment', o!.id]">Доплатить за перенос {{ m.difference_kopecks | money }}</a>
+                }
+                <p>Без доплаты действует прежний билет.</p>
+              } @else if (o?.moveDeclined && !o?.fullyReturned) {
+                <p>Доплата за перенос отклонена. Прежний билет действует.</p>
+              } @else if (o?.moveRefund || o?.movePaid) {
+                <p>Стоимость после переноса {{ o!.quote.total | money }}.</p>
+              } @else if (o && o.balancePaidAt && o.depositPaid) {
+                <p class="txt">Доплата {{ o.quote.total - o.depositPaid | money }} прошла.</p>
+                <p>Аванс {{ o.depositPaid | money }} · Всего оплачено {{ o.quote.total | money }}</p>
+              } @else {
+                <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
+              }
+            }
+            @if (o?.moveRefund; as credit) {
+              <p>За переносы оформлен возврат {{ credit | money }}. Зачисление может занять время.</p>
             }
             @if (o?.balancePaidAt; as at) {
               <p>Остаток оплачен {{ dt(at) }} по Екатеринбургу.</p>
@@ -67,17 +85,7 @@
                 <p>Откройте обновлённый билет и скачайте новый PDF. Старый общий код больше не действует.</p>
               }
             }
-            @if (payment.isLoading()) {
-              <p>Проверяем доступность билета…</p>
-            } @else if (o?.ticketToken && o && o.status === 'confirmed' && !o.fullyReturned) {
-              @if(inCabinet()){
-                <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{tab:'tickets',order_id:o.id}">Билет в кабинете</a>
-              } @else {
-                <ticket-actions [order]="o" [now]="now()" (updated)="payment.set(fromOrder($event))" />
-              }
-            } @else if (!o?.fullyReturned) {
-              <p class="note">Ссылка на билет недоступна.</p>
-            }
+
           }
           @case ('declined') {
             <div class="ico ico-error"><app-icon name="cross" [size]="28" [stroke]="2" /></div>
@@ -98,6 +106,9 @@
           }
           @case ('rejected') {
             <h1 class="ttl">Заказ не принял платёж</h1>
+            @if (o?.ticketToken && o?.status === 'confirmed' && !o?.fullyReturned) {
+              <p>Действующий билет доступен ниже.</p>
+            }
             <p>Проверьте состояние возврата. Подтверждение банка может занять время.</p>
             @if (detail()?.refundStatus; as status) {
               <p>Статус возврата · {{ status }}</p>
@@ -135,6 +146,9 @@
             </div>
             @if (payment.error(); as e) {
               <span class="note">{{ msg(e) }}</span>
+              @if(inCabinet()){
+                <a class="btn btn-ghost" routerLink="/cabinet">Проверить заказ в кабинете</a>
+              }
             }
           }
           @case ('expired') {
@@ -150,6 +164,19 @@
               {{o?.closureReason ? 'Баня сняла резерв. Оплата не нужна.' : 'Вы вернулись к выбору, прежнее удержание прекращено целиком. Это оформление больше не ожидает оплаты.'}}
             </p>
             <div class="actions"><a class="btn btn-primary" [routerLink]="backLink()">К выбору</a></div>
+          }
+        }
+        @if (view() === 'success' || (view() === 'rejected' && o?.ticketToken && o?.status === 'confirmed' && !o?.fullyReturned)) {
+          @if (payment.isLoading()) {
+            <p>Проверяем доступность билета…</p>
+          } @else if (o?.ticketToken && o && o.status === 'confirmed' && !o.fullyReturned) {
+            @if(inCabinet()){
+              <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{tab:'tickets',order_id:o.id}">Билет в кабинете</a>
+            } @else {
+              <ticket-actions [order]="o" [now]="now()" (updated)="payment.set(fromOrder($event))" />
+            }
+          } @else if (!o?.fullyReturned) {
+            <p class="note">Ссылка на билет недоступна.</p>
           }
         }
       }

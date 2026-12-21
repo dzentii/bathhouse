@@ -3,15 +3,31 @@
   <work-scope [p]="this" (changed)="change()" />
   @if (!readOnly && dep) {
     <div class="work-row">
+      <a routerLink="/admin/departments" [queryParams]="{ bath_id: bath, department_id: dep }"
+        >Настройки отделения</a
+      >
+      <a
+        [routerLink]="schedule ? '/admin/tariffs' : '/admin/schedule'"
+        [queryParams]="{ bath_id: bath, department_id: dep }"
+        >{{ schedule ? 'Тарифы' : 'Расписание' }}</a
+      >
       <a routerLink="/admin/booking-changes" [queryParams]="{ bath_id: bath, department_id: dep }">
         Сводка и групповые изменения
       </a>
-      <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: dep }">История отделения</a>
+      <a routerLink="/admin/logs" [queryParams]="{ bath_id: bath, department_id: dep }"
+        >История отделения</a
+      >
     </div>
   }
   <work-status [page]="this" />
   @if (current?.mode === 'info') {
     <p>Для продажи без мест тариф настраивается в отделении.</p>
+  }
+  @if (scopeReady && bath && !dep && !busy() && !error()) {
+    <p>В этой бане нет отделений с выбором мест или времени.</p>
+    @if (!readOnly) {
+      <a routerLink="/admin/departments" [queryParams]="{ bath_id: bath }">Перейти к отделениям</a>
+    }
   }
   @if (cfg; as c) {
     @if (!readOnly) {
@@ -27,7 +43,9 @@
               }
             </select></label
           >
-          <button [disabled]="!source || busy()" (click)="copy()">Сравнить и проверить в {{ c.name }}</button>
+          <button [disabled]="!source || busy()" (click)="copy()">
+            Сравнить и проверить в {{ c.name }}
+          </button>
         </div>
       </details>
     }
@@ -51,13 +69,24 @@
     >
       <div class="work">
         @if (schedule) {
-          <p>Перерыв задаётся промежутком между интервалами. Исключения заменяют расписание дня.</p>
+          <h2>Расписание по дням недели</h2>
+          <p>Откройте день, чтобы {{ readOnly ? 'посмотреть' : 'изменить' }} интервалы.</p>
+          @if (!readOnly) {
+            <p>
+              Перерыв задаётся промежутком между интервалами. Исключения заменяют расписание дня.
+            </p>
+          }
           @if (!readOnly) {
             <div class="work-row">
-              <label>Особая дата<input type="date" [(ngModel)]="date" /></label
-              ><button (click)="exception()">Добавить исключение</button
-              ><button (click)="calendar()">Указать тип дня</button>
+              <label>Особая дата<input type="date" (input)="$event.stopPropagation()" (change)="$event.stopPropagation()" [(ngModel)]="date" /></label
+              ><button [disabled]="!specialDay" (click)="exception()">Изменить часы этой даты</button>
+              <button [disabled]="!specialDay || c.schedule.exceptions[date]?.length === 0" (click)="closeDay()">Закрыть на день</button>
+              <button [disabled]="!specialDay || !!c.schedule.calendar[date]" (click)="calendar()">Задать тип дня</button>
             </div>
+            @if (specialDay; as day) {
+              <p role="status"><strong>{{ day.label }}</strong> · {{ day.hours }} · Тариф «{{ day.tariff }}»</p>
+              <small>Тип дня влияет на цену. Часы работы меняются отдельно. Чтобы вернуть обычные часы, нажмите «По неделе» в исключении.</small>
+            }
           }
           @for (k of keys(c.schedule.calendar); track k) {
             <div class="work-row">
@@ -71,15 +100,23 @@
               ><button (click)="calendar(k)">Убрать тип</button>
             </div>
           }
-          <div class="work-grid">
+          <div class="work-grid week-days">
             @for (k of keys(c.schedule.exceptions).concat(days); track k) {
               @let rows = week[k] ? c.schedule.week[k] : c.schedule.exceptions[k];
-              <section>
-                <h2>{{ week[k] || k }}</h2>
+              @let label = week[k] || scheduleDate(k);
+              <details
+                class="schedule-day"
+                [open]="k === openScheduleKey || (k === date && !!c.schedule.exceptions[k])"
+                #scheduleDetails
+                (toggle)="scheduleToggled(k, scheduleDetails.open)"
+              >
+                <summary>{{ scheduleSummary(label, rows) }}</summary>
                 @for (s of rows; track $index) {
                   <div class="work-row">
                     <label>С<input type="time" [(ngModel)]="s.start" /></label
-                    ><label>До<input type="time" [(ngModel)]="s.end" /></label>
+                    ><label>До<input type="time" [ngModel]="s.end === '24:00' ? '00:00' : s.end"
+                      (ngModelChange)="s.end = $event === '00:00' ? '24:00' : $event" /></label>
+                    @if (s.end === '24:00') { <small>До полуночи</small> }
                     <label
                       >Назначение<select [(ngModel)]="s.gender">
                         <option value="mixed">Общее</option>
@@ -88,7 +125,9 @@
                       </select></label
                     >
                     @if (!readOnly) {
-                      <button (click)="rows.splice($index, 1); invalidate()">Удалить интервал</button>
+                      <button (click)="rows.splice($index, 1); invalidate()">
+                        Удалить интервал
+                      </button>
                     }
                   </div>
                 } @empty {
@@ -103,7 +142,7 @@
                     }
                   </div>
                 }
-              </section>
+              </details>
             }
           </div>
         } @else {
@@ -111,34 +150,87 @@
             <section>
               <h2>{{ focusDate }} · {{ labels[focusType] }}</h2>
               <p>Интервалы по расписанию · {{ focusSlots }}</p>
-              <p>Выделены правила, действующие в этот день. Проверьте время и длительность каждого интервала.</p>
+              <p>
+                Выделены правила, действующие в этот день. Проверьте время и длительность каждого
+                интервала.
+              </p>
               <button (click)="rule()">Новое правило с {{ focusDate }}</button>
             </section>
           }
-          @for (r of c.tariffs.rules; track $index) {
-            <section>
-              <h2>Правило {{ $index + 1 }}</h2>
-              @if (focusDate && r.valid_from <= focusDate && focusDate < r.valid_until && r.day_types.includes(focusType)) {
+          <div class="work-row">
+            <h2>Тарифы · {{ c.tariffs.rules.length }}</h2>
+            <button class="primary" (click)="rule()">Добавить тариф</button>
+          </div>
+          <p>
+            Откройте тариф, чтобы изменить цену, дни действия или время. После проверки опубликуйте
+            изменения.
+          </p>
+          @for (r of c.tariffs.rules; track r.id) {
+            <details
+              class="tariff-rule"
+              [id]="'rule-' + r.id"
+              [open]="
+                r.id === openRuleId ||
+                (!!focusDate &&
+                  r.valid_from <= focusDate &&
+                  focusDate < r.valid_until &&
+                  r.day_types.includes(focusType))
+              "
+              #ruleDetails
+              (toggle)="ruleToggled(r, ruleDetails.open)"
+            >
+              <summary>{{ tariffSummary(r) }}</summary>
+              @if (
+                focusDate &&
+                r.valid_from <= focusDate &&
+                focusDate < r.valid_until &&
+                r.day_types.includes(focusType)
+              ) {
                 <strong class="work-note">Действует {{ focusDate }}</strong>
               }
               <div class="work-row">
                 <label>С<input type="date" [(ngModel)]="r.valid_from" /></label>
                 <label>До, не включая<input type="date" [(ngModel)]="r.valid_until" /></label>
                 <label
-                  >Начало, мин с 00:00<input type="number" min="0" max="1439" [(ngModel)]="r.start_minute"
+                  >Начало<input
+                    type="time"
+                    required
+                    [ngModel]="minuteTime(r.start_minute)"
+                    (ngModelChange)="r.start_minute = tariffMinute($event)"
                 /></label>
-                <label>Конец, мин с 00:00<input type="number" max="1440" [(ngModel)]="r.end_minute" /></label>
+                <label
+                  >Конец<input
+                    type="time"
+                    required
+                    [ngModel]="minuteTime(r.end_minute === 1440 ? 0 : r.end_minute)"
+                    (ngModelChange)="r.end_minute = tariffMinute($event, true)"
+                /></label>
+              </div>
+              @if (r.start_minute < 0 || r.end_minute <= r.start_minute) {
+                <p role="alert" class="work-error">
+                  Укажите начало и конец интервала. Конец должен быть позже начала.
+                </p>
+              }
+              <small
+                >Для тарифа на весь день укажите 00:00 в обоих полях. В поле «Конец» 00:00 означает
+                полночь следующего дня.</small
+              >
+              <div class="work-row">
                 @for (k of dayTypes; track k) {
                   <label
-                    ><input type="checkbox" [checked]="r.day_types.includes(k)" (change)="toggle(r, k)" />{{
-                      labels[k]
-                    }}</label
+                    ><input
+                      type="checkbox"
+                      [checked]="r.day_types.includes(k)"
+                      (change)="toggle(r, k)"
+                    />{{ labels[k] }}</label
                   >
                 }
               </div>
               <div class="work-row">
                 @if (c.mode === 'session') {
-                  <label>Длительность, мин<input type="number" [(ngModel)]="r.duration_minutes" /></label>
+                  <label
+                    >Длительность, мин<input type="number" [(ngModel)]="r.duration_minutes"
+                  /></label>
                   <label
                     >Полный тариф, ₽<input
                       type="number"
@@ -169,15 +261,36 @@
                       (ngModelChange)="r.extra_hourly_kopecks = kop($event)"
                   /></label>
                 }
-                <button (click)="rule(r)">Дублировать</button
-                ><button (click)="c.tariffs.rules.splice($index, 1); invalidate()">Удалить правило</button>
               </div>
-            </section>
+              @if (c.mode === 'session') {
+                <section>
+                  <h3>Льготы в кассе</h3>
+                  <p>Только для взрослых от 18 лет. Задайте итоговую цену за место ниже полной цены.
+                    Название и требуемый документ увидят покупатели.</p>
+                  @for (b of r.benefits; track $index) {
+                    <div class="work-row">
+                      <label>Категория<input required maxlength="60" [(ngModel)]="b.name" /></label>
+                      <label>Подтверждающий документ<input required maxlength="120" [(ngModel)]="b.document" /></label>
+                      <label>Льготная цена, ₽<input type="number" step=".01" min=".01" [max]="(r.adult_kopecks - 1) / 100"
+                        [ngModel]="b.price_kopecks / 100" (ngModelChange)="b.price_kopecks = kop($event)" /></label>
+                      <button (click)="removeBenefit(r, $index)">Убрать льготу</button>
+                    </div>
+                  }
+                  <button [disabled]="(r.benefits?.length ?? 0) >= 12" (click)="addBenefit(r)">Добавить льготу</button>
+                </section>
+              }
+              <div class="work-row">
+                <button (click)="rule(r)">Дублировать</button
+                ><button (click)="c.tariffs.rules.splice($index, 1); invalidate()">
+                  Удалить правило
+                </button>
+              </div>
+            </details>
           }
           @if (c.mode === 'session') {
             <small>Возрастные границы на дату визита задаются в правилах отделения.</small>
           }
-          <button (click)="rule()">Новое правило</button>
+
           <section>
             <label><input type="checkbox" [(ngModel)]="sample" />Проверить цену на примере</label>
             @if (sample) {
@@ -197,7 +310,14 @@
     </fieldset>
     @if (!readOnly) {
       <section>
-        <h2>Проверка перед публикацией · версия {{ version }}</h2>
+        <h2>Проверка перед публикацией</h2>
+        @if (invalidTime) {
+          <p class="work-error">Исправьте время в тарифах перед проверкой.</p>
+        } @else if (accepted) {
+          <p class="work-note">Проверка пройдена. Изменения можно опубликовать.</p>
+        } @else if (!preview && !price) {
+          <p>Сначала проверьте изменения. До публикации гости видят прежние условия.</p>
+        }
         @if (preview; as p) {
           <p>Затронуто удержаний и броней {{ p.conflict_count }}</p>
           @for (i of p.conflicts; track $index) {
@@ -212,7 +332,12 @@
           <price-impact [preview]="p" />
         }
         <div class="work-row">
-          <button [disabled]="busy() || !!remote" (click)="check()">Предпросмотр</button
+          <button
+            [class.primary]="!accepted"
+            [disabled]="busy() || !!remote || !!invalidTime"
+            (click)="check()"
+          >
+            Проверить изменения</button
           ><button class="primary" [disabled]="busy() || !accepted || !!remote" (click)="publish()">
             Опубликовать
           </button>

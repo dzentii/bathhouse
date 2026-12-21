@@ -54,7 +54,7 @@
           }
           @if(dept.error()){<p role="alert">Не удалось проверить правила отделения.</p><button class="btn btn-ghost" type="button" (click)="dept.reload()">Повторить проверку</button>}
           @if(groupError()){<p role="alert" class="field-error">{{groupError()}}</p>}
-          @if (showErrors() && missingAges()) { <span class="field-error">Укажите возраст каждого ребёнка — от него зависят тариф и место.</span> }
+          @if (missingAges()) { <span role="status" class="field-error">Укажите возраст каждого ребёнка, чтобы рассчитать стоимость и перейти к оплате.</span> }
           @if (fieldError('guests'); as m) { <span class="field-error">{{ m }}</span> }
           <span class="note">
             @if (d.selection.kind === 'session') {
@@ -67,7 +67,6 @@
 
         <section class="card">
           <h2 class="h2-card">Покупатель</h2>
-          <p class="note">Укажите имя и телефон покупателя для связи по заказу. Контакты получателей пропуска не нужны.</p>
           <div class="fields">
             <div class="field">
               <label for="name">Имя</label>
@@ -84,7 +83,6 @@
               @if (showErrors() && phoneError(); as m) { <span id="phone-err" class="field-error">{{ m }}</span> }
             </div>
           </div>
-          <span class="note">Номер телефона не открывает доступ к билету.</span>
           @if (!api.supportsCabinet) {
           } @else if (customer.isLoggedIn()) {
             <span class="note">Билет появится в вашем кабинете. Можно указать имя и телефон другого покупателя.</span>
@@ -98,11 +96,15 @@
         <h2 class="h2-card">Итог</h2>
         @if (q(); as q) {
           <app-group-summary [groups]="q.admission_groups" [labels]="q.resourceLabels"/>
+          <purchase-rules [quote]="q" [sauna]="d.selection.kind === 'sauna'" />
           <div class="quote-lines">
             @for (l of q.lines; track $index) { <div class="sum-row"><span>{{ l.label }}</span><span>{{ l.amount === 0 ? 'бесплатно' : (l.amount | money) }}</span></div> }
           </div>
         } @else if (quote.isLoading()) {
           <span class="note">Считаем стоимость…</span>
+        }
+        @if (missingAges()) {
+          <button type="button" class="link-btn" (click)="focusAge()">Указать возраст ребёнка</button>
         }
         @if (quote.error(); as e) { <app-notice kind="warn">{{ msg(e) }}</app-notice> }
         <div class="total-row">

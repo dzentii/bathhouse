@@ -35,7 +35,7 @@ import { uuidv4 } from '../core/format';
           [attr.aria-invalid]="!!reason && !validReason"
         ></textarea>
       </label>
-      <small>Размер текста {{ bytes }} из 500 байт UTF-8</small>
+      @if (bytes > 500) { <small>Сократите текст причины.</small> }
       <label
         ><input type="checkbox" [(ngModel)]="verified" [disabled]="busy()" />Я проверил личность посетителя и
         новый номер</label

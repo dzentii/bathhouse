@@ -19,6 +19,25 @@ export function employeeChanges(a: Employee, b: Employee) {
 @Component({ imports: controls, templateUrl: './employees.html' })
 export class Page extends Workspace {
   rows: Employee[] = [];
+  listOpen = true;
+  search = '';
+  roleFilter = '';
+  get visibleEmployees() {
+    const query = this.search.trim().toLowerCase();
+    return this.rows.filter(e =>
+      (!this.roleFilter || this.roleFilter === e.role) &&
+      (e.display_name + ' ' + e.username).toLowerCase().includes(query)
+    );
+  }
+  closeEditor() {
+    if (this.busy() || this.resetKey || !dirtyGuard(this)) return;
+    this.clearReset();
+    this.form = this.original = undefined;
+    this.operations = undefined;
+    this.password = '';
+    this.dirty = false;
+    this.listOpen = true;
+  }
   roles = roles;
   keys = Object.keys(roles) as Employee['role'][];
   form?: Employee;
@@ -96,7 +115,7 @@ export class Page extends Workspace {
     const employee = this.original;
     if (!employee || !this.canReset || this.busy() || this.dirty) return;
     if (!validStaffPassword(this.temporaryPassword)) {
-      this.error.set('Длина временного пароля должна быть от 12 до 72 байт UTF-8.');
+      this.error.set('Проверьте длину временного пароля.');
       return;
     }
     if (
@@ -218,6 +237,7 @@ export class Page extends Workspace {
   }
   edit(row?: Employee) {
     if (!dirtyGuard(this)) return;
+    this.listOpen = false;
     this.clearReset();
     this.password = '';
     this.run(async () => {
@@ -263,7 +283,7 @@ export class Page extends Workspace {
     if (this.me.role !== 'owner' || this.busy() || this.resetKey) return;
     if (revoke && (!this.original || !dirtyGuard(this))) return;
     if (!this.original && !validStaffPassword(this.password)) {
-      this.error.set('Пароль должен содержать от 12 до 72 байт UTF-8.');
+      this.error.set('Проверьте длину пароля.');
       return;
     }
     this.run(
@@ -315,7 +335,10 @@ export class Page extends Workspace {
             uuidv4(),
           );
         this.password = '';
-        if (!before) this.form = undefined;
+        if (!before) {
+          this.form = undefined;
+          this.listOpen = true;
+        }
         this.conflict = false;
         this.dirty = false;
         this.note.set(revoke ? 'Все сеансы завершены. Пароль не изменён.' : 'Сотрудник сохранён');

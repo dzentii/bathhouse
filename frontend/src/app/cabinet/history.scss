@@ -21,11 +21,87 @@ nav.work-row {
 nav button {
   flex: 1;
 }
-section label {
+.filters label {
   flex: 1 1 155px;
 }
 @media print {
   :host > button {
     display: none;
+  }
+}
+h1 {
+  margin: 0;
+  font: 600 clamp(28px, 4vw, 40px) var(--serif);
+}
+.work .filters,
+.work article,
+.empty {
+  border-radius: 14px;
+}
+.work .filters {
+  padding: 10px 16px;
+}
+.work summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--green-dark);
+}
+.work summary::before {
+  content: '+';
+}
+.work details[open] > summary::before {
+  content: '−';
+}
+.filters .work-row {
+  margin: 12px 0 6px;
+}
+.work .number {
+  border: none;
+  padding: 0;
+  gap: 4px;
+  font-size: 14px;
+}
+.number span {
+  user-select: all;
+}
+.work article {
+  gap: 8px;
+}
+article .work-row {
+  align-items: stretch;
+  margin-top: 8px;
+}
+article button.primary {
+  order: -1;
+}
+.work nav button {
+  border-radius: 8px;
+  padding: 8px;
+  flex: 1 0 auto;
+  border-color: var(--line-strong);
+}
+.work article button {
+  border-radius: 8px;
+}
+@media (max-width: 600px) {
+  .work nav {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .work nav button {
+    grid-column: span 2;
+    padding-inline: 2px;
+    width: 100%;
+  }
+  .work nav button:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+  article .work-row button {
+    flex: 1 1 124px;
+    padding-inline: 6px;
+  }
+  .work .filters label {
+    flex-basis: 100%;
   }
 }

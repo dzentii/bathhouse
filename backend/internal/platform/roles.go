@@ -63,6 +63,12 @@ func canUseOperation(role, method, pattern string) bool {
 		"POST orders/{orderID}/tender-correction",
 		"POST orders/{orderID}/visit-correction":
 		return role == "owner" || role == "admin"
+	case "PATCH departments/{departmentID}/layout/draft",
+		"PATCH departments/{departmentID}/resources/{resourceID}",
+		"POST departments/{departmentID}/layout/discard",
+		"POST departments/{departmentID}/layout/publish",
+		"POST departments/{departmentID}/resources":
+		return role == "owner" || role == "manager"
 	case "DELETE resource-blocks/{blockID}",
 		"GET baths/{bathID}/readiness",
 		"GET booking-coverage",
@@ -79,15 +85,10 @@ func canUseOperation(role, method, pattern string) bool {
 		"PATCH baths/{bathID}",
 		"PATCH departments/{departmentID}",
 		"PATCH departments/{departmentID}/booking-policy",
-		"PATCH departments/{departmentID}/layout/draft",
-		"PATCH departments/{departmentID}/resources/{resourceID}",
 		"PATCH resource-blocks/{blockID}",
 		"POST baths/{bathID}/departments",
 		"POST booking-changes/apply",
 		"POST booking-changes/preview",
-		"POST departments/{departmentID}/layout/discard",
-		"POST departments/{departmentID}/layout/publish",
-		"POST departments/{departmentID}/resources",
 		"POST departments/{departmentID}/schedule-preview",
 		"POST departments/{departmentID}/sync-retry",
 		"POST departments/{departmentID}/tariff-preview",
@@ -135,6 +136,7 @@ func canUseOperation(role, method, pattern string) bool {
 		"GET closures",
 		"GET closures/{closureID}/orders",
 		"GET orders/{orderID}/checkout",
+		"POST cashier/picks",
 		"POST cashier/holds",
 		"POST cashier/holds/{orderID}/accept",
 		"POST cashier/holds/{orderID}/confirm",

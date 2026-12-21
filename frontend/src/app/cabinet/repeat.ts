@@ -1,13 +1,15 @@
-import { Component, inject, input, output, signal } from '@angular/core';
+import { Component, inject, input, output, signal, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { CabinetDraft, Quote, Selection } from '../core/api/contract';
+import { CabinetDraft, Quote, Selection, Layout } from '../core/api/contract';
 import { CheckoutStore } from '../core/checkout.store';
-import { dateTimeEkb, formatMoney } from '../core/format';
+import { dateTimeEkb, formatMoney, timeEkb, todayEkb, addDays } from '../core/format';
 import { VisitorAction, VisitorStatus, phoneNumber, phonePattern } from './visitor-api';
 
 export function buyerData(name: string, phone: string) {
   const buyer = { name: name.trim(), phone: phoneNumber(phone) };
-  return buyer.name && [...buyer.name].length <= 100 && phonePattern.test(buyer.phone) ? buyer : null;
+  return buyer.name && [...buyer.name].length <= 100 && phonePattern.test(buyer.phone)
+    ? buyer
+    : null;
 }
 
 @Component({
@@ -19,7 +21,7 @@ export function buyerData(name: string, phone: string) {
     <p>
       Места и помещения ·
       @for (place of q.resources; track place.id) {
-        {{ place.label }} <small>({{ place.id }})</small>
+        {{ place.label }}{{ $last ? '' : ', ' }}
       } @empty {
         Без выбора места
       }
@@ -27,7 +29,10 @@ export function buyerData(name: string, phone: string) {
     <p>Состав группы</p>
     @for (g of q.guests; track $index) {
       <div>
-        {{ g.age != null ? 'Возраст ' + g.age + ' лет' : g.category === 'child' ? 'Дети' : 'Взрослые' }} ×
+        {{
+          g.age != null ? 'Возраст ' + g.age + ' лет' : g.category === 'child' ? 'Дети' : 'Взрослые'
+        }}
+        ×
         {{ g.count }}
       </div>
     }
@@ -63,20 +68,29 @@ export class CabinetQuote {
           Изменить время или места
         </button>
         <label>Имя покупателя<input [(ngModel)]="name" [disabled]="action.locked()" /></label>
-        <label>Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="action.locked()" /></label>
         <label
-          ><input type="checkbox" [(ngModel)]="accepted" [disabled]="action.locked()" />Я проверил время,
-          места, состав и возраст гостей и согласен со стоимостью.</label
+          >Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="action.locked()"
+        /></label>
+        <label
+          ><input type="checkbox" [(ngModel)]="accepted" [disabled]="action.locked()" />Я проверил
+          время, места, состав и возраст гостей и согласен со стоимостью.</label
         >
         @if (action.status() !== 403) {
-          <button class="primary" [disabled]="action.locked() || !accepted || !buyer" (click)="create()">
+          <button
+            class="primary"
+            [disabled]="action.locked() || !accepted || !buyer"
+            (click)="create()"
+          >
             Создать отдельный заказ
           </button>
         }
       } @else {
         <div class="work-row">
           <label
-            >Новое начало<input type="datetime-local" [(ngModel)]="start" [disabled]="action.locked()"
+            >Новое начало<input
+              type="datetime-local"
+              [(ngModel)]="start"
+              [disabled]="action.locked()"
           /></label>
           <label
             >Окончание<input
@@ -86,11 +100,26 @@ export class CabinetQuote {
               [attr.aria-invalid]="!!end && end <= start"
           /></label>
         </div>
-        <label
-          >Идентификаторы мест через запятую, если хотите их изменить<input
-            [(ngModel)]="resources"
-            [disabled]="action.locked()"
-        /></label>
+        <p>По умолчанию проверим те же места. Если они заняты, выберите другие.</p>
+        @if (places().length) {
+          <details>
+            <summary>Изменить места · {{ selected.length || 'как в прошлом заказе' }}</summary>
+            <div class="work-row">
+              @for (place of places(); track place.id) {
+                <button
+                  [disabled]="action.locked()"
+                  [attr.aria-pressed]="selected.includes(place.id)"
+                  (click)="toggle(place.id)"
+                >
+                  {{ place.label }}
+                </button>
+              }
+            </div>
+            <button [disabled]="action.locked() || !selected.length" (click)="selected = []">
+              Вернуть прежние места
+            </button>
+          </details>
+        }
         @if (action.status() !== 403) {
           <button
             class="primary"
@@ -105,7 +134,37 @@ export class CabinetQuote {
     </section>
   `,
 })
-export class RepeatOrder {
+export class RepeatOrder implements OnInit {
+  readonly originalStart = input.required<string>();
+  readonly originalEnd = input.required<string>();
+  readonly department = input.required<string>();
+  readonly places = signal<Layout['resources']>([]);
+  selected: string[] = [];
+  toggle(id: string) {
+    this.selected = this.selected.includes(id)
+      ? this.selected.filter((x) => x !== id)
+      : [...this.selected, id];
+  }
+  ngOnInit() {
+    const day = addDays(todayEkb(), 1);
+    const overnight =
+      todayEkb(new Date(this.originalStart())) !== todayEkb(new Date(this.originalEnd()));
+    this.start = day + 'T' + timeEkb(this.originalStart());
+    this.end = (overnight ? addDays(day, 1) : day) + 'T' + timeEkb(this.originalEnd());
+    const profile = this.action.api.state.current();
+    this.name = profile?.name || '';
+    this.phone = profile?.phone || '';
+    void this.action.api
+      .request<Layout>(
+        'departments/' + encodeURIComponent(this.department()) + '/resources',
+        'GET',
+        undefined,
+        undefined,
+        '',
+      )
+      .then((plan) => this.places.set(plan.resources))
+      .catch(() => this.places.set([]));
+  }
   readonly id = input.required<string>();
   readonly added = output<string>();
   readonly action = inject(VisitorAction);
@@ -113,7 +172,7 @@ export class RepeatOrder {
   readonly result = signal<{ selection: Selection; quote: Quote } | null>(null);
   start = '';
   end = '';
-  resources = '';
+
   name = '';
   phone = '';
   accepted = false;
@@ -121,10 +180,7 @@ export class RepeatOrder {
     return buyerData(this.name, this.phone);
   }
   calculate() {
-    const ids = this.resources
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const ids = this.selected;
     return this.action.send<{ selection: Selection; quote: Quote }>(
       'cabinet/orders/' + this.id() + '/repeat-quote',
       {

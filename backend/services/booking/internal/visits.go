@@ -82,6 +82,7 @@ func operationalEvent(ctx context.Context, tx pgx.Tx, action, id string, data an
 }
 func (s *Service) visit(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		AgeChecked bool    `json:"age_checked,omitempty"`
 		Index      int     `json:"seat_index" validate:"min=0,max=100"`
 		Department *string `json:"department_id" validate:"omitempty,min=1,max=80"`
 		Code       string  `json:"code" validate:"max=128"`
@@ -133,10 +134,10 @@ func (s *Service) visit(w http.ResponseWriter, r *http.Request) {
 	if op.Replay(w, r) {
 		return
 	}
-	var lead int
-	e = tx.QueryRow(ctx, `SELECT d.entry_lead_minutes FROM orders o JOIN departments d ON d.id=o.department_id
+	var lead, ageChecks int
+	e = tx.QueryRow(ctx, `SELECT d.entry_lead_minutes,coalesce((o.quote->>'age_checks')::int,0) FROM orders o JOIN departments d ON d.id=o.department_id
  WHERE o.id=$1 AND d.bath_id=$2 AND ($6::text IS NULL OR d.id=$6) AND o.status='confirmed' AND ($7 OR `+settledForEntry+`) AND o.ticket_hash IS NOT NULL AND ($3 OR o.ticket_hash=$4)
- AND ($7 OR NOT ($5=ANY(o.returned_seats) OR ($5=0 AND cardinality(o.returned_seats)>0))) AND ($5::int=0 OR (d.mode='session' AND $5<=jsonb_array_length(coalesce(o.quote->'admission_groups',o.quote->'resources')))) FOR UPDATE OF o`, id, in.Bath, in.Code == "", platform.Hash(s.ticketToken(id, generation)), in.Index, in.Department, in.Action == "exit").Scan(&lead)
+ AND ($7 OR NOT ($5=ANY(o.returned_seats) OR ($5=0 AND cardinality(o.returned_seats)>0))) AND ($5::int=0 OR (d.mode='session' AND $5<=jsonb_array_length(coalesce(o.quote->'admission_groups',o.quote->'resources')))) FOR UPDATE OF o`, id, in.Bath, in.Code == "", platform.Hash(s.ticketToken(id, generation)), in.Index, in.Department, in.Action == "exit").Scan(&lead, &ageChecks)
 	if e == pgx.ErrNoRows {
 		e = missing
 	}
@@ -145,6 +146,10 @@ func (s *Service) visit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Action == "enter" {
+		if ageChecks > 0 && !in.AgeChecked {
+			platform.Fail(w, platform.Conflict("age_check_required", "Подтвердите проверку возраста детей по документам"))
+			return
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO ticket_visits(order_id,entered_by,seat_index) SELECT id,$2,$3 FROM orders
  WHERE id=$1 AND NOT EXISTS(SELECT FROM ticket_visits WHERE order_id=$1 AND (seat_index=0)<>($3::int=0))
  AND starts_at<=statement_timestamp()+$4::int*interval '1 minute' AND ends_at>statement_timestamp() AND ticket_expires_at>statement_timestamp()
@@ -161,7 +166,11 @@ func (s *Service) visit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if e == nil {
-		e = operationalEvent(ctx, tx, "visit."+in.Action, id, map[string]any{"test_mode": true, "reason": in.Reason, "seat_index": in.Index})
+		details := map[string]any{"test_mode": true, "reason": in.Reason, "seat_index": in.Index}
+		if in.Action == "enter" && ageChecks > 0 {
+			details["age_checks"] = ageChecks
+		}
+		e = operationalEvent(ctx, tx, "visit."+in.Action, id, details)
 	}
 	if e != nil {
 		platform.Fail(w, e)

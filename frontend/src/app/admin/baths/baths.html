@@ -1,6 +1,6 @@
 <header class="spread">
   <h1 class="admin-h1">Бани</h1>
-  @if (!demo && auth.can("baths/new")) {
+  @if (!demo && auth.can('baths/new')) {
     <a class="btn btn-primary" routerLink="/admin/baths/new">Создать баню</a>
   }
 </header>
@@ -10,7 +10,9 @@
 } @else if (banyas.error(); as error) {
   <app-load-error [message]="err(error)" (retry)="banyas.reload()" />
   @if (page() > 1) {
-    <button class="btn btn-ghost self-start" type="button" (click)="changePage(-1)">Предыдущая страница</button>
+    <button class="btn btn-ghost self-start" type="button" (click)="changePage(-1)">
+      Предыдущая страница
+    </button>
   }
 } @else if (banyas.isLoading()) {
   <p class="note" role="status">Загружаем бани…</p>
@@ -20,9 +22,13 @@
       <li class="card admin bath-row">
         <div class="bath-info">
           <h2 class="ct">{{ bath.name }}</h2>
-          <span>{{ bath.address }}</span>
+          <address>{{ bath.address }}</address>
           <div class="cluster">
-            <span class="badge" [class.badge-confirmed]="bath.active" [class.badge-draft]="!bath.active">
+            <span
+              class="badge"
+              [class.badge-confirmed]="bath.active"
+              [class.badge-draft]="!bath.active"
+            >
               {{ bath.active ? 'Активна' : 'В архиве' }}
             </span>
             @if (bath.syncStatus === 'pending') {
@@ -33,10 +39,19 @@
           </div>
         </div>
         @if (auth.can('departments')) {
-          <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id, 'readiness']">Готовность</a>
-          <a class="btn btn-ghost" routerLink="/admin/departments" [queryParams]="{bath_id:bath.id}">Отделения</a>
-        <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id]"
-           [attr.aria-label]="'Редактировать: ' + bath.name">Редактировать</a> }
+          <nav class="cluster" [attr.aria-label]="'Управление: ' + bath.name">
+            <a
+              class="btn btn-primary"
+              routerLink="/admin/departments"
+              [queryParams]="{ bath_id: bath.id }"
+              >Управлять отделениями</a
+            >
+            <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id, 'readiness']"
+              >Проверить готовность</a
+            >
+            <a class="btn btn-ghost" [routerLink]="['/admin/baths', bath.id]">Изменить баню</a>
+          </nav>
+        }
       </li>
     } @empty {
       <li class="card admin">Нет доступных бань. Обратитесь к владельцу для настройки доступа.</li>
@@ -44,9 +59,23 @@
   </ul>
   @if (page() > 1 || banyas.value().hasNext) {
     <nav class="cluster" aria-label="Страницы списка бань">
-      <button class="btn btn-ghost" type="button" [disabled]="page() === 1" (click)="changePage(-1)">Назад</button>
+      <button
+        class="btn btn-ghost"
+        type="button"
+        [disabled]="page() === 1"
+        (click)="changePage(-1)"
+      >
+        Назад
+      </button>
       <span>Страница {{ page() }}</span>
-      <button class="btn btn-ghost" type="button" [disabled]="!banyas.value().hasNext" (click)="changePage(1)">Далее</button>
+      <button
+        class="btn btn-ghost"
+        type="button"
+        [disabled]="!banyas.value().hasNext"
+        (click)="changePage(1)"
+      >
+        Далее
+      </button>
     </nav>
   }
 }

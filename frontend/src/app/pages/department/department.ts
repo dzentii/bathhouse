@@ -1,3 +1,4 @@
+import { WalkPrices } from '../../shared/walk-prices';
 import { HostListener, Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { rxResource } from '@angular/core/rxjs-interop';
@@ -12,7 +13,7 @@ import { ClosureNotices } from '../../shared/closure-notices';
 
 @Component({
   selector: 'app-department',
-  imports: [RouterLink, SiteHeader, SiteFooter, Icon, LoadError, MoneyPipe, ClosureNotices],
+  imports: [WalkPrices, RouterLink, SiteHeader, SiteFooter, Icon, LoadError, MoneyPipe, ClosureNotices],
   templateUrl: './department.html',
   styleUrl: './department.scss',
 })

@@ -5,13 +5,14 @@ import { Performance } from './performance';
 import { Component, inject } from '@angular/core';
 import { Accounting } from '../core/api/accounting';
 import { Workspace, controls, iso } from './workspace';
-import { daysBetween } from '../core/format';
+import { addDays, daysBetween, plural } from '../core/format';
 import {
   PeriodOperationalReport,
   OperationalReportOrders,
   SnapshotPage,
   SnapshotInfo,
   SavedReport,
+  ManagedDepartment,
 } from '../core/api/contract';
 export function reportingRange(from: string, to: string) {
   const days = daysBetween(from, to);
@@ -27,6 +28,15 @@ export function csvCell(value: unknown) {
   const s = String(value ?? '');
   return '"' + (/^[\s]*[=+@-]/.test(s) ? "'" : '') + s.replaceAll('"', '""') + '"';
 }
+export function reportDepartmentLabel(
+  id: string,
+  departments: Pick<ManagedDepartment, 'id' | 'name'>[],
+) {
+  return departments.find((department) => department.id === id)?.name ?? `Код отделения: ${id}`;
+}
+export function operationCountLabel(count: number) {
+  return `${count} ${plural(count, 'операция', 'операции', 'операций')}`;
+}
 function saveCsv(blob: Blob, name: string) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -41,6 +51,7 @@ function saveCsv(blob: Blob, name: string) {
 })
 export class Page extends Workspace {
   private readonly exportApi = inject(Accounting);
+  readonly operationCountLabel = operationCountLabel;
   from = this.today;
   to = this.today;
   start = this.today + 'T00:00';
@@ -107,6 +118,9 @@ export class Page extends Workspace {
   get paid() {
     return this.details.reduce((n, r) => n + r.test_paid_kopecks, 0);
   }
+  departmentLabel(id: string) {
+    return reportDepartmentLabel(id, this.deps);
+  }
   get saleRange() {
     const span = Date.parse(iso(this.end)) - Date.parse(iso(this.start));
     return span > 0 && span <= 14 * 86400000;
@@ -115,6 +129,13 @@ export class Page extends Workspace {
     this.next = undefined;
     this.details = [];
     this.loaded = false;
+  }
+  period(first: number, last: number) {
+    if (this.busy()) return;
+    this.from = addDays(this.today, first);
+    this.to = addDays(this.today, last);
+    this.dates();
+    this.refresh();
   }
   dates() {
     this.refunds = undefined;
@@ -163,6 +184,12 @@ export class Page extends Workspace {
       from: iso(this.start),
       until: iso(this.end),
     });
+  }
+  useSummaryDates() {
+    if (!this.valid || this.busy()) return;
+    this.start = this.from + 'T00:00';
+    this.end = addDays(this.to, 1) + 'T00:00';
+    this.sales = undefined;
   }
   shift() {
     this.run(() => this.reconcile());

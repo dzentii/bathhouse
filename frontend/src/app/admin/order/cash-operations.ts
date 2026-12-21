@@ -87,6 +87,7 @@ export class CashOperations extends Workspace implements OnChanges {
   get canCorrect() {
     return (
       this.ticketSale &&
+      !this.order.hasMoveAdjustment &&
       this.shift?.id === this.order.shiftId &&
       this.shift?.test_mode &&
       !this.shift.closed_at &&
@@ -102,7 +103,7 @@ export class CashOperations extends Workspace implements OnChanges {
   ngOnChanges(changes: SimpleChanges) {
     if (!changes['order']) return;
     const previous: OrderView | undefined = changes['order'].previousValue;
-    if (previous?.id !== this.order.id) {
+    if (previous?.id !== this.order.id || previous?.refunded !== this.order.refunded) {
       this.pending = undefined;
       this.correctedShift = undefined;
       this.error.set('');

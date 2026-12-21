@@ -1,3 +1,4 @@
+import { DayOverview } from './day-overview';
 import { Component, HostListener } from '@angular/core';
 import { controls, Workspace } from './workspace';
 import type { OperationCounts, OperationsSummary } from '../core/api/contract';
@@ -5,11 +6,15 @@ import { StaffError } from '../core/api/staff';
 import { hasBathAccess } from '../core/staff-access';
 import { issueKeys, issues } from './order-issues';
 
-@Component({ imports: controls, templateUrl: './operations.html', styleUrl: './operations.scss' })
+@Component({ imports: [...controls, DayOverview], templateUrl: './operations.html', styleUrl: './operations.scss' })
 export class Page extends Workspace {
   rows: OperationCounts[] = [];
   readonly labels = issues;
   readonly keys = issueKeys.filter((k) => k !== 'balance_due' && k !== 'balance_overdue');
+
+  hasAttention(row: OperationCounts) {
+    return row.balance_due !== 0 || !!row.balance_overdue || this.keys.some((key) => !!row[key]);
+  }
 
   constructor() {
     super();

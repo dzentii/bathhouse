@@ -74,7 +74,8 @@ def call(method, path, template=None, body=None, token=None, key=None, want=200,
             raise SystemExit(f'{method} {template}: schema mismatch at {location}') from None
     elif 'text/csv' in definition.get('content', {}):
         value = list(csv.reader(io.StringIO(data.decode('utf-8-sig')), delimiter=';'))
-        assert value[0][0] == 'Время Екатеринбург' and all(len(row) == 16 for row in value)
+        assert value[0][0] == 'Время Екатеринбург' and value[0][-1] == 'Ключ строки' and all(len(row) == 18 for row in value)
+        assert len({row[-1] for row in value[1:]}) == len(value) - 1
         assert all(int(row[10]) - int(row[11]) == int(row[13]) for row in value[1:])
     elif 'text/plain' in definition.get('content', {}):
         value = data.decode()

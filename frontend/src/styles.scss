@@ -261,3 +261,44 @@ app-notice, app-load-error { display: block; }
 .work input[aria-invalid=true],.work .invalid input,.work .invalid textarea{outline:2px solid #aa3824}
 @media(max-width:600px){.work .admin-h1{font-size:34px}.work section,.work details,.work article{padding:12px}.work-row label{flex:1 1 144px}}
 @media print{app-admin-layout .top,app-admin-layout .side,.work button,.work work-scope,.work .no-print{display:none!important}}
+
+@media print {
+  body:has(.paper-copy) *:not(:has(.paper-copy)):not(.paper-copy):not(.paper-copy *) { display:none !important; }
+  body:has(.paper-copy), body *:has(.paper-copy) {
+    display:block!important; margin:0!important; padding:0!important; width:auto!important; max-width:none!important;
+    height:auto!important; min-height:0!important; overflow:visible!important; background:white!important;
+  }
+}
+
+app-admin-layout {
+  .admin-h1 { font-size: clamp(34px, 3.2vw, 42px); line-height: 1.1; }
+  .work :is(section, article, details) { border-radius: 12px; }
+  .work :is(button, input:not([type=checkbox]), select, textarea), .work-note, .work-error { border-radius: 7px; }
+  .work work-status:empty { display: none; }
+  .work p { line-height: 1.5; }
+  .work a { text-underline-offset: 3px; }
+  .work :is(input, select, textarea):focus-visible { outline-offset: 1px; }
+}
+app-admin-layout {
+  .work .filter-panel {
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .work .balance-tag {
+    color: var(--warn-text);
+    background: var(--warn-bg);
+    padding: 8px 12px;
+    border-radius: 6px;
+  }
+  .work .employee-directory .work-list .work-row {align-items: center}
+  .work .employee-directory .work-list button {min-width: min(230px,100%);text-align:left}
+  .work .employee-directory .work-list details {width:100%}
+}
+app-admin-layout .work details.event {
+  padding: 12px 16px;
+  summary {line-height: 1.6; min-height: 26px}
+  span {display:inline-block;font-size:14px;color:var(--text-2);font-weight:400;margin-left:10px}
+  @media(min-width:1000px){span {float:right}}
+}

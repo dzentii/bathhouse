@@ -19,7 +19,7 @@ func TestLayoutPublication(t *testing.T) {
 	type plan struct {
 		Version   int
 		Resources []struct {
-			ID, Label, Row                string
+			ID, Label, Row, Comment       string
 			X, Y, Width, Height, Rotation int
 		}
 		Elements []struct{ Kind string }
@@ -44,7 +44,7 @@ func TestLayoutPublication(t *testing.T) {
 	sel := s.find(d.ID, 1)
 	seat := map[string]any{"id": sel.ResourceIDs[0], "x": 90, "y": 110, "row": "А", "rotation": 90, "width": 30, "height": 40}
 	wall := map[string]any{"id": "w1", "kind": "wall", "x": 400, "y": 300, "width": 400, "height": 10}
-	added := map[string]any{"label": "75", "row": "Б", "x": 120, "y": 160, "width": 30, "height": 40}
+	added := map[string]any{"label": "75", "row": "Б", "comment": "Рядом с окном", "x": 120, "y": 160, "width": 30, "height": 40}
 	patch := map[string]any{"version": original.Version, "revision": 0, "resources": []any{seat, added}, "elements": []any{wall}}
 	var rev, replayed revision
 	key := uuid.NewString()
@@ -60,6 +60,13 @@ func TestLayoutPublication(t *testing.T) {
 	var live plan
 	s.call("GET", public, "", "", nil, 200, &live)
 	require.Equal(t, original, live)
+	const picks = "/api/v1/admin/cashier/picks"
+	var pick struct{ ID string }
+	pickBody := map[string]any{"department_id": d.ID, "starts_at": sel.StartsAt, "ends_at": sel.EndsAt, "resource_ids": sel.ResourceIDs}
+	s.call("POST", picks, s.admin, "", pickBody, 200, &pick)
+	s.call("POST", path+"/publish", s.admin, "", rev, 409, nil)
+	pickBody["resource_ids"], pickBody["previous_id"] = []string{}, pick.ID
+	s.call("POST", picks, s.admin, "", pickBody, 200, nil)
 	heldOrder := s.create(sel)
 	s.hold(heldOrder)
 	t.Cleanup(func() { s.release(heldOrder) })
@@ -81,6 +88,9 @@ func TestLayoutPublication(t *testing.T) {
 	require.Len(t, live.Resources, 3)
 	require.Len(t, live.Elements, 1)
 	require.Equal(t, "Б", live.Resources[2].Row)
+	require.Empty(t, live.Resources[2].Comment)
+	s.call("GET", path, s.admin, "", nil, 200, &state)
+	require.Equal(t, "Рядом с окном", state.Published.Resources[2].Comment)
 	for _, a := range live.Resources {
 		if a.ID == seat["id"] {
 			require.Equal(t, "А", a.Row)
@@ -90,6 +100,7 @@ func TestLayoutPublication(t *testing.T) {
 	}
 	s.call("GET", path, s.admin, "", nil, 200, &state)
 	require.Nil(t, state.Draft)
+	state.Published.Resources[2].Comment = ""
 	require.Equal(t, live, state.Published)
 	// An edit through the original resource API invalidates the base version.
 	s.call("PATCH", path+"/draft", s.admin, "", map[string]any{"version": live.Version, "revision": 0, "elements": []any{}}, 200, &rev)

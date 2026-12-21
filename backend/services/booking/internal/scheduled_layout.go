@@ -57,6 +57,7 @@ func lastUse(ctx context.Context, tx pgx.Tx, id string, changed []string) (*time
 	var last *time.Time
 	err := tx.QueryRow(ctx, `SELECT max(until_at) FROM (
  SELECT max(upper(span)) until_at FROM allocations WHERE resource_id=ANY($1) AND active
+ UNION ALL SELECT max(busy_until) FROM cashier_picks WHERE department_id=$2 AND resource_ids && $1 AND expires_at>clock_timestamp()
  UNION ALL SELECT max(ends_at) FROM resource_blocks WHERE department_id=$2 AND active AND resource_ids && $1
  ) uses`, changed, id).Scan(&last)
 	return last, err

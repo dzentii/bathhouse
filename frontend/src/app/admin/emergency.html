@@ -1,11 +1,19 @@
 <div class="work">
   <h1 class="admin-h1">Аварийные закрытия</h1>
   <div class="work-row">
-    <button [disabled]="busy() || !!pending" [attr.aria-pressed]="section === 'journal'" (click)="show('journal')">
+    <button
+      [disabled]="busy() || !!pending"
+      [attr.aria-pressed]="section === 'journal'"
+      (click)="show('journal')"
+    >
       Журнал закрытий
     </button>
     @if (admin) {
-      <button [disabled]="busy() || !!pending" [attr.aria-pressed]="section === 'new'" (click)="show('new')">
+      <button
+        [disabled]="busy() || !!pending"
+        [attr.aria-pressed]="section === 'new'"
+        (click)="show('new')"
+      >
         Новое закрытие
       </button>
     }
@@ -15,7 +23,10 @@
   @if (pending) {
     <section>
       <strong>Результат не подтверждён</strong>
-      <p>Повторите исходный запрос. До получения ответа не создавайте новое закрытие и не повторяйте выдачу.</p>
+      <p>
+        Повторите исходный запрос. До получения ответа не создавайте новое закрытие и не повторяйте
+        выдачу.
+      </p>
       <button [disabled]="busy()" (click)="retry()">Повторить исходный запрос</button>
     </section>
   }
@@ -46,52 +57,74 @@
             <select [(ngModel)]="mode" (ngModelChange)="modeChanged()">
               <option value="pause">Приостановить продажи</option>
               <option value="cancel">Отменить посещения за период</option>
-              <option value="session" [disabled]="current?.mode !== 'session'">Отменить фиксированный сеанс</option>
+              <option value="session" [disabled]="current?.mode !== 'session'">
+                Отменить фиксированный сеанс
+              </option>
             </select>
           </label>
         </div>
         @if (mode === 'pause') {
           <p>
-            Новые продажи на выбранное время остановятся. Резервы, билеты и ручные брони сохранятся. При необходимости
-            оформите отмену отдельно.
+            Новые продажи на выбранное время остановятся. Резервы, билеты и ручные брони сохранятся.
+            При необходимости оформите отмену отдельно.
           </p>
         } @else {
           <p class="work-error">
-            Пересекающиеся посещения отменятся. Неоплаченные резервы и ручные брони снимаются целиком. В оплаченной
-            группе могут отмениться отдельные места. Дети остаются с сопровождающим. После общего прохода группа
-            неделима.
+            Пересекающиеся посещения отменятся. Неоплаченные резервы и ручные брони снимаются
+            целиком. В оплаченной группе могут отмениться отдельные места. Дети остаются с
+            сопровождающим. После общего прохода группа неделима.
           </p>
         }
         <h3>Время посещения по Екатеринбургу</h3>
         <div class="work-row">
           @if (mode === 'session') {
-            <label>Дата сеанса<input type="date" [(ngModel)]="sessionDate" (ngModelChange)="resetSlot()" /></label>
+            <label
+              >Дата сеанса<input
+                type="date"
+                [(ngModel)]="sessionDate"
+                (ngModelChange)="resetSlot()"
+            /></label>
             <label
               >Сеанс по расписанию
               <select [(ngModel)]="slot" (ngModelChange)="invalidate()">
-                <option [ngValue]="-1">{{ slots.length ? 'Выберите сеанс' : 'Нет доступных сеансов' }}</option>
+                <option [ngValue]="-1">
+                  {{ slots.length ? 'Выберите сеанс' : 'Нет доступных сеансов' }}
+                </option>
                 @for (s of slots; track $index) {
-                  <option [ngValue]="$index">{{ s.start }} — {{ s.end }} · {{ names[s.gender] }}</option>
+                  <option [ngValue]="$index">
+                    {{ s.start }} — {{ s.end }} · {{ names[s.gender] }}
+                  </option>
                 }
               </select>
             </label>
             <button (click)="modeChanged()">Обновить расписание</button>
           } @else {
             <label
-              >С, включительно<input type="datetime-local" [(ngModel)]="from" (ngModelChange)="invalidate()"
+              >С, включительно<input
+                type="datetime-local"
+                [(ngModel)]="from"
+                (ngModelChange)="invalidate()"
             /></label>
             <label
-              >До, не включая<input type="datetime-local" [(ngModel)]="until" (ngModelChange)="invalidate()"
+              >До, не включая<input
+                type="datetime-local"
+                [(ngModel)]="until"
+                (ngModelChange)="invalidate()"
             /></label>
           }
         </div>
         <small>Период до 366 дней. Конец должен быть в будущем.</small>
         <label
           >Публичная причина
-          <textarea rows="2" required [(ngModel)]="reason" (ngModelChange)="invalidate()"></textarea>
+          <textarea
+            rows="2"
+            required
+            [(ngModel)]="reason"
+            (ngModelChange)="invalidate()"
+          ></textarea>
           <small [class.work-error]="reason && !validReason(reason)"
-            >Этот текст увидят посетители. От 3 до 300 символов в одну строку, без контактов и внутренних
-            сведений.</small
+            >Этот текст увидят посетители. От 3 до 300 символов в одну строку, без контактов и
+            внутренних сведений.</small
           >
         </label>
         <button (click)="inspect()" [disabled]="!request">Проверить последствия</button>
@@ -100,7 +133,10 @@
         @let p = check.plan;
         <section>
           <h2>{{ modes[check.request.mode] }} · {{ objectName(check.request) }}</h2>
-          <p>{{ dt(check.request.starts_at) }} — {{ dt(check.request.ends_at) }} · {{ check.request.public_reason }}</p>
+          <p>
+            {{ dt(check.request.starts_at) }} — {{ dt(check.request.ends_at) }} ·
+            {{ check.request.public_reason }}
+          </p>
           <div class="totals">
             <span
               >Заказов <b>{{ p.items.length }}</b></span
@@ -121,18 +157,25 @@
               · Организуйте выход людей и проверьте его по журналу посещений.
             }
           </strong>
-          <div class="work-list impacts">
+          <details class="impact-list">
+            <summary>Подробно по заказам · {{ p.items.length }}</summary>
+            <div class="work-list impacts">
             @for (i of p.items; track i.order_id) {
               <div>
-                <a [routerLink]="['/admin/orders', i.order_id]">{{ i.order_id }}</a> · версия {{ i.version }} ·
-                {{ i.department_id }} · {{ dt(i.starts_at) }}
+                <a [routerLink]="['/admin/orders', i.order_id]">Открыть заказ</a> ·
+                {{ dt(i.starts_at) }}
+                <details>
+                  <summary>Технические сведения</summary>
+                  <p>Отделение {{ i.department_id }} · заказ {{ i.order_id }}</p>
+                </details>
                 <p>
-                  {{ states[i.state] }} · {{ methods[i.method] }} · {{ money(i.refund_kopecks) }} · {{ places(i) }} ·
-                  внутри {{ i.inside_guests }}
+                  {{ states[i.state] }} · {{ methods[i.method] }} · {{ money(i.refund_kopecks) }} ·
+                  {{ places(i) }} · внутри {{ i.inside_guests }}
                 </p>
               </div>
             }
-          </div>
+            </div>
+          </details>
           <button class="primary" [disabled]="!request" (click)="apply()">
             {{ mode === 'pause' ? 'Подтвердить паузу' : 'Подтвердить отмену посещений' }}
           </button>
@@ -141,7 +184,7 @@
     } @else if (section === 'journal') {
       @if (created; as c) {
         <p class="work-note" role="status">
-          Закрытие {{ c.closure_id }} зарегистрировано · версия {{ c.version }} · затронуто заказов {{ c.affected }} · к
+          Закрытие {{ c.closure_id }} зарегистрировано · затронуто заказов {{ c.affected }} · к
           возврату {{ money(c.refund_kopecks) }}
         </p>
       }
@@ -151,31 +194,37 @@
       @for (title of periods; track title; let n = $index) {
         @let entries = group(n);
         @if (entries.length) {
-          <section>
-            <h2>{{ title }} · {{ entries.length }}</h2>
+          <details class="closure-period">
+            <summary>{{ title }} · {{ entries.length }}</summary>
             <div class="work-list">
               @for (c of entries; track c.closure_id) {
                 <div class="entry">
                   <strong>{{ modes[c.mode] }} · {{ objectName(c) }}</strong>
                   <p>{{ dt(c.starts_at) }} — {{ dt(c.ends_at) }} · {{ c.public_reason }}</p>
-                  <small
-                    >Создано {{ dt(c.created_at) }} · сотрудник {{ c.actor_id }} · закрытие {{ c.closure_id }}</small
-                  >
+                  <small>Создано {{ dt(c.created_at) }}</small>
+                  <details>
+                    <summary>Сведения о закрытии</summary>
+                    <p>Сотрудник {{ c.actor_id }} · номер {{ c.closure_id }}</p>
+                  </details>
                   @if (c.resumed_at) {
                     <p>Снято {{ dt(c.resumed_at) }} · {{ c.resumed_by }} · {{ c.resume_reason }}</p>
                   }
                   <div class="work-row">
                     <button (click)="open(c)">Открыть · заказов {{ c.affected }}</button>
-                    <button (click)="open(c, 'desk_due')">К выдаче {{ money(c.desk_due_kopecks) }}</button>
+                    <button (click)="open(c, 'desk_due')">
+                      К выдаче {{ money(c.desk_due_kopecks) }}
+                    </button>
                     @if (admin) {
-                      <button (click)="open(c, 'contact')">Связаться · {{ c.pending_contacts }}</button>
+                      <button (click)="open(c, 'contact')">
+                        Связаться · {{ c.pending_contacts }}
+                      </button>
                       <button (click)="open(c, 'inside')">Проверить выход</button>
                     }
                   </div>
                 </div>
               }
             </div>
-          </section>
+          </details>
         }
       }
       @if (!rows.length && !busy() && !error()) {
@@ -185,26 +234,33 @@
       <section>
         <h2>{{ modes[c.mode] }} · {{ objectName(c) }}</h2>
         <p>{{ dt(c.starts_at) }} — {{ dt(c.ends_at) }} · {{ c.public_reason }}</p>
-        <small
-          >Закрытие {{ c.closure_id }} · версия {{ c.version }} · создано {{ dt(c.created_at) }} ·
-          {{ c.actor_id }}</small
-        >
+        <details>
+          <summary>Сведения о закрытии</summary>
+          <p>
+            Номер {{ c.closure_id }} · создано {{ dt(c.created_at) }} · сотрудник {{ c.actor_id }}
+          </p>
+        </details>
         @if (c.resumed_at) {
           <p>Снято {{ dt(c.resumed_at) }} · {{ c.resumed_by }} · {{ c.resume_reason }}</p>
         } @else if (canResume(c)) {
           <details>
             <summary>Снять ограничение досрочно</summary>
-            <p>Другие ограничения останутся в силе. Снятие не восстановит отменённые билеты и не прекратит возвраты.</p>
+            <p>
+              Другие ограничения останутся в силе. Снятие не восстановит отменённые билеты и не
+              прекратит возвраты.
+            </p>
             <label
               >Причина снятия · 3–300 символов без переносов строк
               <textarea rows="2" [(ngModel)]="resumeReason"></textarea>
             </label>
-            <button [disabled]="!validReason(resumeReason)" (click)="resume(c)">Снять ограничение</button>
+            <button [disabled]="!validReason(resumeReason)" (click)="resume(c)">
+              Снять ограничение
+            </button>
           </details>
         }
       </section>
       <section>
-        <h2>Заказы · к выдаче {{ money(c.desk_due_kopecks) }}</h2>
+        <h2>Заказы и возвраты · к выдаче {{ money(c.desk_due_kopecks) }}</h2>
         @if (shift; as s) {
           <a routerLink="/admin/shifts" [queryParams]="{ bath_id: s.bath_id, shift: s.id }"
             >Смена {{ s.id }} · в кассе {{ money(s.expected_kopecks) }}</a
@@ -214,50 +270,65 @@
           <button [attr.aria-pressed]="!filter" (click)="changeFilter('')">
             {{ admin ? 'Все заказы' : 'Кассовые операции' }}
           </button>
-          <button [attr.aria-pressed]="filter === 'desk_due'" (click)="changeFilter('desk_due')">К выдаче</button>
+          <button [attr.aria-pressed]="filter === 'desk_due'" (click)="changeFilter('desk_due')">
+            К выдаче
+          </button>
           @if (admin) {
             <button [attr.aria-pressed]="filter === 'contact'" (click)="changeFilter('contact')">
               Связаться · {{ c.pending_contacts }}
             </button>
-            <button [attr.aria-pressed]="filter === 'inside'" (click)="changeFilter('inside')">Внутри</button>
+            <button [attr.aria-pressed]="filter === 'inside'" (click)="changeFilter('inside')">
+              Внутри
+            </button>
           }
           <button (click)="refresh()">Обновить заказы</button>
         </div>
         @if (filter === 'inside') {
           <p>
-            Пока гости внутри, список обновляется каждые 15 секунд. Проверьте фактический выход через сканер или журнал
-            посещений. Для отменённых посещений доступен выход по сохранённому QR или вручную, без доплаты за время.
+            Пока гости внутри, список обновляется каждые 15 секунд. Проверьте фактический выход
+            через сканер или журнал посещений. Для отменённых посещений доступен выход по
+            сохранённому QR или вручную, без доплаты за время.
           </p>
           @if (pollError) {
-            <p class="work-error" role="alert">Список обновить не удалось. Показаны предыдущие данные.</p>
+            <p class="work-error" role="alert">
+              Список обновить не удалось. Показаны предыдущие данные.
+            </p>
           }
         }
-        <small>Операции тестовые. Для посещения без закреплённых мест индекс 1 обозначает весь пропуск.</small>
+        <small
+          >Операции тестовые. Для посещения без закреплённых мест индекс 1 обозначает весь
+          пропуск.</small
+        >
         <div class="work-list">
           @for (i of items; track i.order_id) {
             <div class="entry" [class.target]="i.order_id === targetOrder">
               <strong>
                 @if (admin) {
-                  <a [routerLink]="['/admin/orders', i.order_id]">Заказ {{ i.order_id }}</a>
+                  <a [routerLink]="['/admin/orders', i.order_id]">Открыть заказ</a>
                 } @else {
-                  Заказ {{ i.order_id }}
+                  Заказ
                 }
-                · {{ i.department_id }} · {{ dt(i.starts_at) }}
+                · {{ dt(i.starts_at) }}
               </strong>
-              <p>{{ places(i) }} · версия {{ i.version }}</p>
+              <p>{{ places(i) }} · отделение {{ departmentName(i.department_id) }}</p>
               <p>
-                {{ states[i.state] }} · {{ methods[i.method] }} · <b>{{ money(i.refund_kopecks) }}</b>
+                {{ states[i.state] }} · {{ methods[i.method] }} ·
+                <b>{{ money(i.refund_kopecks) }}</b>
               </p>
               @if (i.inside_guests) {
                 <p class="work-error">
                   Внутри {{ i.inside_guests }} ·
-                  <a routerLink="/admin/visits" [queryParams]="{ bath_id: c.bath_id, department_id: i.department_id }"
+                  <a
+                    routerLink="/admin/visits"
+                    [queryParams]="{ bath_id: c.bath_id, department_id: i.department_id }"
                     >Проверить выход</a
                   >
                 </p>
               }
               @if (i.state === 'desk_due') {
-                <button (click)="settle(i)">Проверить и зарегистрировать выдачу · {{ money(i.refund_kopecks) }}</button>
+                <button (click)="settle(i)">
+                  Проверить и зарегистрировать выдачу · {{ money(i.refund_kopecks) }}
+                </button>
               } @else if (admin && i.state === 'web_queued') {
                 <p>
                   Задание в очереди не подтверждает выплату клиенту.
@@ -286,8 +357,8 @@
                 </p>
                 @if (filter === 'contact') {
                   <p>
-                    {{ i.buyer_name || 'Имя не указано' }} · {{ i.phone || 'Телефон недоступен' }}. Уведомления
-                    автоматически не отправляются.
+                    {{ i.buyer_name || 'Имя не указано' }} · {{ i.phone || 'Телефон недоступен' }}.
+                    Уведомления автоматически не отправляются.
                   </p>
                   <div class="work-row">
                     @for (outcome of outcomes; track outcome) {

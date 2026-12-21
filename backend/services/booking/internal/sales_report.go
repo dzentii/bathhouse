@@ -35,7 +35,7 @@ func (s *Service) salesReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	rows, err := s.DB.Query(ctx, moneyEvents+`SELECT bath_id,department_id,method,sum(refund)::bigint,count(*) FILTER(WHERE kind<>'refund'),sum(gross)::bigint,
+	rows, err := s.DB.Query(ctx, moneyEvents+`SELECT bath_id,department_id,method,sum(refund)::bigint,count(*) FILTER(WHERE kind NOT IN ('refund','move_refund')),sum(gross)::bigint,
  coalesce(sum(gross) FILTER(WHERE kind='deposit'),0)::bigint,
  coalesce(sum(gross) FILTER(WHERE kind='balance'),0)::bigint FROM entries
  GROUP BY 1,2,3 ORDER BY 1,2,3`, reportArgs(ctx, from, until, filters)...)

@@ -237,6 +237,19 @@ describe('HttpBookingApi', () => {
     });
   });
 
+  it('keeps a moved sauna ticket valid when only the price difference was refunded', async () => {
+    const read = firstValueFrom(api.getOrder('paid', 'access'));
+    http.expectOne('/api/v1/orders/paid').flush({
+      ...wireOrder, id: 'paid', booking_source: 'web', move_refund_kopecks: 60000,
+      deposit_paid_kopecks: 155000, balance_paid_at: startsAt, ticket_url: '/ticket/new',
+    });
+    const moved = await read;
+    expect(moved.moveRefund).toBe(60000);
+    expect(moved.fullyReturned).toBeFalsy();
+    expect(owesBalance(moved)).toBe(false);
+    expect(moved.ticketToken).toBe('new');
+  });
+
   it('does not request the remaining sauna payment after a full emergency refund of the deposit', async () => {
     const read = firstValueFrom(api.getOrder('paid', 'access'));
     http.expectOne('/api/v1/orders/paid').flush({ ...wireOrder, id: 'paid', booking_source: 'web',
@@ -560,6 +573,36 @@ describe('HttpBookingApi', () => {
       const checked = expect(request).rejects.toMatchObject({ code: 'conflict', conflictKind });
       http.expectOne('/api/v1/admin/orders/staff-order/reschedule').flush({ error: { code: serverCode } }, { status: 409, statusText: 'Conflict' });
       await checked;
+    }
+  });
+
+  it('rejects a replaced move offer and charges only the current difference after a full payment', async () => {
+    const path = '/api/v1/orders/transfer';
+    const order = {
+      ...wireOrder, id: 'transfer', status: 'confirmed', booking_source: 'web',
+      server_time: '2026-12-17T08:30:00Z', payment: { status: 'accepted' },
+      pending_move: {
+        price_hash: 'new', difference_kopecks: 20000, expires_at: '2026-12-17T08:40:00Z',
+        starts_at: startsAt, ends_at: endsAt, labels: ['1'],
+      },
+    };
+    const pay = (hash: string) => firstValueFrom(api.payTest(order.id, 'token', 'success', hash, 'move', hash));
+    const stale = pay('old');
+    http.expectOne(path).flush(order);
+    await expect(stale).rejects.toMatchObject({ code: 'conflict' });
+    http.expectNone(r => r.url === path + '/payments');
+    try {
+      const current = pay('new');
+      http.expectOne(path).flush(order);
+      http.expectOne(r => r.url === path + '/payments').flush({
+        provider: 'alfa_emulator', items: [{ id: 'original', status: 'accepted', part: 'full' }],
+      });
+      const post = http.expectOne({ method: 'POST', url: path + '/payments' });
+      expect(post.request.body).toEqual({ part: 'move', amount_kopecks: 20000, currency: 'RUB', price_hash: 'new' });
+      post.flush({ id: 'move', status: 'pending' });
+      await current;
+    } finally {
+      sessionStorage.removeItem('sb-payment:transfer');
     }
   });
 

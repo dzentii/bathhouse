@@ -3,7 +3,7 @@
   @if (current() && !current()?.fullyReturned) {
     <div class="no-print cluster">
       <button class="btn btn-ghost btn-sm" type="button" (click)="copy()"><app-icon name="copy" /> {{ copied() ? 'Ссылка скопирована' : 'Скопировать ссылку на весь билет' }}</button>
-      <button class="btn btn-ghost btn-sm" type="button" (click)="print()">Распечатать</button>
+      <button class="btn btn-ghost btn-sm" type="button" (click)="print()">{{ passes().length > 1 ? 'Печать всех QR-кодов' : 'Распечатать' }}</button>
       @if (pdf(); as url) { <a class="btn btn-ghost btn-sm" [href]="url" target="_blank" rel="noopener">Скачать PDF</a> }
     </div>
   }
@@ -13,6 +13,30 @@
   @if (current(); as o) {
     @if (transferError()) { <p class="disclaimer no-print" role="alert">{{ transferError() }}</p> }
     @if (o.fullyReturned) { <p>Все места возвращены. Билет недействителен.</p> } @else {
+    @if (embedded()) {
+      <div class="cluster no-print">
+      @if (pdf(); as url) {
+        <a class="btn btn-primary" [href]="url" download="ticket.pdf" referrerpolicy="no-referrer">Скачать PDF</a>
+      }
+      <button class="btn btn-ghost no-print" (click)="print()">{{ passes().length > 1 ? 'Печать всех QR-кодов' : 'Распечатать' }}</button>
+      </div>
+    }
+    @if (printable().length) {
+      <section class="paper-copy" aria-hidden="true">
+        <h2>{{ o.banya.name }} · {{ o.department.name }}</h2>
+        <div>{{o.banya.address}} · {{ full(o.selection.date) }} · {{o.selection.start}} – {{o.selection.end}}</div>
+        <small>Тестовый билет · Заказ {{o.id}} · Не даёт права прохода</small>
+        <div class="paper-grid">
+          @for (item of printable(); track $index) {
+            <div class="paper-pass">
+              <strong>{{ item.label }}</strong>
+              <img [src]="item.image" alt="" />
+              <span>{{ item.manual }}</span>
+            </div>
+          }
+        </div>
+      </section>
+    }
     <article aria-label="Электронный билет" class="ticket">
       <div class="band"><span>Тестовый электронный билет</span><span>{{o.quote.admission_groups?.length ? 'По группам' : passes().length ? 'По местам' : 'Общий билет'}}</span></div>
       <div class="paper">
@@ -91,16 +115,20 @@
         }
         <dl class="grid">
           <div><dt class="k">Дата</dt><dd class="v">{{ full(o.selection.date) }}</dd></div>
-          <div><dt class="k">Время</dt><dd class="v v-lg">{{ o.selection.start }} – {{ o.selection.end }}</dd><span class="hint">окончание фиксировано, без дополнительного времени</span></div>
+          <div><dt class="k">Время</dt><dd class="v v-lg">{{ o.selection.start }} – {{ o.selection.end }}</dd></div>
           <div><dt class="k">{{ o.selection.kind === 'session' ? 'Места' : 'Помещение' }}</dt><dd class="v v-lg">{{ res(o) }}</dd></div>
           <div><dt class="k">{{o.returnedSeats?.length ? 'Гости при покупке' : 'Гости'}}</dt><dd class="v">
             @for (g of guestLines(o); track g) { {{ g }}<br> }
           </dd></div>
+        </dl>
+        <details class="ticket-details"><summary>Тариф и состав оплаты</summary>
+          <dl class="grid">
           @if(o.quote.age_policy;as rule){<div><dt class="k">Условия при покупке</dt><dd>{{policyText(rule)}}</dd></div>}
           @for(line of o.quote.lines;track $index){<div><dt class="k">{{line.label}}</dt><dd>{{line.amount|money}}</dd></div>}
           @if (o.quote.tariffName) { <div><dt class="k">Тариф</dt><dd class="v">{{ o.quote.tariffName }}</dd></div> }
           @if (o.buyer.name) { <div><dt class="k">Покупатель</dt><dd class="v">{{ o.buyer.name }}</dd></div> }
-        </dl>
+          </dl>
+        </details>
         <div class="cut"></div>
         <div class="foot">
           <div class="stack stack-sm">

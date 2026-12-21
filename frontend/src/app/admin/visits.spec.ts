@@ -50,6 +50,30 @@ async function screen(role = 'admin') {
 }
 
 describe('Visit journal', () => {
+  it('shows the participant summary once and keeps the order number in details', async () => {
+    const { f } = await screen();
+    f.detectChanges();
+    const text = f.nativeElement.textContent as string;
+    expect(text.match(/Вся группа/g)).toHaveLength(1);
+    expect(text).toContain('Номер заказа');
+    expect(text).toContain(id);
+  });
+
+  it('shows order links only to staff who can open them', async () => {
+    const { f } = await screen('cashier');
+    f.detectChanges();
+    expect(f.nativeElement.querySelector('a[href*="/admin/orders/"]')).toBeNull();
+    expect(f.nativeElement.textContent).toContain(id);
+  });
+
+  it('formats elapsed time in readable units', async () => {
+    const { p } = await screen();
+    expect(p.elapsed(0)).toBe('нет');
+    expect(p.elapsed(59)).toBe('59 с');
+    expect(p.elapsed(3660)).toBe('1 ч 1 мин');
+    expect(p.elapsed(90000)).toBe('1 д 1 ч');
+  });
+
   it.each(['controller', 'manager', 'cashier'])('hides corrections from %s', async (role) => {
     const { p, f, api } = await screen(role);
     f.detectChanges();
@@ -147,7 +171,11 @@ describe('Visit journal', () => {
     p.changeNumber(id);
     api.send.mockResolvedValueOnce({ order_id: id });
     await p.lookup();
-    expect(api.send).toHaveBeenCalledWith('tickets/lookup', { order_id: id, bath_id: 3, department_id: 'hall' });
+    expect(api.send).toHaveBeenCalledWith('tickets/lookup', {
+      order_id: id,
+      bath_id: 3,
+      department_id: 'hall',
+    });
     expect(p.found).toBeDefined();
     await p.visit('enter');
     expect(api.send).toHaveBeenCalledTimes(1);
@@ -163,21 +191,27 @@ describe('Visit journal', () => {
     ['012345-6789ab cdefgh jkmnpq', false],
     ['BAN3.' + id + '.2.1.qr', true],
     ['future-qr', true],
-  ] as const)('preserves input through verification and a retried visit (%s)', async (code, scan) => {
-    const { p, api } = await screen('controller');
-    const body = { code, bath_id: 3, department_id: 'hall' };
-    api.send
-      .mockResolvedValueOnce({ admission_state: 'available', visit: body })
-      .mockRejectedValueOnce(new StaffError(0, 'offline', '', true))
-      .mockResolvedValueOnce(row);
-    await p.verify(code, scan);
-    await p.visit('enter');
-    await p.visit('enter');
-    expect(api.send.mock.calls[0].slice(0, 2)).toEqual(['tickets/verify', body]);
-    expect(api.send.mock.calls[1].slice(0, 2)).toEqual(['tickets/visit', { ...body, action: 'enter' }]);
-    expect(api.send.mock.calls[1]).toEqual(api.send.mock.calls[2]);
-    expect(api.send.mock.calls[1][5]).not.toBe(api.send.mock.calls[0][5]);
-    expect(p.ticket).toBeUndefined();
-    expect(p.code).toBe('');
-  });
+  ] as const)(
+    'preserves input through verification and a retried visit (%s)',
+    async (code, scan) => {
+      const { p, api } = await screen('controller');
+      const body = { code, bath_id: 3, department_id: 'hall' };
+      api.send
+        .mockResolvedValueOnce({ admission_state: 'available', visit: body })
+        .mockRejectedValueOnce(new StaffError(0, 'offline', '', true))
+        .mockResolvedValueOnce(row);
+      await p.verify(code, scan);
+      await p.visit('enter');
+      await p.visit('enter');
+      expect(api.send.mock.calls[0].slice(0, 2)).toEqual(['tickets/verify', body]);
+      expect(api.send.mock.calls[1].slice(0, 2)).toEqual([
+        'tickets/visit',
+        { ...body, action: 'enter' },
+      ]);
+      expect(api.send.mock.calls[1]).toEqual(api.send.mock.calls[2]);
+      expect(api.send.mock.calls[1][5]).not.toBe(api.send.mock.calls[0][5]);
+      expect(p.ticket).toBeUndefined();
+      expect(p.code).toBe('');
+    },
+  );
 });

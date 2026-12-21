@@ -3,9 +3,10 @@ import { provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VisitorAction, VisitorApi, passwordValid } from './visitor-api';
+import { VisitorAction, VisitorApi, passwordValid, phoneNumber } from './visitor-api';
 import { VisitorCode } from './code';
 import { CheckoutStore } from '../core/checkout.store';
+import { RepeatOrder } from './repeat';
 import { HistoryPage } from './history';
 
 describe('Visitor cabinet', () => {
@@ -17,7 +18,12 @@ describe('Visitor cabinet', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting(), VisitorAction],
+      providers: [
+        provideRouter([]),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        VisitorAction,
+      ],
     });
     http = TestBed.inject(HttpTestingController);
     api = TestBed.inject(VisitorApi);
@@ -26,6 +32,12 @@ describe('Visitor cabinet', () => {
     api.state.clear();
     vi.useRealTimers();
     http.verify();
+  });
+
+  it('normalizes both local phone prefixes before sending requests', () => {
+    expect(phoneNumber('8 (999) 000-00-01')).toBe(phone);
+    expect(phoneNumber('+7 999 000 00 01')).toBe(phone);
+    expect(phoneNumber('+375291234567')).toBe('+375291234567');
   });
 
   it('counts password bytes in UTF-8', () => {
@@ -45,7 +57,9 @@ describe('Visitor cabinet', () => {
     expect(store.access('guest')).toBe('guest-only');
     expect(JSON.stringify(localStorage)).not.toMatch(/guest-only|visitor-only|backup-only/);
     expect(JSON.stringify(sessionStorage)).not.toContain('backup-only');
-    window.dispatchEvent(new StorageEvent('storage', { key: 'sb-visitor-changed', newValue: 'changed' }));
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'sb-visitor-changed', newValue: 'changed' }),
+    );
     expect(api.state.token).toBe('');
     expect(store.access(id)).toBeNull();
     expect(store.access('guest')).toBeNull();
@@ -122,14 +136,14 @@ describe('Visitor cabinet', () => {
     const request = api.request('visitor/phone', 'POST', {}, 'key');
     http.expectOne('/api/v1/visitor/phone').flush({}, { status: 401, statusText: 'Unauthorized' });
     await Promise.resolve();
-    http
-      .expectOne('/api/v1/visitor/me')
-      .flush({
-        id,
-        name: '',
-        phone,
-        sessions: [{ id: 'active', current: true, expires_at: new Date(Date.now() + 3600000).toISOString() }],
-      });
+    http.expectOne('/api/v1/visitor/me').flush({
+      id,
+      name: '',
+      phone,
+      sessions: [
+        { id: 'active', current: true, expires_at: new Date(Date.now() + 3600000).toISOString() },
+      ],
+    });
     await expect(request).rejects.toMatchObject({ status: 401 });
     expect(api.state.token).toBe(session.token);
     const expired = api.me();
@@ -152,7 +166,13 @@ describe('Visitor cabinet', () => {
     history.filter();
     expect(history.offset).toBe(0);
     const list = history.load();
-    const row = { order_id: id, status: 'held', version: 3, booking_source: 'web', actions: ['release'] };
+    const row = {
+      order_id: id,
+      status: 'held',
+      version: 3,
+      booking_source: 'web',
+      actions: ['release'],
+    };
     http.expectOne(url + '&department_id=room').flush({ items: [row], has_more: false });
     await list;
     const action = history.act(history.page()!.items[0], 'release');
@@ -164,5 +184,59 @@ describe('Visitor cabinet', () => {
     await action;
     http.expectNone((req) => req.method === 'POST');
     expect(history.page()?.items).toHaveLength(0);
+  });
+  it('displays the public department name without sending a visitor credential', async () => {
+    api.state.start(session, phone);
+    const f = TestBed.createComponent(HistoryPage);
+    const history = f.componentInstance;
+    http.expectOne('/api/v1/cabinet/orders?limit=25&offset=0').flush({
+      items: [1, 2].map((n) => ({
+        order_id: String(n),
+        department_id: 'a:b',
+        actions: [],
+        kind: 'order',
+        amount_kopecks: 45000,
+        starts_at: '2026-12-18T18:45:00Z',
+        ends_at: '2026-12-18T19:15:00Z',
+        at: '2026-12-18T15:00:00Z',
+      })),
+      has_more: false,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const room = http.expectOne('/api/v1/departments/a%3Ab');
+    expect(room.request.headers.has('Authorization')).toBe(false);
+    room.flush({ name: 'Большой зал' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(history.rooms()['a:b']).toBe('Большой зал');
+    expect(history.sameDay('2026-12-18T18:45:00Z', '2026-12-18T19:15:00Z')).toBe(false);
+  });
+
+  it('keeps the overnight interval and uses seat IDs only in the repeat request', async () => {
+    api.state.start(session, phone);
+    const f = TestBed.createComponent(RepeatOrder);
+    for (const [key, value] of Object.entries({
+      id,
+      department: 'room',
+      originalStart: '2026-12-18T18:45:00Z',
+      originalEnd: '2026-12-18T19:15:00Z',
+    }))
+      f.componentRef.setInput(key, value);
+    f.detectChanges();
+    const repeat = f.componentInstance;
+    http
+      .expectOne('/api/v1/departments/room/resources')
+      .flush({ resources: [{ id: 'seat:3', label: '3' }] });
+    expect(repeat.start.endsWith('T23:45')).toBe(true);
+    expect(repeat.end.endsWith('T00:15')).toBe(true);
+    expect(repeat.end > repeat.start).toBe(true);
+    repeat.toggle('seat:3');
+    const response = repeat.calculate();
+    const req = http.expectOne('/api/v1/cabinet/orders/' + id + '/repeat-quote');
+    expect(req.request.body.resource_ids).toEqual(['seat:3']);
+    req.flush({}, { status: 409, statusText: 'Conflict' });
+    await response;
+    expect(repeat.result()).toBeNull();
+    repeat.toggle('seat:3');
+    expect(repeat.selected).toEqual([]);
   });
 });

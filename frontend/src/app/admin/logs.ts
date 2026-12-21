@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+import { Component, resource, signal } from '@angular/core';
 import { Workspace, controls } from './workspace';
 import { History, HistoryEntry, Audit } from '../core/api/contract';
 import { isBookingAudit } from './booking-changes/draft';
@@ -68,6 +68,11 @@ export function changes(a: unknown, b: unknown) {
 @Component({ imports: controls, templateUrl: './logs.html' })
 export class Page extends Workspace {
   tab = 'department';
+  readonly peopleOpen = signal(false);
+  readonly people = resource({
+    params: () => this.peopleOpen() && this.workRole === 'owner' ? true : undefined,
+    loader: () => this.api.all<import('../core/api/contract').Employee>('employees'),
+  });
   actor = '';
   employee = '';
   from = '';
@@ -76,11 +81,40 @@ export class Page extends Workspace {
   entries: HistoryEntry[] = [];
   diff = changes;
   readonly actions: Record<string, string> = {
+    'resource.update': 'Изменены параметры места',
+    'resource.create': 'Добавлено место',
+    'resource.block': 'Места заблокированы',
+    'resource.block_updated': 'Изменена блокировка мест',
+    'resource.unblock': 'Блокировка мест снята',
+    'layout.draft': 'Сохранён черновик схемы зала',
+    'layout.publish': 'Опубликована схема зала',
+    'layout.published': 'Опубликована схема зала',
+    'layout.schedule': 'Назначена публикация схемы зала',
+    'layout.discard': 'Удалён черновик схемы зала',
+    'schedule.update': 'Изменено расписание',
+    'tariff.update': 'Изменены тарифы',
+    'policy.update': 'Изменены правила бронирования',
+    'shift.opened': 'Открыта смена',
+    'shift.closed': 'Закрыта смена',
+    'order.staff_cancelled': 'Сотрудник отменил бронь',
+    'order.staff_rescheduled': 'Сотрудник перенёс бронь',
+    'order.staff_held': 'Сотрудник зарезервировал сауну до оплаты',
+    'order.staff_confirmed': 'Сотрудник подтвердил бронь',
+    'order.cashier_confirmed': 'Оплата на кассе',
+    'order.cashier_held': 'Создан резерв на кассе',
+    'order.test_refund': 'Тестовый возврат',
+    'order.confirmed': 'Заказ подтверждён',
+    'order.held': 'Создан резерв',
+    'order.expired': 'Истёк срок резерва',
+    'order.released': 'Резерв снят',
+    'employee.created': 'Добавлен сотрудник',
+    'employee.updated': 'Изменены данные сотрудника',
     'employee.temporary_access_changed': 'Изменён временный доступ сотрудника',
     'employee.sessions_revoked': 'Завершены все сеансы сотрудника',
     'employee.password_reset': 'Выдан временный пароль',
     'employee.password_recovered': 'Восстановление завершено, установлен личный пароль',
   };
+  readonly actionCodes = Object.keys(this.actions);
   canRestore(e: HistoryEntry) {
     return e.entity_id === this.dep && isBookingAudit(e.id) &&
       (e.action === 'schedule.update' || e.action === 'tariff.update');
@@ -94,6 +128,8 @@ export class Page extends Workspace {
     });
   }
   mode(tab: string) {
+    if (this.busy() || this.tab === tab) return;
+    this.actor = this.employee = this.action = this.from = this.to = '';
     this.tab = tab;
     if (!this.bath && tab === 'department')
       this.run(async () => {

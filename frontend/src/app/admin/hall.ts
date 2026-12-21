@@ -15,6 +15,43 @@ import {
   ArchivedLayouts,
 } from '../core/api/contract';
 type Seat = Layout['resources'][number];
+export interface RowOptions {
+  name: string;
+  first: number;
+  count: number;
+  x: number;
+  y: number;
+  step: number;
+  vertical: boolean;
+}
+
+export function buildSeatRow(plan: Layout, registry: Pick<ManagedResource, 'label'>[], r: RowOptions): Seat[] | string {
+  if (![r.first, r.count, r.x, r.y, r.step].every(Number.isSafeInteger) ||
+      r.first < 1 || r.first + r.count > Number.MAX_SAFE_INTEGER || r.count < 1 || r.step < 48 ||
+      plan.resources.length + r.count > 500) {
+    return 'Укажите целые числа. Нумерация и количество от 1, шаг от 48. В зале до 500 мест.';
+  }
+  const labels = new Set([...registry, ...plan.resources].map(s => s.label.trim()));
+  const seats: Seat[] = [];
+  for (let i = 0; i < r.count; i++) {
+    const label = String(r.first + i);
+    const x = r.x + (r.vertical ? 0 : r.step * i);
+    const y = r.y + (r.vertical ? r.step * i : 0);
+    if (labels.has(label)) return 'Номер ' + label + ' уже занят. Измените первый номер.';
+    if (x < 24 || y < 22 || x > plan.width - 24 || y > plan.height - 22)
+      return 'Место ' + label + ' выходит за границы схемы. Сдвиньте ряд или уменьшите шаг.';
+    const hit = plan.resources.find(s => {
+      const angle = s.rotation * Math.PI / 180;
+      const c = Math.abs(Math.cos(angle)), t = Math.abs(Math.sin(angle));
+      return Math.abs(x - s.x) * 2 < 48 + c * s.width + t * s.height &&
+        Math.abs(y - s.y) * 2 < 44 + t * s.width + c * s.height;
+    });
+    if (hit) return 'Ряд пересекается с местом ' + hit.label + '. Измените координаты начала.';
+    seats.push({ id: '', label, row: r.name.trim(), x, y, width: 48, height: 44, rotation: 0 });
+  }
+  return seats;
+}
+
 export function layoutDelta(state: LayoutEditor, plan: Layout): LayoutPatch {
   const origin = state.draft?.plan ?? state.published;
   const kept = new Set(plan.resources.map((r) => r.id));
@@ -32,7 +69,13 @@ export function layoutDelta(state: LayoutEditor, plan: Layout): LayoutPatch {
     ...(JSON.stringify(plan.elements) !== JSON.stringify(origin.elements) ? { elements: plan.elements } : {}),
   };
 }
-@Component({ imports: [...controls, SeatMap, Ready], templateUrl: './hall.html' })
+@Component({ imports: [...controls, SeatMap, Ready], templateUrl: './hall.html',
+  styles: `
+    .seat-actions { position: sticky; top: 0; z-index: 2; background: var(--surface, white); padding: 8px; }
+    .seat-actions .work-row { margin: 0; }
+    .work .remove-seat { color: #962e20; border-color: #b74939; }
+    .work .remove-seat:hover:enabled { color: white; background: #962e20; }
+  ` })
 export class Page extends Workspace {
   state?: LayoutEditor;
   plan?: Layout;
@@ -55,6 +98,43 @@ export class Page extends Workspace {
   kinds = Object.keys(objects) as LayoutElement['kind'][];
   registry: ManagedResource[] = [];
   row?: ManagedResource;
+  rowOptions: RowOptions = { name: '', first: 1, count: 5, x: 100, y: 100, step: 70, vertical: false };
+  previewOpen = false;
+  previewLabels: string[] = [];
+  previewSeat(label: string) {
+    this.previewLabels = this.previewLabels.includes(label)
+      ? this.previewLabels.filter(v => v !== label)
+      : [...this.previewLabels, label];
+  }
+  rowError = '';
+  addRow() {
+    if (!this.plan || this.current?.mode !== 'session') return;
+    const r = this.rowOptions;
+    const seats = buildSeatRow(this.plan, this.registry, r);
+    if (typeof seats === 'string') {
+      this.rowError = seats;
+      return;
+    }
+    this.rowError = '';
+    this.plan.resources.push(...seats);
+    this.item = seats[0];
+    r.first += r.count;
+    if (r.vertical) r.x += 80;
+    else r.y += 80;
+    this.edited();
+  }
+  outline() {
+    if (!this.plan) return;
+    const { width: w, height: h, elements } = this.plan;
+    const edges = [[w/2, 5, w, 10], [w/2, h-5, w, 10], [5, h/2, 10, h], [w-5, h/2, 10, h]]
+      .filter(([x,y,width,height]) => !elements.some(e => e.kind === 'wall' && e.x === x &&
+        e.y === y && e.width === width && e.height === height && !e.rotation));
+    if (elements.length + edges.length > 200) return this.error.set('На схеме допускается до 200 обозначений.');
+    for (const [x,y,width,height] of edges)
+      elements.push({ id: uuidv4(), kind: 'wall', label: '', x, y, width, height, rotation: 0 });
+    this.note.set(edges.length ? 'Внешние стены добавлены в черновик.' : 'Границы уже есть на схеме.');
+    this.edited();
+  }
   scheme = 0;
   registryPage = 0;
   sources: { id: string; name: string }[] = [];
@@ -100,6 +180,7 @@ export class Page extends Workspace {
     this.dateConflict = false;
     this.publishOn = '';
     this.publishDate = '';
+    this.previewLabels = [];
     this.plan = undefined;
     this.state = undefined;
     this.remote = undefined;
@@ -114,6 +195,9 @@ export class Page extends Workspace {
     this.state = s;
     if (!this.life.destroyed) this.scheduleRefresh(s.publish_at);
     this.plan = structuredClone(s.draft?.plan ?? s.published);
+    this.rowError = '';
+    const labels = [...this.registry, ...this.plan.resources].map(s => Number(s.label)).filter(Number.isSafeInteger);
+    this.rowOptions = { name: '', first: Math.max(0, ...labels) + 1, count: 5, x: 100, y: 100, step: 70, vertical: false };
   }
   change() {
     this.run(() => this.read());
@@ -121,27 +205,42 @@ export class Page extends Workspace {
   override refresh() {
     if (!this.dirty) this.change();
   }
-  pick(label: string) {
-    this.item = this.plan?.resources.find((r) => r.label === label);
+  get seat() {
+    return this.item && !('kind' in this.item) ? this.item : undefined;
+  }
+  edited() {
+    if (!this.plan || !this.state) return;
+    this.previewLabels = [];
+    this.plan = { ...this.plan };
+    this.dirty = JSON.stringify(this.plan) !== JSON.stringify(this.state.draft?.plan ?? this.state.published);
+  }
+  undoEdits() {
+    if (!this.state || !confirm('Отменить несохранённые изменения схемы?')) return;
+    this.plan = structuredClone(this.state.draft?.plan ?? this.state.published);
+    this.item = undefined;
+    this.dirty = false;
   }
   move(p: { x: number; y: number }) {
     if (this.item) {
       Object.assign(this.item, p);
-      this.dirty = true;
+      this.edited();
     }
   }
   add(decor: boolean) {
     const geo = { x: 500, y: 500, width: 48, height: 44, rotation: 0 };
     if (decor) {
-      const e: LayoutElement = { ...geo, id: uuidv4(), kind: 'label', label: '' };
+      const e: LayoutElement = { ...geo, width: 180, height: 54, id: uuidv4(), kind: 'label', label: '' };
       this.plan!.elements.push(e);
       this.item = e;
     } else {
-      const s = { ...geo, id: '', label: 'Место ' + (this.plan!.resources.length + 1), row: '' };
+      const labels = new Set([...this.registry, ...this.plan!.resources].map(r => r.label));
+      let number = this.plan!.resources.length + 1;
+      while (labels.has(String(number))) number++;
+      const s = { ...geo, id: '', label: String(number), row: '' };
       this.plan!.resources.push(s);
       this.item = s;
     }
-    this.dirty = true;
+    this.edited();
   }
   remove() {
     if (!this.canRemove) return;
@@ -149,7 +248,7 @@ export class Page extends Workspace {
     p.resources = p.resources.filter((r) => r !== this.item);
     p.elements = p.elements.filter((r) => r !== this.item);
     this.item = undefined;
-    this.dirty = true;
+    this.edited();
   }
   async conflict() {
     this.remote = await this.api.get<LayoutEditor>(this.path);
@@ -214,6 +313,39 @@ export class Page extends Workspace {
   edit(r?: ManagedResource) {
     this.row = r ? { ...r } : { id: '', x: 500, y: 500, active: true, version: 0, label: '' };
   }
+  get selectedResource() {
+    const item = this.item;
+    return item && !('kind' in item) && !this.canRemove
+      ? this.registry.find((r) => r.id === item.id)
+      : undefined;
+  }
+  private resourcePath(id: string) {
+    // Colons in legacy seat IDs are valid path characters, including on older servers.
+    return this.base + '/resources/' + encodeURIComponent(id).replace(/%3A/g, ':');
+  }
+  toggleResource(id: string) {
+    const r = this.registry.find((entry) => entry.id === id);
+    if (!r || this.busy() || this.state?.publish_at || this.dirty || this.revision || this.remote) return;
+    const prompt = r.active
+      ? `Удалить место «${r.label}» со схемы и из продажи? История заказов сохранится. Вернуть место можно через реестр.`
+      : `Восстановить место «${r.label}» на схеме и открыть для продажи?`;
+    if (!confirm(prompt)) return;
+    this.run(async () => {
+      try {
+        await this.api.send(this.resourcePath(id), { version: r.version, active: !r.active }, 'PATCH');
+      } catch (error) {
+        if (error instanceof StaffError && error.code === 'existing_order_conflict') {
+          throw new Error(`Место «${r.label}» занято заказом или временно удерживается. Удалить его сейчас нельзя.`);
+        }
+        if (error instanceof StaffError && error.code === 'existing_block_conflict') {
+          throw new Error(`Сначала снимите блокировку места «${r.label}».`);
+        }
+        throw error;
+      }
+      await this.read();
+      this.note.set(r.active ? 'Место удалено со схемы и перенесено в архив.' : 'Место восстановлено.');
+    }, () => this.read());
+  }
   register(r: ManagedResource) {
     if (this.state?.publish_at) return;
     if (this.dirty && !dirtyGuard(this)) return;
@@ -223,7 +355,7 @@ export class Page extends Workspace {
           fields = { label: r.label.trim(), x: r.x, y: r.y };
         if (r.id)
           await this.api.send(
-            path + '/' + encodeURIComponent(r.id),
+            this.resourcePath(r.id),
             { version: r.version, ...fields, active: r.active },
             'PATCH',
           );

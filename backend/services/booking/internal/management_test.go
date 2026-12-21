@@ -98,3 +98,14 @@ func TestTicketPDFConcurrentLongCyrillic(t *testing.T) {
 	}
 	require.Equal(t, "123,05", money(12305))
 }
+
+func TestTicketPDFPrintsFourPassesTogether(t *testing.T) {
+	ticket := Ticket{OrderID: uuid.NewString()}
+	for i := 1; i <= 4; i++ {
+		ticket.Passes = append(ticket.Passes, SeatPass{Index: i, Label: "Место", Code: uuid.NewString()})
+	}
+	data, err := ticketPDF(ticket)
+	require.NoError(t, err)
+	require.Equal(t, 1, bytes.Count(data, []byte("/Type /Page\n")))
+	require.Equal(t, 4, bytes.Count(data, []byte("/Subtype /Image")))
+}

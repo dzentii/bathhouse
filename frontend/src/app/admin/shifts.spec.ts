@@ -41,7 +41,9 @@ const sales = [
 
 async function screen(role = 'cashier') {
   const api = {
-    get: vi.fn().mockResolvedValue({ items: [shift, { ...shift, id: 'other', actor_id: 'other' }] }),
+    get: vi
+      .fn()
+      .mockResolvedValue({ items: [shift, { ...shift, id: 'other', actor_id: 'other' }] }),
     all: vi.fn().mockImplementation(async (path: string) => (path.endsWith('/sales') ? sales : [])),
     send: vi.fn(),
   };
@@ -49,17 +51,41 @@ async function screen(role = 'cashier') {
     providers: [
       provideRouter([]),
       { provide: Staff, useValue: api },
-      { provide: AdminAuth, useValue: { employee: () => ({ id: role, role }), can: () => role !== 'accountant' } },
+      {
+        provide: AdminAuth,
+        useValue: { employee: () => ({ id: role, role }), can: () => role !== 'accountant' },
+      },
     ],
   });
   const f = TestBed.createComponent(Page);
   const p = f.componentInstance;
   await vi.waitFor(() => expect(p.busy()).toBe(false));
-  return { api, p };
+  return { api, p, f };
 }
 
 describe('Cash shift reconciliation', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('shows a closed-cash discrepancy separately from a consistent operations journal', async () => {
+    const { p, f } = await screen('owner');
+    p.selected = {
+      ...shift,
+      closed_at: '2026-03-20T15:00:00Z',
+      actual_kopecks: 112300,
+      difference_kopecks: 112300,
+      expected_kopecks: 0,
+      count: 0,
+    };
+    p.sales = [];
+    p.matches = true;
+    p.cd.markForCheck();
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Список операций сходится со сводкой смены.');
+    expect(f.nativeElement.textContent).toMatch(/Излишек \+1\s123,00 ₽/);
+    expect(f.nativeElement.textContent).toContain(
+      'Пересчитанная сумма отличается от суммы по операциям.',
+    );
+  });
+
   it('requires an explicit count and comment for an owner closing another employee’s shift', async () => {
     const { p, api } = await screen('owner');
     api.get.mockResolvedValueOnce(shift);
@@ -74,7 +100,12 @@ describe('Cash shift reconciliation', () => {
   });
   it('verifies signed journal entries against gross amounts and net totals by tender', () => {
     expect(verifySales(sales, shift)).toBe(true);
-    expect(verifySales(sales, { ...shift, card_ticket_kopecks: 20755, card_overtime_kopecks: 0 })).toBe(false);
+    expect(verifySales(sales.map(row => ({
+      ...row, kind: row.kind === 'refund' ? 'move_refund' : row.kind === 'ticket' ? 'move_charge' : row.kind,
+    })), shift)).toBe(true);
+    expect(
+      verifySales(sales, { ...shift, card_ticket_kopecks: 20755, card_overtime_kopecks: 0 }),
+    ).toBe(false);
     expect(verifySales(sales, { ...shift, cash_kopecks: 45000 })).toBe(false);
     expect(shiftMoney(50000)).toBe('500,00 ₽');
     expect(shiftMoney(-755)).toBe('−7,55 ₽');
@@ -105,7 +136,9 @@ describe('Cash shift reconciliation', () => {
   });
   it('refreshes old receipts once and permits an accountant to inspect but not close', async () => {
     const { p, api } = await screen('accountant');
-    api.get.mockResolvedValueOnce({ ...shift, cash_ticket_kopecks: undefined }).mockResolvedValueOnce(shift);
+    api.get
+      .mockResolvedValueOnce({ ...shift, cash_ticket_kopecks: undefined })
+      .mockResolvedValueOnce(shift);
     await p.detail('s');
     expect(api.get.mock.calls.filter(([url]) => url === 'cashier/shifts/s')).toHaveLength(2);
     expect(p.selected).toEqual(shift);

@@ -73,7 +73,7 @@ export interface DateAvailability {
   status?: DateStatus;
 }
 
-export type SeatState = 'counter' | 'free' | 'occupied' | 'blocked';
+export type SeatState = 'online' | 'counter' | 'free' | 'occupied' | 'blocked';
 export interface SessionAvailability {
   remainingGuests?: number;
   refreshAt?: number;
@@ -168,6 +168,11 @@ export interface OrderView {
   paymentProvider?: Provider;
   attemptStatus?: import('./api/wire').WAttemptStatus;
   balanceDue?: number;
+  pendingMove?: import('./api/contract').Order['pending_move'];
+  moveDeadline?: string;
+  movePaid?: number;
+  moveDeclined?: boolean;
+  moveRefund?: number;
   depositPaid?: number;
   balancePaidAt?: string;
   balanceDeadline?: string;
@@ -179,6 +184,7 @@ export interface OrderView {
   closureReason?: string;
   closureDue?: number;
   shiftId?: string;
+  hasMoveAdjustment?: boolean;
   testTender?: 'cash' | 'card';
   status: OrderStatus;
   banya: Banya;

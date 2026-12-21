@@ -43,10 +43,13 @@ export class Page extends Workspace {
   syncReason = '';
   conflict = '';
   resources: ManagedResource[] = [];
-  toggleReserve(id: string) {
+  setChannel(id: string, channel: string) {
     if (!this.policy) return;
-    const ids = this.policy.counter_resource_ids ?? [];
-    this.policy.counter_resource_ids = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
+    for (const key of ['counter_resource_ids', 'online_resource_ids'] as const) {
+      const ids = (this.policy[key] ?? []).filter((i) => i !== id);
+      if (key === channel) ids.push(id);
+      this.policy[key] = ids;
+    }
     this.editSettings();
   }
   kopecks(rubles: number | null) {
@@ -200,6 +203,9 @@ export class Page extends Workspace {
         if (!page.limit || page.resources.length < page.limit) break;
       }
       this.resources = registry.filter((r) => r.active);
+      const active = new Set(this.resources.map((r) => r.id));
+      for (const key of ['counter_resource_ids', 'online_resource_ids'] as const)
+        this.policy[key] = (this.policy[key] ?? []).filter((id) => active.has(id));
       this.pause = local(this.policy.sales_paused_until);
     }
   }
@@ -318,7 +324,11 @@ export class Page extends Workspace {
           this.checkOvertime(this.setup);
           if (this.setup.child_kopecks != null && this.setup.child_kopecks < 0)
             throw new Error('Проверьте детскую цену.');
-          await this.api.send(this.walkPath, { ...this.setup, unit_kopecks: Math.round(this.price * 100) }, 'PUT');
+          await this.api.send(this.walkPath, {
+            ...this.setup,
+            child_overtime_kopecks: this.setup.child_kopecks == null ? undefined : this.setup.child_overtime_kopecks,
+            unit_kopecks: Math.round(this.price * 100),
+          }, 'PUT');
         } else if (kind === 'policy' && this.policy) {
           const p = this.policy;
           if (this.mode === 'session') this.checkAge(p);

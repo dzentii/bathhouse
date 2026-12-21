@@ -1,0 +1,137 @@
+.more {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.more summary {
+  cursor: pointer;
+  color: var(--green);
+  padding: 10px 0;
+}
+.more .filters {
+  margin: 12px 0;
+}
+
+.mobile-orders {
+  display: none;
+}
+
+@media (max-width: 1190px) {
+  .desktop-orders {
+    display: none;
+  }
+  .mobile-orders {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    gap: 12px;
+  }
+  .order-card {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .order-card p {
+    margin: 0;
+  }
+  .order-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .order-card-head .badge {
+    white-space: normal;
+    text-align: center;
+  }
+  .order-card dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    margin: 0;
+  }
+  .order-card dl > div {
+    min-width: 0;
+  }
+  .order-card dt {
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .order-card dd {
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
+  }
+  .order-card-notes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+  .order-card details summary {
+    padding: 4px 0;
+    cursor: pointer;
+  }
+  .order-card code {
+    overflow-wrap: anywhere;
+  }
+  .order-card > a:last-child {
+    justify-self: start;
+    font-weight: 600;
+  }
+}
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.lookup,
+.more {
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.lookup .fl {
+  flex: 1 1 270px;
+  max-width: 540px;
+  min-width: 0;
+}
+.more summary {
+  padding: 2px 0;
+  font-weight: 600;
+}
+.desktop-orders {
+  border-radius: 12px;
+}
+.table.compact {
+  table-layout: fixed;
+}
+.table.compact :is(th, td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 12px 8px;
+}
+.table.compact .badge {
+  white-space: normal;
+}
+.table th:first-child {
+  width: 15%;
+}
+.table th:nth-child(3),
+.table th:nth-child(7) {
+  width: 16%;
+}
+.table th:nth-child(4),
+.table th:last-child {
+  width: 9%;
+}
+.table td summary {
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+  margin-top: 6px;
+}
+.table tbody tr:hover {
+  background: var(--surface-hover);
+}

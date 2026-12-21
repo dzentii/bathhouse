@@ -1,5 +1,5 @@
 <div class="work" [class.invalid]="action.status() === 400">
-  <h2>Личные данные</h2>
+  <h1>Личные данные</h1>
   <visitor-status />
   @if (notice()) {
     <p role="status" class="work-note">{{ notice() }}</p>
@@ -8,11 +8,22 @@
     <section>
       <strong>{{ me.phone }}</strong>
       <small>Подтверждён {{ date(me.verified_at) }} · Время Екатеринбурга</small>
-      <small>Идентификатор посетителя {{ me.id }}</small>
+      <details>
+        <summary>Номер профиля для восстановления доступа</summary>
+        <p>Если потеряете доступ к телефону, назовите этот номер сотруднику бани.</p>
+        <code>{{ me.id }}</code>
+      </details>
       <div class="work-row">
         <label
-          >Имя · от 1 до 100 символов
-          <input [(ngModel)]="name" [attr.aria-invalid]="!!name && !validName" [disabled]="action.locked()" />
+          >Имя
+          <input
+            placeholder="Как к вам обращаться"
+            maxlength="100"
+            autocomplete="given-name"
+            [(ngModel)]="name"
+            [attr.aria-invalid]="!!name && !validName"
+            [disabled]="action.locked()"
+          />
         </label>
         <button
           class="primary"
@@ -23,29 +34,8 @@
         </button>
       </div>
     </section>
-    <section>
-      <h2>Сеансы</h2>
-      <p>Сеанс действует 24 часа.</p>
-      @for (s of me.sessions; track s.id) {
-        <div class="work-row">
-          <div>
-            {{ s.current ? 'Этот сеанс' : 'Другой сеанс' }} до {{ date(s.expires_at) }}<br /><small>{{
-              s.id
-            }}</small>
-          </div>
-          <button [disabled]="action.locked()" (click)="revoke(s)">Завершить</button>
-        </div>
-      }
-      <div class="work-row">
-        <button [disabled]="action.locked()" (click)="load()">Обновить список</button>
-        <button [disabled]="action.locked()" (click)="revoke()">Выйти на всех устройствах</button>
-      </div>
-    </section>
     @if (!flow()) {
-      <div class="work-row">
-        <button [disabled]="action.locked()" (click)="change('phone')">Сменить телефон</button>
-        <button [disabled]="action.locked()" (click)="change('close')">Закрыть аккаунт</button>
-      </div>
+      <button [disabled]="action.locked()" (click)="change('phone')">Сменить телефон</button>
     } @else {
       <section>
         @if (flow() === 'phone') {
@@ -53,8 +43,8 @@
         } @else {
           <h2>Закрытие аккаунта</h2>
           <p class="work-error">
-            Вы потеряете доступ к покупкам через кабинет. Закрытие аккаунта не отменяет покупки и не запускает
-            возврат денег.
+            Вы потеряете доступ к покупкам через кабинет. Закрытие аккаунта не отменяет покупки и не
+            запускает возврат денег.
           </p>
         }
         <strong>Текущий номер {{ me.phone }}</strong>
@@ -65,7 +55,7 @@
           [disabled]="action.locked()"
         />
         <label
-          >Действующий пароль · 12–72 байта UTF-8<input
+          >Действующий пароль<input
             type="password"
             [(ngModel)]="password"
             autocomplete="current-password"
@@ -81,12 +71,24 @@
               [disabled]="action.locked() || next.action.locked()"
               [attr.aria-invalid]="!!phone && !validPhone"
           /></label>
-          <visitor-code #next purpose="new" [phone]="phone" [disabled]="!validPhone || action.locked()" />
+          @if (phone && !validPhone) {
+            <small>Укажите другой номер телефона с кодом страны.</small>
+          }
+          <visitor-code
+            #next
+            purpose="new"
+            [phone]="phone"
+            [disabled]="!validPhone || action.locked()"
+          />
           <button
             class="primary"
             (click)="confirm(current, next)"
             [disabled]="
-              action.locked() || !validPhone || !current.proof() || !next.proof() || !passwordValid(password)
+              action.locked() ||
+              !validPhone ||
+              !current.proof() ||
+              !next.proof() ||
+              !passwordValid(password)
             "
           >
             Подтвердить смену номера
@@ -102,7 +104,34 @@
         <button (click)="change('')" [disabled]="action.locked()">Отмена</button>
       </section>
     }
-  } @else {
+    @if (!flow()) {
+      <section>
+        <h2>Где выполнен вход</h2>
+        <p>Сеанс действует 24 часа. Время указано для Екатеринбурга.</p>
+        @for (s of me.sessions; track s.id) {
+          <div class="work-row">
+            <div>{{ s.current ? 'Этот сеанс' : 'Другой сеанс' }} до {{ date(s.expires_at) }}</div>
+            <button [disabled]="action.locked()" (click)="revoke(s)">
+              {{ s.current ? 'Выйти здесь' : 'Завершить' }}
+            </button>
+          </div>
+        }
+        <div class="work-row">
+          <button [disabled]="action.locked()" (click)="load()">Обновить список</button>
+          <button [disabled]="action.locked()" (click)="revoke()">Выйти на всех устройствах</button>
+        </div>
+      </section>
+      <details>
+        <summary>Закрытие аккаунта</summary>
+        <p>Покупки сохранятся, но вы потеряете доступ к ним через кабинет.</p>
+        <button class="danger" [disabled]="action.locked()" (click)="change('close')">
+          Закрыть аккаунт
+        </button>
+      </details>
+    }
+  } @else if (action.message()) {
     <button (click)="load()">Обновить профиль</button>
+  } @else {
+    <p role="status">Загружаем профиль…</p>
   }
 </div>

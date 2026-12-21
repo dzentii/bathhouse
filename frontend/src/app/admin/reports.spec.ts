@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminAuth } from '../core/admin-auth.service';
 import { Accounting } from '../core/api/accounting';
 import { Staff } from '../core/api/staff';
-import { Page } from './reports';
+import { Page, operationCountLabel, reportDepartmentLabel } from './reports';
 
 const period = { from: '2026-12-14', to: '2026-12-14' };
 const summary = { ...period, totals: { test_paid_kopecks: 0 }, departments: [], days: [] };
@@ -103,6 +103,21 @@ const performance = {
 };
 
 describe('Period report and accounting CSV', () => {
+  it('uses the department name and labels an unavailable name as a code', () => {
+    const departments = [{ id: 'a', name: 'Женское общее' }];
+    expect(reportDepartmentLabel('a', departments)).toBe('Женское общее');
+    expect(reportDepartmentLabel('missing', departments)).toBe('Код отделения: missing');
+  });
+
+  it('uses the right Russian form for operation counts', () => {
+    expect([1, 2, 5, 21].map(operationCountLabel)).toEqual([
+      '1 операция',
+      '2 операции',
+      '5 операций',
+      '21 операция',
+    ]);
+  });
+
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
@@ -141,6 +156,16 @@ describe('Period report and accounting CSV', () => {
       send: vi.mocked(p.api.send),
     };
   }
+
+  it('uses the entire last day for reconciliation, including month boundaries', async () => {
+    const { p } = await screen();
+    p.from = '2026-12-25';
+    p.to = '2026-12-31';
+    p.useSummaryDates();
+    expect(p.start).toBe('2026-12-25T00:00');
+    expect(p.end).toBe('2027-01-01T00:00');
+    expect(p.saleRange).toBe(true);
+  });
 
   it('uses the period endpoint for one day, preserves signed values, guest counts and zero capacity', async () => {
     const { p, get, el } = await screen();

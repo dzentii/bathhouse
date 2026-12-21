@@ -21,18 +21,41 @@ export class Page extends Admission {
     return r.order_id + ':' + (r.seat_index ?? 0);
   }
   who(r: TestVisit) {
-    return r.seat_index ? 'Проход №' + r.seat_index : 'Вся группа';
+    return r.seat_index ? 'Место ' + r.seat_index : 'Вся группа';
+  }
+  elapsed(seconds: number) {
+    if (!Number.isFinite(seconds) || seconds <= 0) return 'нет';
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    const restHours = hours % 24;
+    const restMinutes = minutes % 60;
+    if (days) return `${days} д ${restHours} ч`;
+    if (hours) return `${hours} ч ${restMinutes} мин`;
+    if (minutes) return `${minutes} мин`;
+    return `${seconds} с`;
   }
   departmentName(r: TestVisit) {
     return this.deps.find((d) => d.id === r.department_id)?.name ?? r.department_id;
   }
   canCollect(r: TestVisit) {
-    return this.auth.can('cashier') && !!r.exited_at && (r.overtime_kopecks ?? 0) > 0 && !r.overtime_paid;
+    return (
+      this.auth.can('cashier') && !!r.exited_at && (r.overtime_kopecks ?? 0) > 0 && !r.overtime_paid
+    );
   }
   collect(r: TestVisit) {
     if (this.pending || !this.canCollect(r)) return;
     const tender = this.tender;
-    if (!confirm(this.who(r) + ' · принять ' + this.money(r.overtime_kopecks!) + ' · ' + this.names[tender] + '?'))
+    if (
+      !confirm(
+        this.who(r) +
+          ' · принять ' +
+          this.money(r.overtime_kopecks!) +
+          ' · ' +
+          this.names[tender] +
+          '?',
+      )
+    )
       return;
     this.run(
       async () => {
@@ -74,10 +97,12 @@ export class Page extends Admission {
   inside?: number;
   available?: number;
   get canCorrect() {
-    return this.me.role === 'owner' || this.me.role === 'admin';
+    return this.workRole === 'owner' || this.workRole === 'admin';
   }
   correctable(r: TestVisit) {
-    return this.canCorrect && (r.exited_at ? !r.overtime_paid : Date.parse(r.scheduled_end) > Date.now());
+    return (
+      this.canCorrect && (r.exited_at ? !r.overtime_paid : Date.parse(r.scheduled_end) > Date.now())
+    );
   }
   get validReason() {
     const n = Array.from(this.correction?.reason.trim() ?? '').length;
@@ -126,14 +151,18 @@ export class Page extends Admission {
           c.stale = true;
           await this.fetch();
           throw new Error(
-            e.status === 404 ? 'Отметка не найдена. Журнал обновлён.' : (conflicts[e.code] ?? e.message),
+            e.status === 404
+              ? 'Отметка не найдена. Журнал обновлён.'
+              : (conflicts[e.code] ?? e.message),
           );
         }
         throw e;
       }
       this.correction = undefined;
       this.clearCode();
-      this.note.set(r.exited_at ? 'Выход отменён. Посещение снова открыто.' : 'Ошибочный вход отменён.');
+      this.note.set(
+        r.exited_at ? 'Выход отменён. Посещение снова открыто.' : 'Ошибочный вход отменён.',
+      );
       if (r.exited_at && this.status === 'exited') this.status = 'inside';
       await this.afterVisit();
     });
@@ -143,8 +172,13 @@ export class Page extends Admission {
     return this.fetch();
   }
   rows: TestVisit[] = [];
+  get journal() {
+    if (!this.overtime) return this.rows;
+    return [...this.rows].sort((a,b) => Number(this.canCollect(b)) - Number(this.canCollect(a)));
+  }
   off = 0;
-  status = 'inside';
+  readonly overtime = this.auth.can('cashier') && String(this.params['overtime']) === '1';
+  status = this.overtime ? 'exited' : this.params['status'] === 'overdue' ? 'overdue' : 'inside';
   manual = '';
   reason = '';
   get people() {
@@ -153,7 +187,9 @@ export class Page extends Admission {
   constructor() {
     super();
     this.run(async () => {
-      await this.initScope(this.me.role !== 'controller', false);
+      await this.initScope(this.workRole !== 'controller', false);
+      if (this.workRole === 'controller' && !this.dep && this.deps.length === 1)
+        this.dep = this.deps[0].id;
       await this.fetch();
     });
   }
@@ -170,9 +206,11 @@ export class Page extends Admission {
         offset: this.off,
       }),
       this.canCorrect
-        ? this.api.get<{ items: OperationCounts[] }>('operations', { bath_id }).catch(() => undefined)
+        ? this.api
+            .get<{ items: OperationCounts[] }>('operations', { bath_id })
+            .catch(() => undefined)
         : undefined,
-      this.me.role !== 'controller' && this.current?.mode === 'info'
+      this.workRole !== 'controller' && this.current?.mode === 'info'
         ? this.api.get<WalkStatus>('walkins/' + encodeURIComponent(this.dep)).catch(() => undefined)
         : undefined,
     ]);
@@ -183,7 +221,8 @@ export class Page extends Admission {
       this.inside = operations.items.reduce((sum, row) => sum + row.inside_guests!, 0);
     this.available = walk?.available;
     const c = this.correction;
-    if (c && !c.retry && !this.rows.some((row) => row.visit_revision === c.row.visit_revision)) c.stale = true;
+    if (c && !c.retry && !this.rows.some((row) => row.visit_revision === c.row.visit_revision))
+      c.stale = true;
   }
   load(n: number) {
     this.clearCode();
@@ -197,7 +236,11 @@ export class Page extends Admission {
   }
   exit(r: TestVisit) {
     if (!this.admin || !this.reason.trim()) return;
-    if (confirm(this.who(r) + ' · выход по заказу ' + r.order_id + ' в ' + this.bathName(r.bath_id) + '?'))
+    if (
+      confirm(
+        this.who(r) + ' · выход по заказу ' + r.order_id + ' в ' + this.bathName(r.bath_id) + '?',
+      )
+    )
       this.run(
         async () => {
           const exit = await this.api.send<TestVisit>('orders/' + r.order_id + '/manual-exit', {
@@ -210,7 +253,9 @@ export class Page extends Admission {
           this.manual = '';
           this.reason = '';
           this.clearCode();
-          this.note.set('Выход зарегистрирован. Итоговая доплата ' + this.money(exit?.overtime_kopecks ?? 0));
+          this.note.set(
+            'Выход зарегистрирован. Итоговая доплата ' + this.money(exit?.overtime_kopecks ?? 0),
+          );
           await this.fetch();
         },
         () => this.fetch(),

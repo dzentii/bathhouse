@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/redis/go-redis/v9"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -29,15 +30,24 @@ type visitorInput struct {
 	Proof     string `json:"proof"`
 	Old       string `json:"old_proof"`
 	Password  string `json:"password"`
-	Recovery  string `json:"recovery_key"`
 	Visitor   string `json:"visitor_id"`
 	Reason    string `json:"reason"`
 	Name      string `json:"name"`
 	Session   string `json:"session_id"`
 }
 
+func canonicalVisitorPhone(raw string) string {
+	phone := strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(strings.TrimSpace(raw))
+	if len(phone) == 11 && (phone[0] == '8' || phone[0] == '7') {
+		phone = "+7" + phone[1:]
+	}
+	return phone
+}
+
 var phoneFormat = regexp.MustCompile(`^\+[1-9][0-9]{9,14}$`)
 var visitorDenied = platform.Err(401, "visitor_denied", "Подтверждение или данные входа недействительны")
+var visitorPasswordLimit = redis.NewScript(`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],900) end; return n`)
+
 var tooMany = platform.Err(429, "rate_limited", "Превышен лимит попыток")
 
 func (s *Service) visitorRoutes(r chi.Router) {
@@ -115,6 +125,7 @@ func (s *Service) visitorWrite(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
+	in.Phone = canonicalVisitorPhone(in.Phone)
 	ctx := r.Context()
 	action := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 	if action != "visitor-recovery" {
@@ -289,11 +300,11 @@ func consume(ctx context.Context, tx pgx.Tx, proof, purpose, binding string) (st
 func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in visitorInput) (any, error) {
 	ctx := r.Context()
 	ok := map[string]bool{"ok": true}
-	var id, phone, password, recovery string
+	var id, phone, password string
 	var e error
 	switch action {
 	case "visitor-recovery":
-		if !phoneFormat.MatchString(in.Phone) || uuid.Validate(in.Visitor) != nil || len(strings.TrimSpace(in.Reason)) < 10 || len(in.Reason) > 500 {
+		if in.Purpose != "" || !phoneFormat.MatchString(in.Phone) || uuid.Validate(in.Visitor) != nil || len(strings.TrimSpace(in.Reason)) < 10 || len(in.Reason) > 500 {
 			return nil, platform.Bad("Проверьте данные восстановления")
 		}
 		a := platform.CurrentAdmin(ctx)
@@ -308,11 +319,29 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 		return ok, e
 	case "register", "login", "reset", "restore":
 		if !validPassword(in.Password) {
-			return nil, platform.Bad("Пароль 12–72 байта")
+			return nil, platform.Bad("Проверьте длину пароля")
 		}
-		phone, e = consume(ctx, tx, in.Proof, action, "")
-		if e != nil {
-			return nil, e
+		if action == "login" && in.Phone != "" {
+			if !phoneFormat.MatchString(in.Phone) || in.Proof != "" {
+				return nil, visitorDenied
+			}
+			phone = in.Phone
+		} else {
+			phone, e = consume(ctx, tx, in.Proof, action, "")
+			if e != nil {
+				return nil, e
+			}
+		}
+		if action == "login" {
+			// Limit attempts across IPs, including for non-existent accounts.
+			k := "visitor:password:" + platform.KeyedHash(s.Config.InternalKey, phone)
+			n, err := visitorPasswordLimit.Run(ctx, s.Redis, []string{k}).Int()
+			if err != nil {
+				return nil, platform.Err(503, "rate_limit_unavailable", "Вход временно недоступен")
+			}
+			if n > 5 {
+				return nil, tooMany
+			}
 		}
 		if action == "restore" {
 			if uuid.Validate(in.Visitor) != nil {
@@ -320,12 +349,15 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 			}
 			e = tx.QueryRow(ctx, "SELECT id::text,password_hash FROM visitors WHERE id=$1 AND closed_at IS NULL FOR UPDATE", in.Visitor).Scan(&id, &password)
 		} else if action != "register" {
-			e = tx.QueryRow(ctx, "SELECT id::text,password_hash,recovery_hash FROM visitors WHERE phone=$1 FOR UPDATE", phone).Scan(&id, &password, &recovery)
+			e = tx.QueryRow(ctx, "SELECT id::text,password_hash FROM visitors WHERE phone=$1 AND closed_at IS NULL FOR UPDATE", phone).Scan(&id, &password)
 		}
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return nil, e
 		}
-		if e != nil || action == "reset" && !platform.Equal(recovery, platform.Hash(in.Recovery)) || (action == "login" || action == "restore") && bcrypt.CompareHashAndPassword([]byte(password), []byte(in.Password)) != nil {
+		if action == "login" && errors.Is(e, pgx.ErrNoRows) {
+			_, _ = bcrypt.GenerateFromPassword([]byte(in.Password), 12)
+		}
+		if e != nil || (action == "login" || action == "restore") && bcrypt.CompareHashAndPassword([]byte(password), []byte(in.Password)) != nil {
 			if e = tx.Commit(ctx); e != nil {
 				return nil, e
 			}
@@ -389,13 +421,12 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 		if err != nil {
 			return nil, err
 		}
-		result["recovery_key"] = platform.RandomToken()
-		recovery = platform.Hash(result["recovery_key"])
+
 		if action == "register" {
 			id = uuid.NewString()
-			_, e = tx.Exec(ctx, "INSERT INTO visitors(id,phone,password_hash,recovery_hash) VALUES($1,$2,$3,$4)", id, phone, string(h), recovery)
+			_, e = tx.Exec(ctx, "INSERT INTO visitors(id,phone,password_hash) VALUES($1,$2,$3)", id, phone, string(h))
 		} else {
-			_, e = tx.Exec(ctx, "UPDATE visitors SET password_hash=$2,recovery_hash=$3 WHERE id=$1", id, string(h), recovery)
+			_, e = tx.Exec(ctx, "UPDATE visitors SET password_hash=$2,recovery_hash=NULL WHERE id=$1", id, string(h))
 		}
 		if e != nil {
 			return nil, e
@@ -427,6 +458,9 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 		if _, e = tx.Exec(ctx, "UPDATE visitors SET phone=$2,verified_at=now() WHERE id=$1", id, phone); e != nil {
 			return nil, e
 		}
+	}
+	if action == "login" || action == "reset" {
+		s.Redis.Del(ctx, "visitor:password:"+platform.KeyedHash(s.Config.InternalKey, phone))
 	}
 	result["token"] = "v1." + platform.RandomToken()
 	result["id"] = id

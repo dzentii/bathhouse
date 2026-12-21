@@ -30,11 +30,11 @@ export class Staff {
   private auth = inject(AdminAuth);
   private api = inject(BookingApi);
   private retry = new Map<string, string>();
-  private cooldown = 0;
+  private readonly cooldown = new Map<string, number>();
   constructor() {
     this.auth.ended.subscribe(() => {
       this.retry.clear();
-      this.cooldown = 0;
+      this.cooldown.clear();
     });
   }
   call<T>(
@@ -57,8 +57,13 @@ export class Staff {
     const write = !['GET', 'DELETE'].includes(method);
     const signature = key ?? JSON.stringify([this.auth.session()?.profile?.session_id, method, url, body, params]);
     if (write) headers['X-Idempotency-Key'] = key ?? this.retry.get(signature) ?? uuidv4();
-    if (this.cooldown > Date.now())
-      return throwError(() => new Error('Повторите через ' + Math.ceil((this.cooldown - Date.now()) / 1000) + ' с.'));
+    // A throttled report must not prevent unrelated operations such as ticket checks.
+    const endpoint = method + ' ' + url;
+    const now = Date.now();
+    for (const [key, until] of this.cooldown) if (until <= now) this.cooldown.delete(key);
+    const remaining = (this.cooldown.get(endpoint) ?? 0) - now;
+    if (remaining > 0)
+      return throwError(() => new Error('Повторите через ' + Math.ceil(remaining / 1000) + ' с.'));
     return this.http.request<T>(method, url + (params ? '?' + params : ''), {
       headers, body, timeout: 18000,
       ...((!publicApi && method === 'GET') || path.startsWith('closures') ? { cache: 'no-store' as const } : {}),
@@ -76,7 +81,10 @@ export class Staff {
         else this.retry.delete(signature);
         if (e.status === 429 || e.status === 503) {
           const h = e.headers.get('Retry-After');
-          if (h) this.cooldown = Number.isFinite(+h) ? Date.now() + 1000 * Number(h) : Date.parse(h);
+          if (h && this.auth.token === token) {
+            const until = Number.isFinite(+h) ? Date.now() + 1000 * Number(h) : Date.parse(h);
+            if (until > Date.now()) this.cooldown.set(endpoint, until);
+          }
         }
         if (e.status === 413 && path.startsWith('reports/'))
           return throwError(() => new Error('Отчёт слишком большой. Сократите период или выберите отделение.'));

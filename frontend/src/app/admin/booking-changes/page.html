@@ -1,5 +1,5 @@
 <div class="work">
-  <h1 class="admin-h1">Групповые изменения</h1>
+    <h1 class="admin-h1">Изменить несколько дат</h1>
   @if (!selected.length) {
     <work-status #feedback [page]="this" />
     @if (error() && !coverage) {
@@ -22,8 +22,12 @@
     </section>
   }
   @if (bath && baths.length && draft.action !== 'restore') {
-    <section>
-      <h2>Расписание и тарифы по бане</h2>
+    <details class="coverage-picker" [open]="!selected.length" #coveragePicker>
+      <summary>
+        Выбор отделений и сводка@if (selected.length) { · выбрано {{ selected.length }} из 20 }
+      </summary>
+      <section>
+      <h2>Состояние расписания и тарифов</h2>
       <fieldset [disabled]="busy() || !!pending" class="work-row">
         <label
           >Баня
@@ -132,10 +136,11 @@
       @if (!selected.length) {
         <p>Отметьте от 1 до 20 отделений. Можно выбрать отделения из разных бань.</p>
       }
-    </section>
+      </section>
+    </details>
   }
   @if (selected.length) {
-    <section>
+    <section #operationSection>
       @if (draft.action === 'restore') {
         <h2>Вернуть состояние до изменения</h2>
         <strong>{{ bathName(selected[0].bath_id) }} · {{ selected[0].name }}</strong>
@@ -169,7 +174,13 @@
               отдельно.
             </p>
             @for (day of draft.days; track day) {
-              <div class="day">
+              <details
+                class="change-day"
+                [open]="day === openDay"
+                #dayDetails
+                (toggle)="dayToggled(day, dayDetails.open)"
+              >
+                <summary>{{ daySummary(day) }}</summary>
                 <div class="work-row">
                   <label>Дата<input type="date" [min]="today" [(ngModel)]="day.date" /></label>
                   <label
@@ -192,7 +203,7 @@
                     </select>
                   </label>
                   @if (draft.days.length > 1) {
-                    <button (click)="draft.days.splice($index, 1); invalidate()">Убрать дату</button>
+                    <button (click)="removeDraftDay($index)">Убрать дату</button>
                   }
                 </div>
                 @if (day.mode === 'custom') {
@@ -219,9 +230,9 @@
                     Добавить интервал
                   </button>
                 }
-              </div>
+              </details>
             }
-            <button [disabled]="draft.days.length >= 90" (click)="draft.addDay(); invalidate()">Добавить дату</button>
+            <button [disabled]="draft.days.length >= 90" (click)="addDraftDay()">Добавить дату</button>
           } @else if (!mode) {
             <p class="work-error">Для этого действия выберите отделения одного типа.</p>
           } @else if (draft.action === 'price') {

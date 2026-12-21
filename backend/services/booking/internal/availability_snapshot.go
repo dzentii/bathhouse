@@ -28,11 +28,14 @@ func readAvailability(ctx context.Context, db queryer, d Department, from, to, n
 	if d.Mode == "session" {
 		// Fixed sessions share a start time. Aggregate once for the entire calendar range.
 		snap.occupied = map[int64]int{}
-		totals, e := db.Query(ctx, `SELECT o.starts_at,sum(`+activeGuestsSQL+`) FROM orders o
+		totals, e := db.Query(ctx, `SELECT starts_at,sum(guests) FROM (
+ SELECT o.starts_at,`+activeGuestsSQL+` AS guests FROM orders o
  WHERE o.department_id=$1 AND o.starts_at>=$2 AND o.starts_at<$3
  AND (o.status='confirmed' OR o.status='held' AND o.expires_at>$4)
  AND EXISTS(SELECT FROM allocations a WHERE a.order_id=o.id AND a.active)
- GROUP BY o.starts_at`, d.ID, from, to, now)
+ UNION ALL SELECT starts_at,coalesce(move_guests,cardinality(resource_ids)) FROM cashier_picks
+ WHERE department_id=$1 AND starts_at>=$2 AND starts_at<$3 AND expires_at>$4
+ ) AS taken GROUP BY starts_at`, d.ID, from, to, now)
 		if e != nil {
 			return snap, e
 		}
@@ -53,6 +56,8 @@ func readAvailability(ctx context.Context, db queryer, d Department, from, to, n
  SELECT a.resource_id,a.span,CASE WHEN o.status='confirmed' THEN 'booked' ELSE 'held' END AS state
  FROM allocations a JOIN orders o ON o.id=a.order_id JOIN resources r ON r.id=a.resource_id
  WHERE r.department_id=$1 AND r.active AND a.active AND a.span && tstzrange($2,$3,'[)') AND (o.status='confirmed' OR o.status='held' AND o.expires_at>$4)
+ UNION ALL SELECT unnest(resource_ids),tstzrange(starts_at,busy_until,'[)'),'held'
+ FROM cashier_picks WHERE department_id=$1 AND starts_at<$3 AND busy_until>$2 AND expires_at>$4
  UNION ALL SELECT r.id,tstzrange(b.starts_at,b.ends_at,'[)'),'blocked'
  FROM resource_blocks b JOIN resources r ON r.department_id=b.department_id AND r.id=ANY(b.resource_ids) AND r.active
 	 WHERE b.department_id=$1 AND b.active AND b.starts_at<$3 AND b.ends_at>$2

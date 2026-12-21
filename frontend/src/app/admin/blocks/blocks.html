@@ -1,32 +1,78 @@
-<h1 class="admin-h1">Блокировки ресурсов</h1>
+<h1 class="admin-h1">Блокировки мест</h1>
+<h2 class="section-step">1. Выберите сеанс</h2>
 <div class="filters">
-  <label class="fl">Баня
-    <select class="sel" [ngModel]="banyaId()" [disabled]="locked()" (ngModelChange)="banyaId.set($event)">
-      @for (c of (catalog.hasValue() ? catalog.value() : undefined) ?? []; track c.banya.id) { <option [value]="c.banya.id">{{ c.banya.name }}</option> }
+  @if (catalog.hasValue() && catalog.value().length === 1) {
+    <strong>{{ catalog.value()[0].banya.name }}</strong>
+  } @else {
+    <label class="fl"
+      >Баня
+      <select
+        class="sel"
+        [ngModel]="banyaId()"
+        [disabled]="locked()"
+        (ngModelChange)="banyaId.set($event)"
+      >
+        @for (c of (catalog.hasValue() ? catalog.value() : undefined) ?? []; track c.banya.id) {
+          <option [value]="c.banya.id">{{ c.banya.name }}</option>
+        }
+      </select>
+    </label>
+  }
+  <label class="fl"
+    >Отделение
+    <select
+      class="sel"
+      [ngModel]="departmentId()"
+      [disabled]="locked()"
+      (ngModelChange)="departmentId.set($event)"
+    >
+      @for (d of departments(); track d.id) {
+        <option [value]="d.id">{{ d.name }}</option>
+      }
     </select>
   </label>
-  <label class="fl">Отделение
-    <select class="sel" [ngModel]="departmentId()" [disabled]="locked()" (ngModelChange)="departmentId.set($event)">
-      @for (d of departments(); track d.id) { <option [value]="d.id">{{ d.name }}</option> }
-    </select>
-  </label>
-  <label class="fl">Дата
+  <label class="fl"
+    >Дата
     <select class="sel" [ngModel]="date()" [disabled]="locked()" (ngModelChange)="date.set($event)">
-      @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) { <option [value]="d.date">{{ label(d.date) }}{{ d.hasSessions ? '' : ' · нет сеансов' }}</option> }
+      @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) {
+        <option [value]="d.date">
+          {{ label(d.date) }}{{ d.hasSessions ? '' : ' · нет сеансов' }}
+        </option>
+      }
     </select>
   </label>
-  <label class="fl">Сеанс
-    <select class="sel" [ngModel]="sessionId()" [disabled]="locked()" (ngModelChange)="sessionId.set($event)">
-      @for (s of (sessions.hasValue() ? sessions.value() : undefined) ?? []; track s.id) { <option [value]="s.id">{{ s.start }}–{{ s.end }}</option> }
+  <label class="fl"
+    >Сеанс
+    <select
+      class="sel"
+      [ngModel]="sessionId()"
+      [disabled]="locked()"
+      (ngModelChange)="sessionId.set($event)"
+    >
+      @for (s of (sessions.hasValue() ? sessions.value() : undefined) ?? []; track s.id) {
+        <option [value]="s.id">{{ s.start }}–{{ s.end }}</option>
+      }
     </select>
   </label>
 </div>
-<span class="note">Сауны блокируются целиком — этот сценарий будет добавлен после согласования формы.</span>
+<p class="note">
+  На этой странице блокируются места сеанса. Для сауны и помещений без выбора мест блокировка здесь
+  недоступна.
+</p>
+@if (dates.error(); as e) {
+  <app-load-error [message]="err(e)" (retry)="dates.reload()" />
+}
+@if (dates.isLoading()) {
+  <p class="note" role="status">Загружаем доступные даты…</p>
+}
+@if (departmentId() && date() && sessions.error(); as e) {
+  <app-load-error [message]="err(e)" (retry)="sessions.reload()" />
+}
 
 <div class="admin-row">
   <section class="card admin pane-main">
     <div class="spread">
-      <h2 class="ct">Готовая схема{{ (seats.hasValue() ? seats.value() : undefined) ? ' · ' + (seats.hasValue() ? seats.value() : undefined)!.scheme.version : '' }} · геометрия не редактируется</h2>
+      <h2 class="ct">2. Выберите места</h2>
       <div class="legend legend-sm">
         <span><span class="lg sw sw-free"></span>Свободно</span>
         <span><span class="lg sw sw-sold"></span>Продано / удержано</span>
@@ -38,62 +84,121 @@
       <app-notice kind="empty">Нет сеансов на выбранную дату.</app-notice>
     } @else if (seats.error(); as e) {
       <app-load-error [message]="err(e)" (retry)="seats.reload()" />
-    } @else if ((seats.hasValue() ? seats.value() : undefined); as v) {
+    } @else if (seats.isLoading()) {
+      <p class="note" role="status">Загружаем занятость мест…</p>
+    } @else if (seats.hasValue() ? seats.value() : undefined; as v) {
       @for (z of v.scheme.zones; track z.name) {
         <div class="stack zone">
           <span class="muted note">{{ z.name }}</span>
           <div class="cluster">
             @for (s of z.seats; track s.label) {
-              <button type="button" class="aseat" [class]="'aseat ' + s.state" [class.on]="picked().includes(s.label)"
-                      [disabled]="locked()"
-                      [attr.aria-pressed]="picked().includes(s.label)" [attr.aria-label]="aria(s)" [title]="s.orderId ? 'Заказ ' + s.orderId : ''"
-                      (click)="toggle(s.label)">{{ s.label }}</button>
+              <button
+                type="button"
+                class="aseat"
+                [class]="'aseat ' + s.state"
+                [class.on]="picked().includes(s.label)"
+                [disabled]="locked()"
+                [attr.aria-pressed]="picked().includes(s.label)"
+                [attr.aria-label]="aria(s)"
+                [title]="s.orderId ? 'Заказ ' + s.orderId : ''"
+                (click)="toggle(s.label)"
+              >
+                {{ s.label }}
+              </button>
             }
           </div>
         </div>
       }
+    } @else {
+      <app-notice kind="empty">Не удалось получить схему мест для выбранного сеанса.</app-notice>
     }
   </section>
 
   <section class="card admin pane-side">
-    <h2 class="ct">Действие</h2>
+    <h2 class="ct">3. Действие с выбранными местами</h2>
     <span class="picked-text">
-      Выбрано: <strong>{{ picked().length ? 'места ' + sorted().join(', ') : 'ничего' }}</strong><br>
-      @if (date() && session()) { {{ long(date()) }} · {{ session()!.start }}–{{ session()!.end }} }
+      Выбрано: <strong>{{ picked().length ? 'места ' + sorted().join(', ') : 'ничего' }}</strong
+      ><br />
+      @if (date() && session()) {
+        {{ long(date()) }} · {{ session()!.start }}–{{ session()!.end }}
+      }
     </span>
-    <label class="fl">Причина (для журнала)<input class="sel" type="text" [(ngModel)]="reason" placeholder="Например, ремонт лавки"></label>
-    @if (error(); as m) { <app-notice kind="error">{{ m }}</app-notice> }
-    @if (done(); as m) { <app-notice kind="success">{{ m }}</app-notice> }
+    <label class="fl"
+      >Причина блокировки<input
+        class="sel"
+        type="text"
+        [(ngModel)]="reason"
+        placeholder="Например, ремонт лавки"
+    /></label>
+    @if (error(); as m) {
+      <app-notice kind="error">{{ m }}</app-notice>
+    }
+    @if (done(); as m) {
+      <app-notice kind="success">{{ m }}</app-notice>
+    }
     <div class="actions">
-      <button class="btn btn-primary btn-sm" type="button" (click)="applyBlock()" [disabled]="locked() || !session() || !picked().length">Заблокировать</button>
-      <button class="btn btn-quiet btn-sm" type="button" (click)="releaseSelected()" [disabled]="busy() || !session() || !picked().length">
-        {{ pending().length ? 'Повторить отправку' : 'Снять для выбранных мест и сеанса' }}
+      <button
+        class="btn btn-primary btn-sm"
+        type="button"
+        (click)="applyBlock()"
+        [disabled]="locked() || !session() || !picked().length"
+      >
+        Заблокировать
+      </button>
+      <button
+        class="btn btn-quiet btn-sm"
+        type="button"
+        (click)="releaseSelected()"
+        [disabled]="busy() || !session() || !picked().length"
+      >
+        {{ pending().length ? 'Повторить снятие' : 'Снять блокировку с выбранных мест' }}
       </button>
     </div>
 
     @if (blocks.error(); as e) {
       <app-load-error [message]="err(e)" (retry)="blocks.reload()" />
     } @else if (blocks.hasValue() && blocks.value().length) {
-      <h3 class="ct">Действующие записи</h3>
+      <h3 class="ct">Блокировки для выбранных мест и сеанса</h3>
       @for (block of blocks.value(); track block.id) {
         <div class="stack stack-xs">
           <strong>Места {{ block.seats.join(', ') }}</strong>
           <span>{{ at(block.startsAt) }} – {{ at(block.endsAt) }}</span>
           <span class="note">{{ block.reason }}</span>
-          <button class="btn btn-quiet btn-sm" type="button" (click)="confirmingBlock.set(block)" [disabled]="locked()">Снять всю запись</button>
+          <button
+            class="btn btn-quiet btn-sm"
+            type="button"
+            (click)="confirmingBlock.set(block)"
+            [disabled]="locked()"
+          >
+            Снять эту блокировку
+          </button>
         </div>
       }
     }
 
     @if (confirmingBlock(); as block) {
       <app-notice kind="warn" title="Снять блокировку целиком?">
-        Освободятся все места этой записи ({{ block.seats.join(', ') }}) на весь период с {{ at(block.startsAt) }} до {{ at(block.endsAt) }}.
+        Освободятся все места этой записи ({{ block.seats.join(', ') }}) на весь период с
+        {{ at(block.startsAt) }} до {{ at(block.endsAt) }}.
       </app-notice>
       <div class="actions">
-        <button class="btn btn-primary btn-sm" type="button" (click)="removeWholeBlock()" [disabled]="locked()">Подтвердить</button>
-        <button class="btn btn-quiet btn-sm" type="button" (click)="confirmingBlock.set(null)" [disabled]="locked()">Отмена</button>
+        <button
+          class="btn btn-primary btn-sm"
+          type="button"
+          (click)="removeWholeBlock()"
+          [disabled]="locked()"
+        >
+          Подтвердить
+        </button>
+        <button
+          class="btn btn-quiet btn-sm"
+          type="button"
+          (click)="confirmingBlock.set(null)"
+          [disabled]="locked()"
+        >
+          Отмена
+        </button>
       </div>
     }
   </section>
 </div>
-

@@ -45,6 +45,7 @@ export class ResultPage {
   readonly inCabinet = computed(() => this.store.isVisitorOrder(this.orderId()));
   token: string | null = null;
   readonly dt = dateTimeEkb;
+  readonly moveUntil = computed(() => Date.parse(this.order()?.moveDeadline ?? ''));
   readonly sending = signal(false);
   readonly error = signal('');
   private requestKey = uuidv4();

@@ -192,7 +192,7 @@ func (s *Service) paymentSummaries(r *http.Request, orders []Order) error {
 		}
 		if o.Status == "confirmed" {
 			summary.Status = "accepted"
-			summary.Paid = o.received()
+			summary.Paid = o.received() + o.MoveRefund
 			if o.due() > 0 {
 				summary.Status = "partially_paid"
 			}

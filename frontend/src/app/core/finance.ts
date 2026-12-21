@@ -9,6 +9,7 @@ export const reasons = {
 };
 export type RefundReason = keyof typeof reasons;
 export function refundReason(value?: string) {
+  if (value === 'move_refund') return 'Возврат разницы при переносе';
   if (value === 'facility_closure') return 'Отмена по инициативе бани';
   return value && Object.hasOwn(reasons, value) ? reasons[value as RefundReason] : 'Причина не указана';
 }

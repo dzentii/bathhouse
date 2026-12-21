@@ -37,3 +37,15 @@
 .transfer .cluster { justify-content: center; }
 .transfer .inp { width: 100%; min-width: 0; }
 .head, .right, .order-id, .grid dd { min-width: 0; overflow-wrap: anywhere; }
+
+.ticket-details summary {cursor:pointer;padding:12px 0;color:var(--green)}
+.paper-copy { display:none }
+@media print {
+ .paper-copy { display:block; font:11pt/1.3 sans-serif; color:black; }
+ .paper-copy h2 { font-size:15pt; margin:0 0 2mm; }
+ .paper-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2mm; margin-top:3mm; }
+ .paper-pass { display:flex; flex-direction:column; align-items:center; justify-content:center;
+   break-inside:avoid; border:1px dashed #888; padding:2mm; text-align:center; overflow-wrap:anywhere; }
+ .paper-pass img { width:36mm; height:36mm; image-rendering:pixelated; }
+ .paper-pass span { font:8pt monospace }
+}

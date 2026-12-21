@@ -252,7 +252,7 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	if err := p.newPage(); err != nil {
 		return nil, err
 	}
-	drawCode := func(code string) error {
+	drawCode := func(code string, x, y, size float64) error {
 		data, err := qrcode.Encode(code, qrcode.Medium, -6)
 		if err != nil {
 			return err
@@ -261,13 +261,13 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		if err = p.pdf.ImageByHolder(holder, 426, 32, &gopdf.Rect{W: 124, H: 124}); err != nil {
+		if err = p.pdf.ImageByHolder(holder, x, y, &gopdf.Rect{W: size, H: size}); err != nil {
 			return err
 		}
 		return nil
 	}
 	if t.VerificationCode != "" && len(t.Passes) == 0 {
-		if err := drawCode(t.VerificationCode); err != nil {
+		if err := drawCode(t.VerificationCode, 426, 32, 124); err != nil {
 			return nil, err
 		}
 	}
@@ -296,65 +296,96 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		resourceTitle = "Сауна целиком: "
 	}
 	if len(t.Returned) > 0 {
-		rows = append(rows,
-			row{"Частичный возврат. Показаны действующие места.", 10, true},
-			row{fmt.Sprintf("Возвращено %s RUB. Осталось мест %d на сумму %s RUB.", money(t.Refunded), len(labels), money(q.Amount-t.Refunded)), 11, true},
-			row{"Ниже приведены состав гостей и расчёт исходного заказа.", 10, false})
+		rows = append(rows, row{"Частичный возврат. Показаны действующие места.", 10, true})
 	}
-	rows = append(rows, row{resourceTitle + strings.Join(labels, ", "), 11, true}, row{"СОСТАВ ГОСТЕЙ", 12, true})
-	for _, g := range q.Guests {
-		label := fmt.Sprintf("Взрослые: %d", g.Count)
-		if g.Age < 18 {
-			label = fmt.Sprintf("Дети (полных лет: %d): %d", g.Age, g.Count)
-		}
-		rows = append(rows, row{label, 11, false})
+	if len(t.Passes) == 0 {
+		rows = append(rows, row{resourceTitle + strings.Join(labels, ", "), 11, true})
 	}
-	rows = append(rows, row{"", 6, false}, row{"РАСЧЁТ СТОИМОСТИ", 12, true})
-	for _, line := range q.Lines {
-		text := fmt.Sprintf("%s; количество: %d; ставка: %s RUB", line.Description, line.Count, money(line.Rate))
-		if q.Mode == "sauna" {
-			text += fmt.Sprintf("/час; период: %d мин.", line.Minutes)
-		}
-		rows = append(rows, row{text, 10, false}, row{"Правило тарифа: " + line.TariffID, 9, false})
-	}
-	rows = append(rows, row{"", 6, false}, row{"Полная тестовая сумма: " + money(q.Amount) + " RUB", 14, true}, row{"Тестовая оплата подтверждена: " + t.PaidAt.In(Location).Format("02.01.2006 15:04"), 10, false}, row{"", 6, false}, row{ticketWarning, 11, true}, row{"Ребёнок без отдельного места не получает дополнительный номер места.", 10, false})
+	rows = append(rows, row{"Сумма с учётом возвратов: " + money(q.Amount-t.Refunded) + " RUB", 11, true}, row{ticketWarning, 10, false})
 	for i, r := range rows {
-		if i == 4 && t.VerificationCode != "" && p.y < 160 {
+		if i == 4 && len(t.Passes) == 0 && t.VerificationCode != "" && p.y < 160 {
 			p.y = 160
 		}
 		if err := p.write(r.text, r.size, r.bold); err != nil {
 			return nil, err
 		}
 	}
-	for _, pass := range t.Passes {
-		if err := ctx.Err(); err != nil {
+	// Keep every QR and its manual fallback together, including long group labels.
+	for start := 0; start < len(t.Passes); start += 3 {
+		passes := t.Passes[start:min(start+3, len(t.Passes))]
+		if err := p.pdf.SetFont("text", "", 10); err != nil {
 			return nil, err
 		}
-		if err := p.newPage(); err != nil {
-			return nil, err
-		}
-		if err := drawCode(pass.Code); err != nil {
-			return nil, err
-		}
-		title, places := "БИЛЕТ НА ОДНО МЕСТО", "Место "+pass.Label
-		if len(q.Groups) > 0 {
-			group := q.Groups[pass.Index-1]
-			title = fmt.Sprintf("ВХОД ВМЕСТЕ · ГОСТЕЙ %d", group.Guests)
-			labels := []string{}
-			for _, seat := range group.Seats {
-				labels = append(labels, q.Resources[seat-1].Label)
+		var columns [3][]string
+		height := 0
+		for i, pass := range passes {
+			label := "Место " + pass.Label
+			if len(q.Groups) > 0 {
+				group := q.Groups[pass.Index-1]
+				var names []string
+				for _, seat := range group.Seats {
+					names = append(names, q.Resources[seat-1].Label)
+				}
+				label = fmt.Sprintf("Вместе (%d): %s", group.Guests, strings.Join(names, ", "))
 			}
-			places = "Места " + strings.Join(labels, ", ")
+			line := ""
+			for _, r := range label {
+				width, err := p.pdf.MeasureTextWidth(line + string(r))
+				if err != nil {
+					return nil, err
+				}
+				if width > 164 {
+					columns[i] = append(columns[i], line)
+					line = ""
+				}
+				line += string(r)
+			}
+			columns[i] = append(columns[i], line, printCode(pass.Manual))
+			height = max(height, len(columns[i]))
 		}
-		if err := p.write(title, 16, true); err != nil {
-			return nil, err
-		}
-		p.y = 165
-		for _, txt := range []string{places, "Код для ручного ввода " + printCode(pass.Manual), q.BathName, q.BathAddress, q.DepartmentName, q.StartsAt.In(Location).Format("02.01.2006 15:04") + " – " + q.EndsAt.In(Location).Format("15:04"), "Заказ " + t.OrderID, ticketWarning} {
-			if err := p.write(txt, 12, false); err != nil {
+		if p.y+122+float64(height*13) > 775 {
+			if err := p.newPage(); err != nil {
+				return nil, err
+			}
+			if err := p.write("Заказ "+t.OrderID+" · "+q.StartsAt.In(Location).Format("02.01.2006 15:04"), 10, false); err != nil {
 				return nil, err
 			}
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for i, pass := range passes {
+			if err := drawCode(pass.Code, 70+float64(i*172), p.y, 112); err != nil {
+				return nil, err
+			}
+		}
+		p.y += 114
+		for j := 0; j < height; j++ {
+			if p.y+13 > 775 {
+				if err := p.newPage(); err != nil {
+					return nil, err
+				}
+			}
+			if err := p.pdf.SetFont("text", "", 10); err != nil {
+				return nil, err
+			}
+			p.pdf.SetTextColor(32, 43, 53)
+			for i, lines := range columns {
+				if j >= len(lines) {
+					continue
+				}
+				width, err := p.pdf.MeasureTextWidth(lines[j])
+				if err != nil {
+					return nil, err
+				}
+				p.pdf.SetXY(126+float64(i*172)-width/2, p.y)
+				if err := p.pdf.Cell(nil, lines[j]); err != nil {
+					return nil, err
+				}
+			}
+			p.y += 13
+		}
+		p.y += 8
 	}
 	if err := p.footer(); err != nil {
 		return nil, err

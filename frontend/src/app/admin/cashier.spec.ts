@@ -104,6 +104,96 @@ describe('Cashier screen', () => {
     await fixture.whenStable();
     return fixture;
   }
+  it('rejects invalid opening cash without silently rounding it', async () => {
+    const { componentInstance: page } = await screen();
+    page.shift = undefined;
+    for (const amount of [null, -1, 0.001, 10000000001]) {
+      page.opening = amount;
+      expect(page.validOpening).toBe(false);
+      page.open();
+    }
+    http.expectNone(base + 'cashier/shifts');
+    page.opening = 0.29;
+    expect(page.validOpening).toBe(true);
+  });
+
+  it('does not duplicate the active reserve in the other reserves list', async () => {
+    const { componentInstance: page } = await screen();
+    page.order = accepted as unknown as Order;
+    page.holds = [page.order!, { ...page.order!, id: 'another' }];
+    expect(page.otherHolds.map(h => h.id)).toEqual(['another']);
+  });
+
+  it('does not lock unrelated ticket checks after a report is throttled', async () => {
+    const service = TestBed.inject(Staff);
+    const report = service.get('reports/period');
+    http.expectOne(base + 'reports/period').flush({}, {
+      status: 429, statusText: 'Busy', headers: { 'Retry-After': '60' },
+    });
+    await expect(report).rejects.toHaveProperty('status', 429);
+    await expect(service.get('reports/period')).rejects.toThrow('Повторите через');
+    const check = service.send('tickets/verify', { code: 'test' });
+    http.expectOne(base + 'tickets/verify').flush({ ok: true });
+    await expect(check).resolves.toEqual({ ok: true });
+  });
+
+  it('switches between counter tasks without erasing a draft or starting a sale', async () => {
+    const fixture = await screen();
+    const page = fixture.componentInstance;
+    const root: HTMLElement = fixture.nativeElement;
+    const buttons = root.querySelectorAll<HTMLButtonElement>('.tasks button');
+    expect(buttons.length).toBe(3);
+    expect(root.querySelector('.tasks a')?.getAttribute('href')).toContain('overtime=1');
+    expect(root.querySelector('ticket-check')).toBeNull();
+    page.name = 'Ирина';
+    buttons[2].click();
+    fixture.detectChanges();
+    expect(root.textContent).toContain('Номер брони');
+    buttons[0].click();
+    fixture.detectChanges();
+    expect(page.task).toBe('sale');
+    expect(page.name).toBe('Ирина');
+    expect(page.pending).toBeUndefined();
+  });
+
+  it('keeps the existing hold separate from the booking being paid', async () => {
+    const fixture = await screen();
+    const page = fixture.componentInstance;
+    const root: HTMLElement = fixture.nativeElement;
+    page.order = accepted as unknown as Order;
+    page.task = 'booking';
+    fixture.detectChanges();
+    expect(root.querySelector('.payment')).toBeNull();
+    page.checkout = {
+      ...accepted,
+      quote: { ...accepted.quote, amount_kopecks: 12500 },
+      id: 'other',
+    } as unknown as NonNullable<Page['checkout']>;
+    page.cd.markForCheck();
+    fixture.detectChanges();
+    expect(root.querySelectorAll('.payment')).toHaveLength(1);
+    root.querySelector<HTMLButtonElement>('.payment button:last-child')!.click();
+    expect(page.tender).toBe('card');
+    expect(root.textContent).not.toContain('Освободить места');
+    page.task = 'sale';
+    fixture.detectChanges();
+    expect(page.tender).toBe('cash');
+    expect(root.textContent).toContain('Освободить места');
+    expect(root.querySelectorAll('.payment')).toHaveLength(1);
+  });
+
+  it('loads only the last five entries of the active shift', async () => {
+    const fixture = await screen();
+    const page = fixture.componentInstance;
+    page.shift = { ...page.shift!, count: 28 };
+    fixture.detectChanges();
+    await vi.waitFor(() => {
+      http.expectOne(base + 'cashier/shifts/mine/sales?limit=5&offset=23').flush({items: []});
+    });
+    await fixture.whenStable();
+    expect(page.recent.value()?.items).toEqual([]);
+  });
+
   it.each([
     ['cashier/holds', 'sales_closed', 409],
     ['cashier/holds', 'catalog_unavailable', 503],
@@ -125,6 +215,45 @@ describe('Cashier screen', () => {
     expect(c.pending).toBeUndefined();
     expect(c.order).toBeUndefined();
     expect(c.link).toBeUndefined();
+  });
+  it('refreshes two terminals without clearing buyer details and locks online-only seats', async () => {
+    const c = (await screen()).componentInstance;
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.task = 'sale';
+    c.dep = 'hall';
+    c.name = 'Ирина';
+    c.day = '2099-12-19';
+    c.layout = {} as NonNullable<Page['layout']>;
+    c.config = { online_sales_enabled: true, online_resource_ids: ['b'] } as NonNullable<Page['config']>;
+    const read = async (state: string, own = false) => {
+      const request = c.pollAvailability();
+      http.expectOne('/api/v1/departments/hall/booking-config').flush(c.config!);
+      await vi.waitFor(() => http.expectOne(r => r.url.startsWith('/api/v1/departments/hall/availability?')).flush({
+        server_time: '2099-12-18T10:00:00Z',
+        items: [{ starts_at: c.day + 'T09:00:00+05:00', ends_at: c.day + 'T11:00:00+05:00',
+          resources: [{ id: 'a', label: '1', state }, { id: 'b', label: '2', state: 'free' }] }],
+      }));
+      http.expectOne(r => r.url.startsWith(base + 'departments/hall/occupancy?')).flush({ items: own ? [{ id: 'pick:mine:a', resource_id: 'a' }] : [], limit: 100 });
+      await request;
+    };
+    await read('free');
+    c.index = 0;
+    c.toggle('1');
+    const req = http.expectOne(base + 'cashier/picks');
+    expect(req.request.body.resource_ids).toEqual(['a']);
+    expect(req.request.body.buyer).toBeUndefined();
+    req.flush({ id: 'mine', server_time: '2099-12-18T10:00:00Z', expires_at: '2099-12-18T10:05:00Z' });
+    await vi.waitFor(() => expect(c.busy()).toBe(false));
+    c.toggle('2');
+    expect(c.resources).toEqual(['a']);
+    expect(c.state['2']).toBe('online');
+    await read('held', true);
+    expect(c.resources).toEqual(['a']);
+    await read('held');
+    http.expectOne(base + 'cashier/picks').flush({ released: true });
+    expect(c.resources).toEqual([]);
+    expect(c.name).toBe('Ирина');
+    expect(c.note()).toContain('Доступность');
   });
   it('never unlocks a counter seat under an overlapping closure or when closures cannot be checked', async () => {
     const c = (await screen()).componentInstance;
@@ -301,6 +430,23 @@ describe('Cashier screen', () => {
     expect(c.order).toBeUndefined();
     expect(c.error()).toContain('другому кассиру');
     http.expectNone(url);
+  });
+  it('shows the group overtime for free, child and full ages without changing flat rates', async () => {
+    const c = (await screen()).componentInstance;
+    c.walk = {
+      active: true, occupied: 0, available: 40, test_mode: true,
+      policy: {
+        capacity: 40, version: 1, enabled: true, duration_minutes: 120,
+        unit_kopecks: 60000, child_kopecks: 60000, overtime_minutes: 60, overtime_kopecks: 27000,
+      },
+    };
+    c.guests = [2, 3, 7, 8, 30].map(age => ({ age, count: 1 }));
+    expect(c.walkTotal).toBe(240000);
+    expect(c.walkOvertime).toBe(27000);
+    c.walk.policy.child_overtime_kopecks = 30000;
+    expect(c.walkOvertime).toBe(114000);
+    c.walk.policy.child_overtime_kopecks = 0;
+    expect(c.walkOvertime).toBe(54000);
   });
   it('prices children only with a child tariff and counts every guest towards capacity', async () => {
     const c = (await screen()).componentInstance;

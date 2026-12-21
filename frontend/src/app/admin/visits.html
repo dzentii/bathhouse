@@ -1,45 +1,62 @@
 <div class="work">
-  <h1 class="admin-h1">Посещения</h1>
-  <work-scope [p]="this" [all]="me.role !== 'controller'" [anyDep]="true" (changed)="load(0)" />
-  @if (canCheck && scopeReady) {
+  <h1 class="admin-h1">
+    {{
+      overtime ? 'Доплата за время' : workRole === 'controller' ? 'Проверка и проход' : 'Посещения'
+    }}
+  </h1>
+  <div class="work-row filter-panel">
+    <work-scope [p]="this" [all]="workRole !== 'controller'" [anyDep]="true" (changed)="load(0)" />
+    @if (!overtime) {
+      <label
+        >Показать<select [disabled]="busy()" [(ngModel)]="status" (change)="load(0)">
+          <option value="">Все посещения</option>
+          <option value="inside">Сейчас внутри</option>
+          <option value="overdue">Пора проверить выход</option>
+          <option value="exited">Завершённые</option>
+        </select></label
+      >
+    }
+    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
+  </div>
+  @if (overtime && auth.can('cashier')) {
+    <a routerLink="/admin/cashier" [queryParams]="{ bath_id: bath }">← В кассу</a>
+    <p>
+      Здесь показаны завершённые посещения. На каждой странице сначала идут неоплаченные доплаты.
+    </p>
+  }
+  @if (canCheck && scopeReady && !overtime) {
     <ticket-check [page]="this" />
-  } @else if (scopeReady && me.role !== 'manager') {
+  } @else if (!overtime && scopeReady && workRole !== 'manager') {
     <p>Для проверки билета выберите баню и отделение.</p>
   }
   @if (pending) {
     <button [disabled]="busy()" (click)="retry()">Повторить запрос доплаты</button>
   }
-  <div class="work-row">
-    <label
-      >Тестовая регистрация<select [disabled]="busy()" [(ngModel)]="status" (change)="load(0)">
-        <option value="">Все</option>
-        <option value="inside">Внутри</option>
-        <option value="overdue">Без выхода после окончания</option>
-        <option value="exited">Вышли</option>
-      </select></label
-    >
-    <button [disabled]="busy()" (click)="refresh()">Обновить</button>
-  </div>
+
   <work-status [page]="this" />
   @if (inside != null) {
-    <p>Сейчас внутри {{ bath ? 'в бане' : 'во всех доступных банях' }} — {{ inside }} чел.</p>
+    <p>Гостей внутри {{ bath ? 'в бане' : 'во всех доступных банях' }}: {{ inside }}</p>
   }
   @if (available != null) {
-    <p>Свободно в отделении — {{ available }} чел.</p>
+    <p>Свободных мест: {{ available }}</p>
   }
   @if (canCorrect && correction; as c) {
     @let r = c.row;
     <section aria-label="Исправление отметки">
       <h2>Отменить ошибочный {{ r.exited_at ? 'выход' : 'вход' }}?</h2>
       <p>
-        {{ bathName(r.bath_id) }} · {{ departmentName(r) }} · Заказ {{ r.order_id }} · {{ who(r) }} ·
-        {{ r.guests }} чел.
+        {{ bathName(r.bath_id) }} · {{ departmentName(r) }} · Заказ {{ r.order_id }} ·
+        {{ who(r) }} · {{ r.guests }} чел.
       </p>
-      <p>{{ r.exited_at ? 'Выход' : 'Вход' }} {{ dt(r.exited_at || r.entered_at) }} по Екатеринбургу.</p>
+      <p>
+        {{ r.exited_at ? 'Выход' : 'Вход' }} {{ dt(r.exited_at || r.entered_at) }} по Екатеринбургу.
+      </p>
       @if (r.exited_at) {
         <p>Гости снова будут числиться внутри. Время превышения и доплата продолжат расти.</p>
       } @else {
-        <p>Отметка будет снята. По действующему билету можно будет войти снова в разрешённое время.</p>
+        <p>
+          Отметка будет снята. По действующему билету можно будет войти снова в разрешённое время.
+        </p>
       }
       <p>Продажа сохранится. Деньги не возвращаются.</p>
       <label
@@ -56,7 +73,9 @@
         }
       </label>
       @if (c.stale) {
-        <p role="alert">Выберите актуальную отметку в журнале и проверьте время перед подтверждением.</p>
+        <p role="alert">
+          Выберите актуальную отметку в журнале и проверьте время перед подтверждением.
+        </p>
       } @else {
         <button [disabled]="busy() || !validReason" (click)="confirmCorrection()">
           {{ c.retry ? 'Повторить исходный запрос' : 'Подтвердить исправление' }}
@@ -65,23 +84,41 @@
       <button [disabled]="busy()" (click)="correction = undefined">Закрыть</button>
     </section>
   }
-  <p>На странице проходов — {{ rows.length }}, гостей — {{ people }}</p>
-  @for (r of rows; track key(r)) {
+  @if (rows.length) {
+    <h2>Журнал посещений</h2>
+    <p>На странице · записей {{ rows.length }} · гостей {{ people }}</p>
+  }
+  @for (r of journal; track key(r)) {
     <section>
-      <strong>{{ bathName(r.bath_id) }} · {{ departmentName(r) }} · {{ r.guests }} чел.</strong>
-      <p>Заказ {{ r.order_id }} · {{ who(r) }}</p>
+      <div class="spread">
+        <strong>{{ bathName(r.bath_id) }} · {{ departmentName(r) }}</strong>
+        @if (canCollect(r)) {
+          <strong class="balance-tag">К доплате {{ money(r.overtime_kopecks!) }}</strong>
+        } @else {
+          <span>{{ r.exited_at ? 'Визит завершён' : 'Гости внутри' }}</span>
+        }
+      </div>
+      <p>{{ who(r) }} · {{ r.guests }} чел.</p>
       <p>
         Вход {{ dt(r.entered_at) }} · план до {{ dt(r.scheduled_end) }} ·
-        {{ r.exited_at ? 'Выход ' + dt(r.exited_at) : 'Внутри' }} · превышение {{ r.overtime_seconds }} с
+        {{ r.exited_at ? 'Выход ' + dt(r.exited_at) : 'Внутри' }} · превышение
+        {{ elapsed(r.overtime_seconds) }}
       </p>
       <p>
         @if (r.exited_at) {
-          Итоговая доплата {{ money(r.overtime_kopecks ?? 0) }} ·
+          Доплата {{ money(r.overtime_kopecks ?? 0) }} ·
           {{ r.overtime_paid ? 'Оплачено' : r.overtime_kopecks ? 'Не оплачено' : 'Не требуется' }}
         } @else {
           Предварительная доплата {{ money(r.overtime_kopecks ?? 0) }}
         }
       </p>
+      <details>
+        <summary>Номер заказа</summary>
+        <p>{{ r.order_id }}</p>
+        @if (admin) {
+          <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
+        }
+      </details>
       @if (canCollect(r)) {
         <div class="work-row">
           <label
@@ -90,10 +127,12 @@
               <option value="card">Карта</option>
             </select></label
           >
-          <button [disabled]="busy() || !!pending" (click)="collect(r)">Принять доплату</button>
+          <button class="primary" [disabled]="busy() || !!pending" (click)="collect(r)">
+            Принять {{ money(r.overtime_kopecks!) }} · {{ names[tender] }}
+          </button>
         </div>
       }
-      @if (correctable(r)) {
+      @if (!overtime && correctable(r)) {
         <button [disabled]="busy() || !!correction?.retry" (click)="beginCorrection(r)">
           Отменить ошибочный {{ r.exited_at ? 'выход' : 'вход' }}
         </button>
@@ -108,10 +147,19 @@
       }
     </section>
   } @empty {
-    <p>Посещений нет</p>
+    @if (!busy() && !error()) {
+      <section>
+        <strong>Посещений по выбранным условиям нет</strong>
+        @if (!overtime && status) {
+          <button (click)="status = ''; load(0)">Показать все посещения</button>
+        }
+      </section>
+    }
   }
-  <div class="work-row">
-    <button [disabled]="busy() || !off" (click)="load(off - 25)">Назад</button
-    ><button [disabled]="busy() || rows.length < 25" (click)="load(off + 25)">Далее</button>
-  </div>
+  @if (off || rows.length === 25) {
+    <div class="work-row">
+      <button [disabled]="busy() || !off" (click)="load(off - 25)">Назад</button
+      ><button [disabled]="busy() || rows.length < 25" (click)="load(off + 25)">Далее</button>
+    </div>
+  }
 </div>

@@ -83,6 +83,7 @@ func (s *Service) Routes(r chi.Router) {
 		r.Post("/api/v1/admin/cashier/holds/{orderID}/handoff", s.offerHold)
 		r.Post("/api/v1/admin/cashier/holds/{orderID}/accept", s.acceptHold)
 		r.Post("/api/v1/admin/orders/{orderID}/tender-correction", s.correctTender)
+		r.Post("/api/v1/admin/cashier/picks", s.selectCashSeats)
 		r.Post("/api/v1/admin/cashier/holds", s.createCashHold)
 		r.Get("/api/v1/admin/cashier/holds", s.cashHolds)
 		r.Get("/api/v1/admin/cashier/holds/{orderID}", s.cashHold)

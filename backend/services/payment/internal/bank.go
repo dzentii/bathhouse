@@ -86,6 +86,7 @@ func (s *Service) worker(ctx context.Context) {
 }
 
 type job struct {
+	moveHash                    string
 	part                        string
 	started                     bool
 	inflight                    int64
@@ -104,7 +105,7 @@ func (s *Service) reconcile(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 	var j job
-	err = tx.QueryRow(ctx, `SELECT id::text,order_id::text,provider,merchant,coalesce(bank_id,''),bath_id,amount_kopecks,refund_target,bank_refunded,deadline,register_started,coalesce(refund_inflight,0),part FROM attempts WHERE next_check<=now() ORDER BY next_check LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&j.id, &j.order, &j.mode, &j.user, &j.bank, &j.bath, &j.amount, &j.target, &j.refunded, &j.deadline, &j.started, &j.inflight, &j.part)
+	err = tx.QueryRow(ctx, `SELECT id::text,order_id::text,provider,merchant,coalesce(bank_id,''),bath_id,amount_kopecks,refund_target,bank_refunded,deadline,register_started,coalesce(refund_inflight,0),part,move_hash FROM attempts WHERE next_check<=now() ORDER BY next_check LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&j.id, &j.order, &j.mode, &j.user, &j.bank, &j.bath, &j.amount, &j.target, &j.refunded, &j.deadline, &j.started, &j.inflight, &j.part, &j.moveHash)
 	if err != nil {
 		return err
 	}
@@ -156,7 +157,7 @@ func (j job) emit(ctx context.Context, tx pgx.Tx, outcome string, paid *time.Tim
 	if err != nil {
 		return err
 	}
-	err = platform.Emit(ctx, tx, "payment.result", j.order, platform.PaymentResult{Part: j.part, PaymentID: j.id, OrderID: j.order, Amount: j.amount, Currency: "RUB", Outcome: outcome, DepositedAt: paid})
+	err = platform.Emit(ctx, tx, "payment.result", j.order, platform.PaymentResult{MoveHash: j.moveHash, Part: j.part, PaymentID: j.id, OrderID: j.order, Amount: j.amount, Currency: "RUB", Outcome: outcome, DepositedAt: paid})
 	if err != nil {
 		return err
 	}

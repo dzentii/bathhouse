@@ -1,0 +1,30 @@
+.tariff-rule > summary,
+.schedule-day > summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.tariff-rule[open] > summary,
+.schedule-day[open] > summary {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.week-days {
+  align-items: start;
+}
+.week-days .schedule-day[open] {
+  grid-column: 1/-1;
+}
+.schedule-day .work-row:has(input) {
+  border-bottom: 1px solid var(--line-soft);
+  padding-bottom: 12px;
+}
+.work .tariff-rule:not([open]),
+.work .schedule-day:not([open]) {
+  padding: 14px 16px;
+}
+.work .tariff-rule[open],
+.work .schedule-day[open] {
+  border-color: var(--green);
+}

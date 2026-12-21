@@ -1,98 +1,192 @@
 <div class="work">
-  <h1 class="admin-h1">Касса</h1>
-  <p>Тестовая оплата · время Екатеринбурга. Ручная бронь на стойке оплату не фиксирует.</p>
-  <work-scope [p]="this" (changed)="change()" />
+  <div class="cash-heading">
+    <h1 class="admin-h1">Касса</h1>
+    <span class="test-label">Тестовый режим</span>
+  </div>
+  <work-scope
+    [p]="this"
+    [departments]="task === 'check' || (task === 'sale' && !order)"
+    (changed)="change()"
+  />
   <work-status [page]="this" />
-  @if (pending; as p) {
+  @if (!busy() && pending; as p) {
     <section>
       <b>Нужно уточнить результат операции · {{ bathName(p.bath) }}</b>
       <button [disabled]="busy() || !canRetry" (click)="retry()">Повторить исходный запрос</button>
     </section>
   }
   @if (bath) {
-    <cash-visitor-code [bathId]="bath" [orderId]="order?.status==='confirmed' ? order!.id : ''" />
-    <section>
+    <section class="shift-panel">
+      <div class="shift-head">
+        @if (shift; as s) {
+          @if (s.register_number) { <strong>Касса № {{ s.register_number }}</strong> }
+          <strong class="opened">Смена открыта с {{ dt(s.opened_at) }}</strong>
+          <a routerLink="/admin/shifts" [queryParams]="{ bath_id: bath, shift: s.id }"
+            >Сверить и закрыть смену</a
+          >
+        } @else if (!busy() && !error()) {
+          <strong>Смена не открыта</strong>
+        }
+        <button class="reload" (click)="refresh()" [disabled]="busy()">Обновить</button>
+      </div>
       @if (shift; as s) {
-        <h2>Смена с {{ dt(s.opened_at) }}</h2>
-        @if (s.open_since_previous_day) { <strong class="work-error">Смена открыта с предыдущей даты</strong> }
-        <p>
-          Начало {{ shiftMoney(s.opening_kopecks) }} · {{ s.count }} операций · наличные {{ shiftMoney(s.cash_kopecks) }} ·
-          карта {{ shiftMoney(s.card_kopecks) }} · в кассе {{ shiftMoney(s.expected_kopecks) }}
-        </p>
-        <a routerLink="/admin/shifts" [queryParams]="{ bath_id: bath, shift: s.id }">Сверить и закрыть смену</a>
-      } @else {
+        @if (s.open_since_previous_day) {
+          <strong class="work-error">Смена открыта с предыдущей даты</strong>
+        }
+        @if (!task) {
+          <dl class="totals">
+            <div>
+              <dt>В кассе</dt>
+              <dd>{{ shiftMoney(s.expected_kopecks) }}</dd>
+            </div>
+            <div>
+              <dt>На начало</dt>
+              <dd>{{ shiftMoney(s.opening_kopecks) }}</dd>
+            </div>
+            <div>
+              <dt>Наличными</dt>
+              <dd>{{ shiftMoney(s.cash_kopecks) }}</dd>
+            </div>
+            <div>
+              <dt>Картой</dt>
+              <dd>{{ shiftMoney(s.card_kopecks) }}</dd>
+            </div>
+            <div>
+              <dt>Операций</dt>
+              <dd>{{ s.count }}</dd>
+            </div>
+          </dl>
+        }
+      } @else if (!busy()) {
+        <p>Чтобы принять оплату, укажите сумму наличных в кассе и откройте смену.</p>
         <div class="work-row">
-          <label>Наличные на начало, ₽<input type="number" min="0" step=".01" [(ngModel)]="opening" /></label>
-          <button class="primary" [disabled]="busy() || opening == null || opening < 0" (click)="open()">
-            Открыть смену
+          <label
+            >Наличные на начало, ₽<input type="number" min="0" step=".01" [(ngModel)]="opening"
+          /></label>
+          <label>Номер кассы, если назначен<input type="number" min="1" max="9999" step="1" [(ngModel)]="register" /></label>
+          @if (!validRegister) { <span role="alert">Укажите целый номер кассы от 1 до 9999.</span> }
+          <button class="primary" [disabled]="!validOpening || !validRegister" (click)="open()">Открыть смену</button>
+          @if (!validOpening) {
+            <span role="alert">Укажите сумму от 0 до 10 млрд рублей с точностью до копейки.</span>
+          }
+        </div>
+      }
+    </section>
+    <nav class="tasks" [class.compact]="!!task" aria-label="Действия кассира">
+      <button [attr.aria-pressed]="task === 'sale'" (click)="task = 'sale'">
+        Продать билет<small>Выбрать отделение и гостей</small>
+      </button>
+      <button [attr.aria-pressed]="task === 'check'" [disabled]="busy() || !!pending" (click)="leavePick(); task = 'check'">
+        Проверить билет<small>Вход или выход по QR-коду</small>
+      </button>
+      <button [attr.aria-pressed]="task === 'booking'" [disabled]="busy() || !!pending" (click)="leavePick(); task = 'booking'">
+        Найти бронь<small>Оплата по номеру брони</small>
+      </button>
+      <a routerLink="/admin/visits" [queryParams]="{ bath_id: bath, overtime: 1 }"
+        >Принять доплату<small>За дополнительное время</small></a
+      >
+    </nav>
+    @if (task) {
+      <div class="task-title">
+        <h2>
+          {{
+            task === 'sale'
+              ? mode === 'link' && !walk && !order
+                ? 'Заказ по ссылке'
+                : 'Продажа билета'
+              : task === 'booking'
+                ? 'Оплата брони'
+                : 'Проверка билета'
+          }}
+        </h2>
+        <button [disabled]="busy() || !!pending" (click)="leavePick(); task = ''">← К операциям смены</button>
+      </div>
+    }
+    @if (!task && !order && shift?.count) {
+      <section>
+        <h2>Последние операции</h2>
+        @if (recent.error()) {
+          <button (click)="recent.reload()">Загрузить операции повторно</button>
+        } @else if (recent.hasValue()) {
+          @for (sale of recent.value().items.slice().reverse(); track $index) {
+            <div class="sale-row">
+              <span>{{ dt(sale.confirmed_at) }}</span>
+              <span
+                >{{
+                  sale.kind === 'move_charge' ? 'Доплата при переносе' : sale.kind === 'move_refund' ? 'Возврат разницы' : sale.kind === 'refund'
+                    ? 'Возврат'
+                    : sale.kind === 'overtime'
+                      ? 'Доплата'
+                      : 'Билет'
+                }}
+                · {{ departmentName(sale.department_id) }}</span
+              >
+              <strong>{{ shiftMoney(sale.amount_kopecks) }}</strong>
+            </div>
+          }
+        }
+      </section>
+    }
+    <ng-template #payment>
+      <div class="payment" role="group" aria-label="Способ оплаты">
+        <strong>Способ оплаты</strong>
+        <div>
+          @for (method of methods; track method) {
+            <button
+              type="button"
+              [disabled]="busy() || !!pending"
+              [attr.aria-pressed]="tender === method"
+              (click)="tender = method"
+            >
+              {{ names[method] }}
+            </button>
+          }
+        </div>
+      </div>
+      @if (!shift) {
+        <p class="work-note">Для оплаты откройте смену вверху страницы.</p>
+      }
+    </ng-template>
+    @if (task === 'booking') {
+      <section>
+        <div class="work-row">
+          <label
+            >Номер брони<input
+              [(ngModel)]="bookingNumber"
+              (ngModelChange)="checkout = undefined"
+              [disabled]="busy()"
+              (keyup.enter)="findBooking()"
+          /></label>
+          <button
+            class="primary"
+            [disabled]="busy() || !bookingNumber.trim()"
+            (click)="findBooking()"
+          >
+            Показать бронь
           </button>
         </div>
-      }
-      <div class="work-row">
-        <button (click)="refresh()" [disabled]="busy()">Обновить</button>
-        <label
-          >Способ оплаты<select [(ngModel)]="tender">
-            <option value="cash">Наличные</option>
-            <option value="card">Карта</option>
-          </select></label
-        >
-      </div>
-    </section>
-    <section>
-      <div class="work-row">
-        <h2>Передано мне</h2>
-        <button [disabled]="busy() || incomingLoading" (click)="loadIncoming()">Обновить входящие</button>
-      </div>
-      @if (incomingLoading) {
-        <p role="status">Загружаем назначения…</p>
-      } @else if (incomingError) {
-        <p role="alert" class="work-error">Входящие оформления недоступны. Обновите список.</p>
+        @if (checkout; as c) {
+          @if (c.expires_at) { <p>Принять оплату до {{ dt(c.expires_at) }} (Екатеринбург)</p> }
+          <strong>{{ c.quote.department_name }} · {{ seats(c.quote) }}</strong>
+          <p>
+            {{ dt(c.quote.starts_at) }} — {{ dt(c.quote.ends_at) }} ·
+            {{ money(c.quote.amount_kopecks) }}
+          </p>
+          <ng-container *ngTemplateOutlet="payment" />
+          <button class="primary" [disabled]="busy() || !shift || !!pending" (click)="payBooking()">
+            Принять {{ money(c.quote.amount_kopecks) }} · {{ names[tender] }}
+          </button>
+        }
+      </section>
+    }
+    @if (task === 'check') {
+      @if (canCheck) {
+        <ticket-check [page]="this" />
       } @else {
-        <div class="work-list">
-          @for (h of incoming; track h.order_id) {
-            <div class="work-row">
-              <div>
-                <strong>До {{ dt(h.expires_at) }} · {{ money(h.amount_kopecks) }}</strong>
-                <p>{{ bathName(h.bath_id) }} · {{ h.department_id }} · {{ h.order_id }}</p>
-                <small>Смена {{ h.shift_id }}</small>
-              </div>
-              <button [disabled]="busy() || !!pending" (click)="accept(h)">Принять оформление</button>
-            </div>
-          } @empty { <p>Нет входящих оформлений.</p> }
-        </div>
-        @if (incomingOffset || incoming.length === 20) {
-          <div class="work-row">
-            <button [disabled]="busy() || !incomingOffset" (click)="loadIncoming(incomingOffset - 20)">Назад</button>
-            <button [disabled]="busy() || incoming.length < 20" (click)="loadIncoming(incomingOffset + 20)">Далее</button>
-          </div>
-        }
+        <p>Выберите отделение для проверки билета.</p>
       }
-    </section>
-    <section>
-      <h2>Оплата ручной брони</h2>
-      <div class="work-row">
-        <label
-          >Номер брони<input
-            [(ngModel)]="bookingNumber"
-            (ngModelChange)="checkout = undefined"
-            [disabled]="busy()"
-            (keyup.enter)="findBooking()"
-        /></label>
-        <button [disabled]="busy() || !bookingNumber.trim()" (click)="findBooking()">Найти бронь</button>
-      </div>
-      @if (checkout; as c) {
-        <strong>{{ c.quote.department_name }} · {{ seats(c.quote) }}</strong>
-        <p>{{ dt(c.quote.starts_at) }} — {{ dt(c.quote.ends_at) }} · {{ money(c.quote.amount_kopecks) }}</p>
-        <button class="primary" [disabled]="busy() || !shift || !!pending" (click)="payBooking()">
-          Оплатить бронь · {{ names[tender] }}
-        </button>
-        @if (!shift) {
-          <p>Откройте свою смену в этой бане.</p>
-        }
-      }
-    </section>
-    <ticket-check [page]="this" />
-    @if (link; as l) {
+    }
+    @if ((!task || task === 'sale') && link; as l) {
       <section>
         <strong>Ссылка открывает доступ к заказу. Передайте её покупателю лично.</strong>
         <p>{{ money(l.amount_kopecks) }} · до {{ dt(l.expires_at) }}</p>
@@ -102,234 +196,444 @@
         <a [routerLink]="['/admin/orders', l.order_id]">Карточка заказа</a>
       </section>
     }
-    <section>
-      <h2>Удержания</h2>
-      <small>Выберите удержание, чтобы открыть его карточку и доступные контакты.</small>
-      <div class="work-row">
-        @for (h of holds; track h.id) {
-          <button [disabled]="busy()" (click)="restore(h.id)">
-            {{ h.quote.department_name }} · {{ seats(h.quote) }} · {{ money(h.amount_kopecks) }} · {{ h.id }}
-          </button>
-        } @empty {
-          Нет активных удержаний
-        }
-      </div>
-      @if (order; as o) {
-        <strong>{{ names[o.status] }} · {{ o.id }} · {{ money(o.amount_kopecks) }}</strong>
-        <p>Контакты покупателя · {{ contacts || 'Недоступны' }}</p>
-        @if (o.closure_reason) { <p>Отмена по инициативе бани · {{o.closure_reason}}</p> }
-        @if (o.closure_due_kopecks) {
-          <a routerLink="/admin/closures" [queryParams]="{bath_id: o.quote.bath_id, order_id: o.id}">
-            К выдаче по аварийному закрытию · {{money(o.closure_due_kopecks)}}
-          </a>
-        }
-        <p>
-          {{ o.quote.department_name }} · {{ dt(o.quote.starts_at) }} — {{ dt(o.quote.ends_at) }} ·
-          {{ seats(o.quote) }}
-        </p>
-        <p>
-          @for (g of o.quote.guests; track $index) {
-            {{ g.age ?? 'Взрослые' }} × {{ g.count }} ·
-          }
-        </p>
-        @if (o.status === 'held') {
-          @if (o.handoff_shift_id) {
-            <p>Ожидает принятия. Пока другой кассир не принял резерв, вы можете завершить продажу или освободить места.</p>
-          }
-          @if (admin) {
-            <a [routerLink]="['/admin/orders', o.id]">Управлять передачей резерва</a>
-          }
-          <p>
-            Удержание до {{ dt(o.expires_at!) }} · {{ remaining ? 'осталось ' + remaining + ' с' : 'срок вышел' }}
-          </p>
-          <div class="work-row">
-            <button
-              class="primary"
-              [disabled]="busy() || !remaining || !shift || !!pending"
-              (click)="finish(o, false)"
-            >
-              Подтвердить · {{ names[tender] }}
-            </button>
-            <button [disabled]="busy() || !remaining || !!pending" (click)="finish(o, true)">Освободить</button>
-          </div>
-        }
-        @if (o.returned_seats?.length) {
-          <p>
-            Возвращены места
-            @for (index of o.returned_seats; track index) {
-              {{ o.quote.mode === 'info' ? 'весь пропуск' : (o.quote.resources.at(index - 1)?.label ?? index) }} (№{{ index }})
-            }
-            · возврат {{ money(o.refunded_kopecks ?? 0) }}
-          </p>
-        }
-        @if (o.status === 'confirmed' && ticketToken) {
-          <div class="work-row">
-            <a [routerLink]="['/ticket', ticketToken]" target="_blank" rel="noopener">Открыть билет</a
-            ><a [href]="ticketPdf">Скачать PDF</a>
-          </div>
-        }
-      }
-    </section>
-    @if (current; as d) {
+    @if ((task === 'booking' || task === 'check') && order?.status === 'held') {
+      <button (click)="task = 'sale'">Вернуться к резерву · осталось {{ remaining }} с</button>
+    } @else if (
+      (holds.length || order) && task !== 'check' && (task !== 'booking' || (!!order && !checkout))
+    ) {
       <section>
-        <h2>{{ d.name }}</h2>
-        @if (!d.active || d.sync_status !== 'ready') {
-          <p>Отделение в архиве или ожидает синхронизации.</p>
-        } @else if (config && !config.online_sales_enabled) {
-          <p>
-            Продажи приостановлены {{ config.sales_paused_until ? 'до ' + dt(config.sales_paused_until) : '' }} ·
-            {{ config.sales_pause_reason }}
-          </p>
-        } @else if (walk || config) {
-          @if (config) {
-            @if (admin) {
-              <div class="work-row">
-                <button [attr.aria-pressed]="mode === 'sale'" (click)="mode = 'sale'">Кассовая продажа</button
-                ><button [attr.aria-pressed]="mode === 'link'" (click)="mode = 'link'">
-                  Новый заказ по ссылке
-                </button>
-              </div>
-            }
-            <div class="work-row">
-              <label
-                >День<input type="date" [(ngModel)]="day" [min]="today" (change)="updateDay()" [disabled]="busy()"
-              /></label>
-              @if (config.mode === 'sauna') {
-                <label
-                  >Визит, мин<input
-                    type="number"
-                    [min]="config.min_duration_minutes"
-                    [step]="config.duration_step_minutes"
-                    [(ngModel)]="duration"
-                    (change)="updateDay()"
-                    [disabled]="busy()"
-                /></label>
-              }
-              <label
-                >Интервал<select [(ngModel)]="index" (change)="resources = []; quote = undefined">
-                  <option [ngValue]="-1">Выберите время</option>
-                  @for (i of slots; track $index) {
-                    <option [ngValue]="$index">
-                      {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}
-                      @if (i.remaining_guests != null) {
-                        · гостей до {{ i.remaining_guests }}
-                      }
-                    </option>
-                  }
-                </select></label
-              >
-            </div>
-            @if (counterCheckFailed) {
-              <p class="work-error" role="alert">Не удалось проверить аварийные закрытия. Зарезервированные для кассы места останутся заблокированными до обновления.</p>
-            }
-            <details>
-              <summary>Занятость за день · {{ occupancy.length }}</summary>
-              @for (i of occupancy; track i.id) {
-                <p>{{ i.resource_label }} · {{ names[i.state] }} · {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}</p>
-              }
-            </details>
-            @if (slot && layout) {
-              <seat-map [plan]="layout" [state]="state" [selected]="labels" (choose)="toggle($event)" />
-            }
-            <div class="work-row">
-              <label>Имя<input (input)="dirty = true" [(ngModel)]="name" /></label
-              ><label>Телефон<input type="tel" (input)="dirty = true" [(ngModel)]="phone" /></label>
-              @if (mode === 'sale') {
-                <label
-                  >Удержание до начала визита, мин<input type="number" min="1" max="30" [(ngModel)]="minutes"
-                /></label>
-              }
-            </div>
+        <h2>{{ order ? 'Текущий заказ' : 'Активные резервы' }}</h2>
+
+        @if (otherHolds.length) {
+          @if (order) {
+            <h3>Другие резервы</h3>
           }
-          @if (walk) {
-            <p>
-              Без выбора места · занято {{ walk.occupied }} · свободно {{ walk.available }} ·
-              {{ money(walk.policy.unit_kopecks) }} за взрослого · {{ walk.policy.duration_minutes }} мин
-            </p>
-          }
-          @if (walk && walk.policy.child_kopecks != null) {
-            <p>
-              До {{ ages.child_from_age }} лет бесплатно, затем {{ money(walk.policy.child_kopecks) }}, с
-              {{ ages.full_from_age }} лет полный тариф.
-            </p>
-          } @else if (walk) {
-            <p>Для всех возрастов действует единый тариф.</p>
-          }
-          @if (!walk || (walk.active && walk.policy.enabled)) {
-            @for (g of guests; track $index) {
-              <div class="work-row">
-                <label
-                  >Возраст<input
-                    type="number"
-                    [(ngModel)]="g.age"
-                    (ngModelChange)="guardians = undefined"
-                    min="0"
-                    max="120" /></label
-                ><label
-                  >Гостей<input
-                    type="number"
-                    [(ngModel)]="g.count"
-                    (ngModelChange)="guardians = undefined"
-                    min="1"
-                    max="100"
-                /></label>
-                <button [disabled]="guests.length === 1" (click)="guests.splice($index, 1); guardians = undefined">
-                  Убрать
-                </button>
-              </div>
-            }
-            <p>
-              Нужен взрослый от 18 лет. Всего гостей с детьми — {{ count }}.
-              @if (config?.mode === 'session') {
-                {{ policyText(ages) }} Лимит мест — {{ config?.max_order_seats ?? 100 }}.
-              }
-              @if (!validGroup) {
-                Проверьте возраст и вместимость.
-              }
-            </p>
-            <button (click)="guests.push({ age: 7, count: 1 }); guardians = undefined">Добавить возраст</button>
-            @if (config?.mode === 'session') {
-              <app-guardians [guests]="family" [labels]="quotedLabels" (changed)="guardians = $event" />
-            }
-            @if (walk && ages.max_minors_per_adult) {
-              <p>До {{ ages.max_minors_per_adult }} детей на взрослого.</p>
-            }
-            @if (familyError) {
-              <p role="status">{{ familyError }}</p>
-            } @else if (!validGroup) {
-              <p>Укажите возраст от 0 до 120 лет и от 1 до 100 гостей.</p>
-            }
-            @if (walk && order?.status === 'confirmed') {
-              <button (click)="order = undefined; guests = [{ age: 30, count: 1 }]; refresh()">
-                Новая продажа
+          <div class="work-row">
+            @for (h of otherHolds; track h.id) {
+              <button [disabled]="busy()" (click)="restore(h.id)">
+                {{ h.quote.department_name }} · {{ seats(h.quote) }} ·
+                {{ money(h.amount_kopecks) }} ·
+                {{ dt(h.quote.starts_at) }}
               </button>
-            } @else if (walk) {
+            }
+          </div>
+        }
+        @if (order; as o) {
+          <button [disabled]="busy() || !!pending" (click)="newSale()">
+            {{
+              o.status === 'held' ? 'Оставить в резерве и начать другую продажу' : 'Новая продажа'
+            }}
+          </button>
+          <strong>{{ names[o.status] }} · {{ money(o.amount_kopecks) }}</strong>
+          <details>
+            <summary>Номер заказа</summary>
+            {{ o.id }}
+          </details>
+          <p>Контакты покупателя · {{ contacts || 'Недоступны' }}</p>
+          @if (o.closure_reason) {
+            <p>Отмена по инициативе бани · {{ o.closure_reason }}</p>
+          }
+          @if (o.closure_due_kopecks) {
+            <a
+              routerLink="/admin/closures"
+              [queryParams]="{ bath_id: o.quote.bath_id, order_id: o.id }"
+            >
+              К выдаче по аварийному закрытию · {{ money(o.closure_due_kopecks) }}
+            </a>
+          }
+          <p>
+            {{ o.quote.department_name }} · {{ dt(o.quote.starts_at) }} —
+            {{ dt(o.quote.ends_at) }} ·
+            {{ seats(o.quote) }}
+          </p>
+          <p>
+            @for (g of o.quote.guests; track $index) {
+              {{ g.age == null ? 'Взрослые' : 'Возраст ' + g.age }} × {{ g.count
+              }}{{ $last ? '' : ' · ' }}
+            }
+          </p>
+          @for (b of o.quote.benefit_seats; track b.seat_index) {
+            <p>Место {{ o.quote.resources[b.seat_index - 1].label }} · {{ b.name }} · {{ benefitDocument(o.quote, b.name) }}</p>
+          }
+          @if (o.status === 'held') {
+            @if (o.quote.benefit_seats?.length) {
+              <label><input type="checkbox" [(ngModel)]="benefitsChecked" [disabled]="busy()" /> Проверил документы на все льготные места</label>
+            }
+            @if (o.handoff_shift_id) {
+              <p>
+                Ожидает принятия. Пока другой кассир не принял резерв, вы можете завершить продажу
+                или освободить места.
+              </p>
+            }
+            @if (admin) {
+              <a [routerLink]="['/admin/orders', o.id]">Управлять передачей резерва</a>
+            }
+            <p>
+              Резерв до {{ dt(o.expires_at!) }} ·
+              {{ remaining ? 'осталось ' + remaining + ' с' : 'срок вышел' }}
+            </p>
+            <ng-container *ngTemplateOutlet="payment" />
+            <div class="work-row">
               <button
                 class="primary"
-                [disabled]="busy() || !!pending || !shift || !validGroup || count > walk.available"
-                (click)="walkSale()"
+                [disabled]="busy() || !remaining || !shift || !!pending || (!!o.quote.benefit_seats?.length && !benefitsChecked)"
+                (click)="finish(o, false)"
               >
-                Продать сейчас · {{ money(walkTotal) }} · {{ names[tender] }}
+                Принять {{ money(o.amount_kopecks) }} · {{ names[tender] }}
               </button>
-            } @else {
-              <button (click)="updateDay()" [disabled]="busy()">Обновить доступность</button>
-              <button (click)="price()" [disabled]="!selection || busy() || refreshFailed">Рассчитать стоимость</button>
-              @if (quoted; as q) {
-                <app-group-summary [groups]="q.admission_groups" [labels]="quotedLabels" />
-                <button
-                  class="primary"
-                  [disabled]="busy() || !!pending || (mode === 'sale' && (minutes < 1 || minutes > 30))"
-                  (click)="create()"
-                >
-                  {{ mode === 'link' ? 'Создать ссылку' : 'Удержать до оплаты' }} · {{ money(q.amount_kopecks) }}
-                </button>
+              <button [disabled]="busy() || !remaining || !!pending" (click)="finish(o, true)">
+                Освободить места
+              </button>
+            </div>
+          }
+          @if (o.returned_seats?.length) {
+            <p>
+              Возвращены места
+              @for (index of o.returned_seats; track index) {
+                {{
+                  o.quote.mode === 'info'
+                    ? 'весь пропуск'
+                    : (o.quote.resources.at(index - 1)?.label ?? index)
+                }}
+                (№{{ index }})
               }
-            }
-          } @else {
-            <p>Продажа на месте отключена.</p>
+              · возврат {{ money(o.refunded_kopecks ?? 0) }}
+            </p>
+          }
+          @if (admin) {
+            <a [routerLink]="['/admin/orders', o.id]">Карточка заказа</a>
+          }
+          @if (o.status === 'confirmed' && ticketToken) {
+            <div class="work-row">
+              <a [routerLink]="['/ticket', ticketToken]" target="_blank" rel="noopener"
+                >Открыть и распечатать билет</a
+              ><a [href]="ticketPdf">Скачать PDF</a>
+            </div>
           }
         }
       </section>
     }
+    @if (incoming.length || incomingError) {
+      <p role="status">
+        <a
+          href="#cash-incoming"
+          (click)="$event.preventDefault(); incomingBox.open = true; incomingBox.scrollIntoView()"
+          >Передано мне · {{ incoming.length }}</a
+        >
+      </p>
+    }
+    @if (task === 'sale' && !order) {
+      @if (current; as d) {
+        <section>
+          <h3>{{ d.name }}</h3>
+          @if (!d.active || d.sync_status !== 'ready') {
+            <p>Отделение в архиве или ожидает синхронизации.</p>
+          } @else if (config && !config.online_sales_enabled) {
+            <p>
+              Продажи приостановлены
+              {{ config.sales_paused_until ? 'до ' + dt(config.sales_paused_until) : '' }} ·
+              {{ config.sales_pause_reason }}
+            </p>
+          } @else if (walk || config) {
+            @if (config) {
+              @if (admin) {
+                <div class="work-row">
+                  <button [attr.aria-pressed]="mode === 'sale'" (click)="mode = 'sale'">
+                    Кассовая продажа</button
+                  ><button [attr.aria-pressed]="mode === 'link'" (click)="mode = 'link'">
+                    Новый заказ по ссылке
+                  </button>
+                </div>
+              }
+              <div class="work-row">
+                <label
+                  >День<input
+                    type="date"
+                    [(ngModel)]="day"
+                    [min]="today"
+                    [max]="lastSaleDate"
+                    (change)="updateDay(true)"
+                    [disabled]="busy()"
+                /></label>
+                @if (config.mode === 'sauna') {
+                  <label
+                    >Визит, мин<input
+                      type="number"
+                      [min]="config.min_duration_minutes"
+                      [step]="config.duration_step_minutes"
+                      [(ngModel)]="duration"
+                      (change)="updateDay(true)"
+                      [disabled]="busy()"
+                  /></label>
+                }
+                <label
+                  >Время посещения<select
+                    [(ngModel)]="index"
+                    [disabled]="busy() || !!pending"
+                    (change)="leavePick(); resources = []; quote = undefined"
+                  >
+                    <option [ngValue]="-1">Выберите время</option>
+                    @for (i of slots; track $index) {
+                      <option [ngValue]="$index">
+                        {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}
+                        @if (i.remaining_guests != null) {
+                          · гостей до {{ i.remaining_guests }}
+                        }
+                      </option>
+                    }
+                  </select></label
+                >
+              </div>
+              @if (availabilityStale) {
+                <p class="work-error" role="alert">Не удалось обновить занятость. Проверьте места перед продажей.</p>
+              }
+              @if (counterCheckFailed) {
+                <p class="work-error" role="alert">
+                  Не удалось проверить аварийные закрытия. Зарезервированные для кассы места
+                  останутся заблокированными до обновления.
+                </p>
+              }
+              @if (!busy() && !slots.length && !error()) {
+                <p role="status">
+                  На выбранную дату нет доступного времени. Выберите другой день.
+                </p>
+                @if (nextScheduledDay; as next) {
+                  <button type="button" (click)="day = next; updateDay(true)">
+                    Следующий день по расписанию · {{ dateLong(next) }}
+                  </button>
+                }
+              }
+              <details>
+                <summary>Занятость за день · {{ occupancy.length }}</summary>
+                @for (i of occupancy; track i.id) {
+                  <p>
+                    {{ i.resource_label }} · {{ names[i.state] }} · {{ dt(i.starts_at) }} —
+                    {{ dt(i.ends_at) }}
+                  </p>
+                }
+              </details>
+              @if (slot && layout) {
+                <h3>{{ config.mode === 'sauna' ? 'Выберите зал' : 'Выберите места' }}</h3>
+                @if (onlineLabels.length) {
+                  <p>Только онлайн (О) · {{ onlineLabels.join(', ') }}</p>
+                }
+                <seat-map
+                  [plan]="layout"
+                  [state]="state"
+                  [selected]="labels"
+                  (choose)="toggle($event)"
+                />
+              }
+              @if (slot && labels.length) {
+                <div class="work-row">
+                  <strong role="status">Выбрано · {{ labels.join(', ') }}</strong>
+                  <span>На оформление осталось <b>{{ pickTime }}</b></span>
+                  <button type="button" [disabled]="busy() || !!pending" (click)="clearSelection()">Снять выбор</button>
+                </div>
+              } @else if (slot) {
+                <p>При выборе места касса временно удержит его на {{ config.cash_hold_minutes }} мин, до начала визита.</p>
+              }
+              @if (slot && (config.mode !== 'session' || resources.length)) {
+                <h3>Покупатель</h3>
+                <div class="work-row">
+                  <label>Имя покупателя<input (input)="dirty = true" [(ngModel)]="name" /></label
+                  ><label
+                    >Телефон<input type="tel" (input)="dirty = true" [(ngModel)]="phone"
+                  /></label>
+                  @if (mode === 'sale') {
+                    <label
+                      >На оплату после оформления, мин<input type="number" min="1" max="30" [(ngModel)]="minutes"
+                    /></label>
+                  }
+                </div>
+              }
+            }
+            @if (walk) {
+              <p>Без выбора места · занято {{ walk.occupied }} · свободно {{ walk.available }}</p>
+              <app-walk-prices [policy]="walk.policy" />
+            }
+            @if (walk || (slot && (config?.mode !== 'session' || resources.length))) {
+              @if (!walk || (walk.active && walk.policy.enabled)) {
+                <h3>Посетители</h3>
+                @for (g of guests; track $index) {
+                  <div class="work-row">
+                    <label
+                      >Возраст<input
+                        type="number"
+                        [(ngModel)]="g.age"
+                        (ngModelChange)="guardians = undefined"
+                        min="0"
+                        max="120" /></label
+                    ><label
+                      >Гостей<input
+                        type="number"
+                        [(ngModel)]="g.count"
+                        (ngModelChange)="guardians = undefined"
+                        min="1"
+                        max="100"
+                    /></label>
+                    <button
+                      [disabled]="guests.length === 1"
+                      (click)="guests.splice($index, 1); guardians = undefined"
+                    >
+                      Убрать
+                    </button>
+                  </div>
+                }
+                <p>
+                  Нужен взрослый от 18 лет. Всего гостей с детьми — {{ count }}.
+                  @if (config?.mode === 'session') {
+                    {{ policyText(ages) }} Лимит мест — {{ config?.max_order_seats ?? 100 }}.
+                  }
+                  @if (!validGroup) {
+                    Проверьте возраст и вместимость.
+                  }
+                </p>
+                <button (click)="guests.push({ age: 7, count: 1 }); guardians = undefined">
+                  Добавить гостей другого возраста
+                </button>
+                @if (config?.mode === 'session') {
+                  <app-guardians
+                    [guests]="family"
+                    [labels]="quotedLabels"
+                    (changed)="guardians = $event"
+                  />
+                }
+                @if (walk && ages.max_minors_per_adult) {
+                  <p>До {{ ages.max_minors_per_adult }} детей на взрослого.</p>
+                }
+                @if (familyError) {
+                  <p role="status">{{ familyError }}</p>
+                } @else if (walk && count > walk.available) {
+                  <p role="alert">Свободно {{ walk.available }}. В группе {{ count }} гостей с учётом детей. Уменьшите группу или дождитесь выхода посетителей.</p>
+                } @else if (!validGroup) {
+                  <p>Укажите возраст от 0 до 120 лет и от 1 до 100 гостей.</p>
+                }
+                @if (walk) {
+                  @if (validGroup && count > 1 && walkOvertime) {
+                    <p>Доплата при задержке всей группы — {{ money(walkOvertime) }} за каждые начатые {{ walk.policy.overtime_minutes }} мин сверх билета.</p>
+                  }
+                  <ng-container *ngTemplateOutlet="payment" />
+                  <button
+                    class="primary"
+                    [disabled]="
+                      busy() || !!pending || !shift || !validGroup || count > walk.available
+                    "
+                    (click)="walkSale()"
+                  >
+                    Продать сейчас · {{ money(walkTotal) }} · {{ names[tender] }}
+                  </button>
+                } @else {
+                  <div class="work-row">
+                    <button
+                      [class.primary]="!quoted"
+                      (click)="price()"
+                      [disabled]="!selection || busy() || refreshFailed"
+                    >
+                      Рассчитать стоимость
+                    </button>
+                    <button (click)="updateDay()" [disabled]="busy()">Обновить доступность</button>
+                  </div>
+                  @if (quoted; as q) {
+                    <app-group-summary [groups]="q.admission_groups" [labels]="quotedLabels" />
+                    @if (mode === 'sale' && q.benefits?.length) {
+                      <h3>Льготы для взрослых</h3>
+                      <p>Выберите категорию для каждого льготного места. Перед оплатой проверьте документы.</p>
+                      @for (r of q.resources.slice(0, family.adults); track r.id; let i = $index) {
+                        <div class="work-row">
+                          <label>Место {{ r.label }}
+                            <select [ngModel]="benefitNames[i] || ''" (ngModelChange)="benefitNames[i] = $event">
+                              <option value="">Полный тариф · {{ money(q.lines[0].rate_kopecks) }}</option>
+                              @for (b of q.benefits; track b.name) {
+                                <option [value]="b.name">{{ b.name }} · {{ money(b.price_kopecks) }}</option>
+                              }
+                            </select>
+                          </label>
+                          @if (benefitNames[i]) { <span>{{ benefitDocument(q, benefitNames[i]) }}</span> }
+                        </div>
+                      }
+                    }
+                    @if (q.extra_from_age != null && q.extra_from_age > 0) {
+                      <p>Дополнительные гости учитываются с {{ q.extra_from_age }} лет. Для младших детей нужен документ о возрасте.</p>
+                    }
+                    <button
+                      class="primary"
+                      [disabled]="
+                        busy() || !!pending || (mode === 'sale' && (minutes < 1 || minutes > 30))
+                      "
+                      (click)="create()"
+                    >
+                      {{ mode === 'link' ? 'Создать ссылку' : 'Перейти к оплате' }} ·
+                      {{ money(saleAmount) }}
+                    </button>
+                  }
+                }
+              } @else {
+                <p>Продажа на месте отключена.</p>
+              }
+            }
+          }
+        </section>
+      } @else if (!busy() && !error()) {
+        <p role="status">Нет доступных отделений для продажи. Проверьте выбор бани.</p>
+      }
+    }
+    <details #incomingBox id="cash-incoming" [open]="!!incoming.length || !!incomingError">
+      <summary>Передано мне ({{ incoming.length }})</summary>
+      <section>
+        <div class="work-row">
+          <button [disabled]="busy() || incomingLoading" (click)="loadIncoming()">
+            Обновить входящие
+          </button>
+        </div>
+        @if (incomingLoading) {
+          <p role="status">Загружаем назначения…</p>
+        } @else if (incomingError) {
+          <p role="alert" class="work-error">Входящие оформления недоступны. Обновите список.</p>
+        } @else {
+          <div class="work-list">
+            @for (h of incoming; track h.order_id) {
+              <div class="work-row">
+                <div>
+                  <strong>До {{ dt(h.expires_at) }} · {{ money(h.amount_kopecks) }}</strong>
+                  <p>
+                    {{ bathName(h.bath_id) }} · {{ departmentName(h.department_id) }} ·
+                    {{ h.order_id }}
+                  </p>
+                </div>
+                <button [disabled]="busy() || !!pending" (click)="accept(h)">
+                  Принять оформление
+                </button>
+              </div>
+            } @empty {
+              <p>Нет входящих оформлений.</p>
+            }
+          </div>
+          @if (incomingOffset || incoming.length === 20) {
+            <div class="work-row">
+              <button
+                [disabled]="busy() || !incomingOffset"
+                (click)="loadIncoming(incomingOffset - 20)"
+              >
+                Назад
+              </button>
+              <button
+                [disabled]="busy() || incoming.length < 20"
+                (click)="loadIncoming(incomingOffset + 20)"
+              >
+                Далее
+              </button>
+            </div>
+          }
+        }
+      </section>
+    </details>
+    <details>
+      <summary>Привязать покупку к кабинету</summary>
+      <cash-visitor-code
+        [bathId]="bath"
+        [orderId]="order?.status === 'confirmed' ? order!.id : ''"
+      />
+    </details>
   }
 </div>

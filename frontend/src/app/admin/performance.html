@@ -69,6 +69,7 @@
               </td>
               <td data-label="Смена">
                 @if (m.shift_id) {
+                  @if (m.register_number) { <strong>Касса № {{ m.register_number }}</strong> }
                   <a routerLink="/admin/shifts" [queryParams]="{ bath_id: m.bath_id, shift: m.shift_id }">{{
                     m.shift_id
                   }}</a>
@@ -122,6 +123,7 @@
               <tr>
                 <td data-label="Баня">{{ bath(s.bath_id) }}</td>
                 <td data-label="Смена">
+                  @if (s.register_number) { <strong>Касса № {{ s.register_number }}</strong> }
                   <a routerLink="/admin/shifts" [queryParams]="{ bath_id: s.bath_id, shift: s.shift_id }">{{
                     s.shift_id
                   }}</a>

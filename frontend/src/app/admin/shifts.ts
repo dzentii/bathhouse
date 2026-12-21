@@ -10,7 +10,7 @@ export function shiftMoney(kopecks: number | null | undefined) {
   return (kopecks < 0 ? '−' : '') + rubles.format(Math.abs(kopecks) / 100) + ' ₽';
 }
 const breakdown = [
-  { label: 'Продажи билетов', kind: 'ticket', cash: 'cash_ticket_kopecks', card: 'card_ticket_kopecks' },
+  { label: 'Билеты и доплаты за перенос', kind: 'ticket', cash: 'cash_ticket_kopecks', card: 'card_ticket_kopecks' },
   { label: 'Доплаты за время', kind: 'overtime', cash: 'cash_overtime_kopecks', card: 'card_overtime_kopecks' },
   { label: 'Возвраты', kind: 'refund', cash: 'cash_refund_kopecks', card: 'card_refund_kopecks' },
 ] as const;
@@ -33,7 +33,7 @@ export function verifySales(rows: ShiftSale[], s: Shift) {
     card: { ticket: 0, overtime: 0, refund: 0 },
   };
   for (const r of rows) {
-    const kind = r.kind ?? 'ticket';
+    const kind = r.kind === 'move_refund' ? 'refund' : r.kind === 'move_charge' ? 'ticket' : r.kind ?? 'ticket';
     amounts[r.test_tender][kind] += kind === 'refund' ? Math.abs(r.amount_kopecks) : r.amount_kopecks;
   }
   return (['cash', 'card'] as const).every((tender) => {
@@ -49,7 +49,7 @@ export class Page extends Workspace {
   readonly shiftMoney = shiftMoney;
   readonly breakdown = breakdown;
   readonly hasBreakdown = hasBreakdown;
-  status = '';
+  status = this.params['status'] === 'open' ? 'open' : '';
   off = 0;
   start = 0;
   rows: Shift[] = [];
@@ -64,7 +64,7 @@ export class Page extends Workspace {
   difference = (n: number | null) =>
     n == null ? '—' : n < 0 ? 'Недостача ' + shiftMoney(n) : n ? 'Излишек +' + shiftMoney(n) : 'Без расхождения';
   canClose(s: Shift) {
-    return !s.closed_at && (this.me.role === 'owner' || (s.actor_id === this.me.id && this.auth.can('cashier')));
+    return !s.closed_at && (this.workRole === 'owner' || (s.actor_id === this.me.id && this.auth.can('cashier')));
   }
   validClose(s: Shift) {
     return (
@@ -92,7 +92,7 @@ export class Page extends Workspace {
       limit: 20,
       offset: this.off,
     });
-    this.rows = this.me.role === 'cashier' ? page.items.filter((s) => s.actor_id === this.me.id) : page.items;
+    this.rows = this.workRole === 'cashier' ? page.items.filter((s) => s.actor_id === this.me.id) : page.items;
   }
   list(n: number, filter?: HTMLSelectElement) {
     if (!dirtyGuard(this)) {
@@ -111,7 +111,7 @@ export class Page extends Workspace {
     const path = shifts + '/' + encodeURIComponent(id);
     let s = await this.api.get<Shift>(path);
     if (!hasBreakdown(s)) s = await this.api.get<Shift>(path);
-    if (this.me.role === 'cashier' && s.actor_id !== this.me.id) throw new Error('Смена недоступна.');
+    if (this.workRole === 'cashier' && s.actor_id !== this.me.id) throw new Error('Смена недоступна.');
     const rows = await this.api.all<ShiftSale>(path + '/sales');
     const before = this.selected;
     if (before && before.id === id && !before.closed_at && before.version !== s.version) {

@@ -1,46 +1,122 @@
 <div class="work">
   <h1 class="admin-h1">Журналы</h1>
   <div class="work-row">
-    <button (click)="mode('department')" [attr.aria-pressed]="tab === 'department'">Отделение</button>
+    <button
+      [disabled]="busy()"
+      (click)="mode('department')"
+      [attr.aria-pressed]="tab === 'department'"
+    >
+      Отделение
+    </button>
     @if (admin && me.bath_ids == null) {
-      <button (click)="mode('audit')" [attr.aria-pressed]="tab === 'audit'">Общий аудит</button>
+      <button [disabled]="busy()" (click)="mode('audit')" [attr.aria-pressed]="tab === 'audit'">
+        Общий аудит
+      </button>
     }
-    @if (me.role === 'owner') {
-      <button (click)="mode('security')" [attr.aria-pressed]="tab === 'security'">Безопасность</button>
+    @if (workRole === 'owner') {
+      <button
+        [disabled]="busy()"
+        (click)="mode('security')"
+        [attr.aria-pressed]="tab === 'security'"
+      >
+        Безопасность
+      </button>
     }
   </div>
   @if (tab !== 'security') {
-    <work-scope [p]="this" [all]="tab === 'audit'" [departments]="tab === 'department'" (changed)="refresh()" />
+    <work-scope
+      [p]="this"
+      [all]="tab === 'audit'"
+      [departments]="tab === 'department'"
+      (changed)="refresh()"
+    />
+  }
+  @if (tab !== 'department') {
+    <details (toggle)="peopleOpen.set($any($event.target).open)">
+      <summary>Поиск по сотруднику и действию</summary>
+      <div class="work-row">
+        @if (tab !== 'department') {
+          @if (people.hasValue()) {
+            <label
+              >Автор<select [(ngModel)]="actor">
+                <option value="">Все</option>
+                @for (person of people.value(); track person.id) {
+                  <option [value]="person.id">
+                    {{ person.display_name }} · {{ person.username }}
+                  </option>
+                }
+              </select></label
+            >
+          } @else {
+            <label>Код автора<input [(ngModel)]="actor" /></label>
+          }
+          <label
+            >Действие<input list="event-actions" placeholder="Все действия" [(ngModel)]="action"
+          /></label>
+          <datalist id="event-actions">
+            @for (code of actionCodes; track code) {
+              <option [value]="code">{{ actions[code] }}</option>
+            }
+          </datalist>
+        }
+        @if (tab === 'security') {
+          @if (people.hasValue()) {
+            <label
+              >Изменённый сотрудник<select [(ngModel)]="employee">
+                <option value="">Все</option>
+                @for (person of people.value(); track person.id) {
+                  <option [value]="person.id">
+                    {{ person.display_name }} · {{ person.username }}
+                  </option>
+                }
+              </select></label
+            >
+          } @else {
+            <label>Код сотрудника<input [(ngModel)]="employee" /></label>
+          }
+        }
+      </div>
+    </details>
   }
   <div class="work-row">
-    @if (tab !== 'department') {
-      <label>ID автора<input [(ngModel)]="actor" /></label><label>Действие<input [(ngModel)]="action" /></label>
-    }
-    @if (tab === 'security') {
-      <label>ID изменённого сотрудника<input [(ngModel)]="employee" /></label>
-    }
     @if (tab === 'audit') {
-      <label>С<input type="date" [(ngModel)]="from" /></label><label>По<input type="date" [(ngModel)]="to" /></label>
+      <label>С<input type="date" [(ngModel)]="from" /></label
+      ><label>По<input type="date" [(ngModel)]="to" /></label>
     }
-    <button (click)="refresh()" [disabled]="busy()">Показать</button>
+    <button class="primary" (click)="refresh()" [disabled]="busy()">
+      {{ tab === 'department' ? 'Обновить журнал' : 'Показать события' }}
+    </button>
+    @if (actor || employee || action || from || to) {
+      <button [disabled]="busy()" (click)="actor = employee = action = from = to = ''; refresh()">
+        Сбросить фильтры
+      </button>
+    }
   </div>
   <work-status [page]="this" />
   @for (e of entries; track e.id) {
-    <article>
-      <strong>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }} · {{ actions[e.action] || e.action }}</strong>
+    <details class="event">
+      <summary>
+        <strong>{{ actions[e.action] || e.action }}</strong>
+        <span>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }}</span>
+      </summary>
+      <p>Код действия · {{ e.action }}</p>
       <p>{{ tab === 'security' ? 'Сотрудник' : 'Объект' }} · {{ e.entity_id }}</p>
       @for (s of diff(e.before, e.after); track $index) {
         <p>{{ s }}</p>
       }
       @if (tab === 'department' && canRestore(e)) {
-        <a routerLink="/admin/booking-changes"
-           [queryParams]="{ bath_id: bath, department_id: dep, restore_before: e.id }">
+        <a
+          routerLink="/admin/booking-changes"
+          [queryParams]="{ bath_id: bath, department_id: dep, restore_before: e.id }"
+        >
           Вернуть состояние до изменения
         </a>
       }
-    </article>
+    </details>
   } @empty {
-    Нет событий
+    @if (!busy() && !error()) {
+      <p>По выбранным условиям событий нет.</p>
+    }
   }
   @if (next) {
     <button [disabled]="busy()" (click)="more()">Ещё события</button>

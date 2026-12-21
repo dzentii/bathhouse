@@ -50,6 +50,9 @@
   <section>
     <h2>Кассовая продажа билета</h2>
     <p>{{ money(order.quote.total) }} · {{ names[order.testTender] }}</p>
+    @if (order.hasMoveAdjustment) {
+      <p>Сумма включает перерасчёт при переносе. Изменение способа оплаты недоступно. Разница указана в истории заказа.</p>
+    }
     @if (order.shiftId) {
       <a routerLink="/admin/shifts" [queryParams]="{ bath_id: order.banya.id, shift: order.shiftId }">
         Журнал смены · {{ order.shiftId }}

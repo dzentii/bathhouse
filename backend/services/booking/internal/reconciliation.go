@@ -103,8 +103,8 @@ func (s *Service) compareOrders(ctx context.Context, tx pgx.Tx, ids []string, fi
 	if len(ids) == 0 {
 		return results, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT o.id::text,(`+ledgerMatches+` AND o.refunded_kopecks=coalesce((SELECT sum(x.amount_kopecks) FROM test_refunds x WHERE x.order_id=o.id),0)),o.refunded_kopecks,
- (SELECT jsonb_agg(jsonb_build_object('ID',payment_id,'Part',part,'Amount',amount_kopecks) ORDER BY part='balance' DESC)
+	rows, err := tx.Query(ctx, `SELECT o.id::text,(`+ledgerMatches+` AND o.refunded_kopecks=coalesce((SELECT sum(x.amount_kopecks) FROM test_refunds x WHERE x.order_id=o.id),0)),o.refunded_kopecks+o.move_refund_kopecks,
+ (SELECT jsonb_agg(jsonb_build_object('ID',payment_id,'Part',part,'Amount',amount_kopecks) ORDER BY part='move',part='balance' DESC,created_at,payment_id)
  FROM payment_decisions WHERE order_id=o.id AND status='accepted')
  FROM orders o WHERE o.id=ANY($1::uuid[]) AND o.booking_source='web'`, ids)
 	if err != nil {

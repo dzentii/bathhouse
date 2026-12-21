@@ -16,6 +16,35 @@ import { VisitorCode } from './code';
   imports: [FormsModule, VisitorCode, VisitorStatus],
   providers: [VisitorAction],
   templateUrl: './profile-page.html',
+  styles: `
+    h1 {
+      margin: 0;
+      font: 600 clamp(28px, 4vw, 40px) var(--serif);
+    }
+    .work section,
+    .work details {
+      border-radius: 14px;
+    }
+    .work .work-row {
+      align-items: center;
+      justify-content: space-between;
+    }
+    .work label {
+      flex: 1;
+    }
+    .work .danger {
+      color: #892817;
+      border-color: #892817;
+    }
+    code {
+      user-select: all;
+      display: block;
+      margin-top: 8px;
+    }
+    .work button {
+      border-radius: 8px;
+    }
+  `,
 })
 export class ProfilePage {
   readonly action = inject(VisitorAction);
@@ -45,7 +74,10 @@ export class ProfilePage {
     return !!this.name.trim() && [...this.name.trim()].length <= 100;
   }
   get validPhone() {
-    return phonePattern.test(phoneNumber(this.phone)) && phoneNumber(this.phone) !== this.profile()?.phone;
+    return (
+      phonePattern.test(phoneNumber(this.phone)) &&
+      phoneNumber(this.phone) !== this.profile()?.phone
+    );
   }
   change(mode: 'phone' | 'close' | '') {
     this.password = this.phone = '';
@@ -89,7 +121,8 @@ export class ProfilePage {
   confirm(current: VisitorCode, next?: VisitorCode) {
     const proof = next ? next.proof() : current.proof(),
       phone = phoneNumber(this.phone);
-    if (!current.proof() || !proof || !passwordValid(this.password) || (next && !this.validPhone)) return;
+    if (!current.proof() || !proof || !passwordValid(this.password) || (next && !this.validPhone))
+      return;
     if (
       !next &&
       !confirm(

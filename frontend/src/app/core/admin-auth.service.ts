@@ -19,9 +19,9 @@ const main: Role[] = ['owner', 'admin'],
   manage: Role[] = [...main, 'manager'],
   sell: Role[] = [...main, 'cashier'];
 export const sections: [string, string, Role[]][] = [
-  ['today', 'Сегодня', [...manage, 'cashier']],
-  ['operations', 'Сводка', main],
-  ['issues', 'Проблемы', main],
+  ['today', 'Бронирования', [...manage, 'cashier']],
+  ['operations', 'Главная', main],
+  ['issues', 'Требует внимания', main],
   ['orders', 'Заказы', main],
   ['cashier', 'Касса', sell],
   ['shifts', 'Смены', [...sell, 'accountant']],
@@ -31,14 +31,14 @@ export const sections: [string, string, Role[]][] = [
   ['departments', 'Отделения', manage],
   ['schedule', 'Расписание', [...manage, 'cashier']],
   ['tariffs', 'Тарифы', manage],
-  ['booking-changes', 'Групповые изменения', manage],
+  ['booking-changes', 'Изменить несколько дат', manage],
   ['blocks', 'Блокировки', manage],
-  ['hall', 'Схема зала', manage],
+  ['hall', 'Схема зала', ['owner', 'manager']],
   ['reports', 'Отчёты', [...main, 'accountant']],
   ['logs', 'Журналы', manage],
   ['employees', 'Сотрудники', ['owner']],
-  ['visitor-recovery', 'Восстановление посетителя', ['owner']],
-  ['profile', 'Профиль', Object.keys(roles) as Role[]],
+  ['visitor-recovery', 'Смена номера посетителя', ['owner']],
+  ['profile', 'Мой профиль', Object.keys(roles) as Role[]],
 ];
 export function allowed(role: Role, path: string, all: boolean) {
   if (path === 'baths/new') return main.includes(role) && all;
@@ -55,7 +55,24 @@ export class AdminAuth {
   private http = inject(HttpClient);
   readonly session = signal<Session | null>(this.restore());
   readonly employee = computed(() => this.session()?.profile?.employee);
-  readonly role = computed(() => this.employee()?.role ?? (this.api.isDemo ? 'owner' : ''));
+  private readonly workspace = signal<Role>('owner');
+  readonly role = computed(() => {
+    const actual = this.employee()?.role;
+    return actual === 'owner' ? this.workspace() : actual ?? (this.api.isDemo ? 'owner' : '');
+  });
+  async switchWorkspace(role: Role) {
+    if (this.employee()?.role !== 'owner' || !Object.hasOwn(roles, role)) return;
+    const previous = this.workspace();
+    const token = this.token;
+    this.workspace.set(role);
+    let navigated = false;
+    try {
+      const target = '/admin/' + this.home();
+      navigated = this.router.url === target || await this.router.navigateByUrl(target);
+    } finally {
+      if (!navigated && token === this.token) this.workspace.set(previous);
+    }
+  }
   readonly isLoggedIn = computed(() => !!this.token);
   readonly home = computed(
     () =>
@@ -64,8 +81,8 @@ export class AdminAuth {
         manager: 'baths',
         cashier: 'cashier',
         accountant: 'reports',
-        owner: 'today',
-        admin: 'today',
+        owner: this.api.isDemo ? 'today' : 'operations',
+        admin: this.api.isDemo ? 'today' : 'operations',
         '': 'login',
       })[this.role()],
   );
@@ -143,6 +160,7 @@ export class AdminAuth {
   private clear() {
     this.ended.next();
     this.session.set(null);
+    this.workspace.set('owner');
     this.api.clearCache();
     try {
       sessionStorage.removeItem(KEY);

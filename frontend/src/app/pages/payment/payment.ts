@@ -1,3 +1,5 @@
+import { dateTimeEkb } from '../../core/format';
+import { PurchaseRules } from '../../shared/purchase-rules';
 import { GroupSummary } from '../../shared/group-summary';
 import { canDeposit, owesBalance, paymentDeadline, paymentAmount } from '../../core/payments';
 import { PaymentPart } from '../../core/api/extended';
@@ -18,11 +20,12 @@ import { Icon } from '../../shared/icon';
 
 @Component({
   selector: 'app-payment',
-  imports: [GroupSummary, RouterLink, SiteHeader, Notice, LoadError, MoneyPipe, Icon],
+  imports: [PurchaseRules, GroupSummary, RouterLink, SiteHeader, Notice, LoadError, MoneyPipe, Icon],
   templateUrl: './payment.html',
   styleUrl: './payment.scss',
 })
 export class PaymentPage {
+  readonly dt = dateTimeEkb;
   private api = inject(BookingApi);
   private store = inject(CheckoutStore);
   private router = inject(Router);
@@ -42,7 +45,7 @@ export class PaymentPage {
   readonly deposit = canDeposit;
   readonly useDeposit = signal(false);
   part(o: OrderView): PaymentPart {
-    return owesBalance(o) ? 'balance' : canDeposit(o) && this.useDeposit() ? 'deposit' : 'full';
+    return o.pendingMove ? 'move' : owesBalance(o) ? 'balance' : canDeposit(o) && this.useDeposit() ? 'deposit' : 'full';
   }
   amount(o: OrderView) {
     return paymentAmount(o, this.part(o));
@@ -123,11 +126,12 @@ export class PaymentPage {
       }
       if (
         o &&
-        ((o.status !== 'held' && !owesBalance(o)) ||
+        ((o.status !== 'held' && !owesBalance(o) && !o.pendingMove) ||
           o.attemptStatus === 'pending' ||
-          o.attemptStatus === 'rejected' ||
-          (o.attemptStatus === 'accepted' && !owesBalance(o)) ||
-          ['pending', 'accepted', 'unavailable'].includes(o.paymentStatus || '') ||
+          (o.attemptStatus === 'rejected' && !o.pendingMove) ||
+          (o.attemptStatus === 'accepted' && !owesBalance(o) && !o.pendingMove) ||
+          (!o.pendingMove && o.paymentStatus === 'accepted') ||
+          ['pending', 'unavailable'].includes(o.paymentStatus || '') ||
           o.paymentAttemptsUnavailable ||
           (!this.paying() && (!this.remaining() || this.api.hasPaymentInProgress(o.id))))
       ) {
@@ -143,7 +147,7 @@ export class PaymentPage {
   }
 
   needsConfirm(o: OrderView): boolean {
-    return !owesBalance(o) && o.previousTotal != null && !o.newTotalConfirmed;
+    return !o.pendingMove && !owesBalance(o) && o.previousTotal != null && !o.newTotalConfirmed;
   }
 
   confirmTotal(): void {
@@ -175,7 +179,7 @@ export class PaymentPage {
       return;
     this.paying.set(true);
     this.payError.set(null);
-    this.api.payTest(o.id, this.token, this.outcome(), this.payKey, this.part(o)).subscribe({
+    this.api.payTest(o.id, this.token, this.outcome(), this.payKey, this.part(o), ...(o.pendingMove ? [o.pendingMove.price_hash] : [])).subscribe({
       next: () => this.router.navigate(['/result', o.id]),
       error: (e: unknown) => {
         const err = asApiError(e);
@@ -183,7 +187,7 @@ export class PaymentPage {
         if (err.code === 'network' || err.code === 'unknown' || err.conflictKind === 'payment') {
           // Ответ не получен: это не успех и не отказ — уточняем сохранённый итог.
           this.router.navigate(['/result', o.id]);
-        } else if (err.code === 'expired') {
+        } else if (err.code === 'expired' || (o.pendingMove && err.code === 'declined')) {
           this.router.navigate(['/result', o.id]);
         } else if (err.code === 'declined') {
           // Отказ не снимает удержание: можно повторить до конца срока, но это уже новая попытка — новый ключ.

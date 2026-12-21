@@ -52,6 +52,30 @@ describe('Refund and admission controls', () => {
     await vi.waitFor(() => expect(f.componentInstance.busy()).toBe(false));
     return f;
   }
+  it('keeps entered places out of late refunds and requires both document references', async () => {
+    api.get.mockResolvedValue({ order_id: 'o', version: 7, refund_enabled: false, late_refund_enabled: true });
+    const f = await card();
+    f.componentRef.setInput('order', { ...order, enteredSeats: [3] });
+    f.detectChanges();
+    const p = f.componentInstance;
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(p.availableSeats.map((s) => s.index)).toEqual([2]);
+    p.toggleSeat(2);
+    api.send.mockResolvedValueOnce({ ...preview, manual_review: 'after_start' });
+    p.estimate();
+    await vi.waitFor(() => expect(p.preview?.manual_review).toBe('after_start'));
+    p.comment = 'Решение по заявлению';
+    p.statement = 'З-1';
+    p.confirmRefund();
+    expect(api.send).toHaveBeenCalledTimes(1);
+    p.receipt = 'Ч-2';
+    p.confirmRefund();
+    await vi.waitFor(() => expect(p.busy()).toBe(false));
+    expect(api.send).toHaveBeenLastCalledWith('orders/o/refund', expect.objectContaining({
+      seat_indices: [2], manual_review: 'after_start', statement_ref: 'З-1', receipt_ref: 'Ч-2',
+    }));
+    expect(p.receipt).toBe('');
+  });
   it('never sends an empty partial refund, then confirms exactly the web preview', async () => {
     const p = (await card()).componentInstance;
     p.part = true;

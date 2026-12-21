@@ -34,8 +34,10 @@ import { controls, iso, local, Workspace } from './workspace';
 const path = 'closures';
 type Filter = '' | 'inside' | 'desk_due' | 'contact';
 type Preview = { request: ClosureRequest; plan: ClosurePlan };
-const ordersPath = (row: ClosureAdmin) => path + '/' + encodeURIComponent(row.closure_id) + '/orders';
-const itemPath = (row: ClosureAdmin, item: ClosureOrder) => ordersPath(row) + '/' + encodeURIComponent(item.order_id);
+const ordersPath = (row: ClosureAdmin) =>
+  path + '/' + encodeURIComponent(row.closure_id) + '/orders';
+const itemPath = (row: ClosureAdmin, item: ClosureOrder) =>
+  ordersPath(row) + '/' + encodeURIComponent(item.order_id);
 
 @Component({
   imports: [...controls, ReconciliationView],
@@ -175,7 +177,9 @@ export class Page extends Workspace {
     this.resetSlot();
     this.schedule = undefined;
     if (this.current?.mode === 'session')
-      this.schedule = (await this.api.get<BookingConfig>('schedules/' + encodeURIComponent(this.dep))).schedule;
+      this.schedule = (
+        await this.api.get<BookingConfig>('schedules/' + encodeURIComponent(this.dep))
+      ).schedule;
   }
   // Keep the exact payload and key in memory only. A failed follow-up read must never repeat a completed POST.
   private async write<T>(
@@ -191,7 +195,12 @@ export class Page extends Workspace {
       try {
         result = await this.api.send<T>(url, body, 'POST', {}, false, key);
       } catch (e) {
-        if (e instanceof StaffError && !e.uncertain && e.status !== 408 && !(this.pending && e.status === 429)) {
+        if (
+          e instanceof StaffError &&
+          !e.uncertain &&
+          e.status !== 408 &&
+          !(this.pending && e.status === 429)
+        ) {
           this.pending = undefined;
           this.dirty = false;
           if (e.status === 409 && conflict) return conflict(e);
@@ -221,7 +230,8 @@ export class Page extends Workspace {
       path + '/preview',
       request,
       (plan) => {
-        if (JSON.stringify(this.request) === JSON.stringify(request)) this.preview = { request, plan };
+        if (JSON.stringify(this.request) === JSON.stringify(request))
+          this.preview = { request, plan };
       },
       (e) => this.planError(e),
     );
@@ -251,7 +261,13 @@ export class Page extends Workspace {
   }
   apply() {
     const p = this.preview;
-    if (this.busy() || this.pending || !p || JSON.stringify(p.request) !== JSON.stringify(this.request)) return;
+    if (
+      this.busy() ||
+      this.pending ||
+      !p ||
+      JSON.stringify(p.request) !== JSON.stringify(this.request)
+    )
+      return;
     const { request, plan } = p;
     const summary =
       request.mode === 'pause'
@@ -289,7 +305,9 @@ export class Page extends Workspace {
         async (e) => {
           if (e.code !== 'closure_changed') return this.planError(e);
           await this.calculate(request);
-          this.error.set('Состав заказов или суммы изменились. Проверьте новый расчёт и подтвердите решение заново.');
+          this.error.set(
+            'Состав заказов или суммы изменились. Проверьте новый расчёт и подтвердите решение заново.',
+          );
         },
       ),
     );
@@ -300,16 +318,24 @@ export class Page extends Workspace {
       if (refund) localStorage.setItem('sb-refund', String(Date.now()));
     } catch {}
   }
+  departmentName(id: string) {
+    return this.deps.find((d) => d.id === id)?.name ?? id;
+  }
   objectName(row: ClosureRequest) {
     const department = this.deps.find((d) => d.id === row.department_id)?.name ?? row.department_id;
     const place = this.resources.find((r) => r.id === row.resource_id)?.label ?? row.resource_id;
-    return [this.bathName(row.bath_id), department || 'Все отделения', place ? 'Место ' + place : '']
+    return [
+      this.bathName(row.bath_id),
+      department || 'Все отделения',
+      place ? 'Место ' + place : '',
+    ]
       .filter(Boolean)
       .join(' · ');
   }
   places(item: ClosureImpact) {
     if (!item.seat_indices?.length) return 'Весь заказ';
-    if (this.deps.some((d) => d.id === item.department_id && d.mode === 'info')) return 'Весь пропуск';
+    if (this.deps.some((d) => d.id === item.department_id && d.mode === 'info'))
+      return 'Весь пропуск';
     return 'Индексы мест · ' + item.seat_indices.join(', ');
   }
   group(index: number) {
@@ -335,7 +361,13 @@ export class Page extends Workspace {
     return this.admin && !c.resumed_at && Date.parse(c.ends_at) > Date.now();
   }
   resume(c: ClosureAdmin) {
-    if (this.pending || c !== this.selected || !this.canResume(c) || !closureReasonValid(this.resumeReason)) return;
+    if (
+      this.pending ||
+      c !== this.selected ||
+      !this.canResume(c) ||
+      !closureReasonValid(this.resumeReason)
+    )
+      return;
     if (
       !confirm(
         'Снять это ограничение? Другие запреты сохранятся. Отменённые билеты не восстановятся, возвраты нужно завершить.',
@@ -366,12 +398,15 @@ export class Page extends Workspace {
         this.select(c);
         this.filter = 'desk_due';
         this.items = due.sort(
-          (a, b) => Number(b.order_id === this.targetOrder) - Number(a.order_id === this.targetOrder),
+          (a, b) =>
+            Number(b.order_id === this.targetOrder) - Number(a.order_id === this.targetOrder),
         );
         return;
       }
     }
-    this.note.set('Назначенная выплата по этому заказу не найдена. Проверьте журнал и состояние заказа.');
+    this.note.set(
+      'Назначенная выплата по этому заказу не найдена. Проверьте журнал и состояние заказа.',
+    );
   }
   private select(c: ClosureAdmin) {
     this.section = 'orders';
@@ -392,7 +427,13 @@ export class Page extends Workspace {
       ? rows
       : rows
           .filter((i) => i.state === 'desk_paid' || i.state === 'desk_due')
-          .map((i) => ({ ...i, phone: null, buyer_name: null, contacted_at: null, contacted_by: null }));
+          .map((i) => ({
+            ...i,
+            phone: null,
+            buyer_name: null,
+            contacted_at: null,
+            contacted_by: null,
+          }));
   }
   changeFilter(filter: Filter) {
     if (!this.selected || this.pending || (!this.admin && filter === 'contact')) return;
@@ -434,7 +475,9 @@ export class Page extends Workspace {
     if (!this.admin || item.state !== 'web_queued' || this.pending) return;
     return this.run(async () => {
       this.settlement = undefined;
-      this.settlement = await this.api.get<Settlement>('orders/' + encodeURIComponent(item.order_id) + '/settlement');
+      this.settlement = await this.api.get<Settlement>(
+        'orders/' + encodeURIComponent(item.order_id) + '/settlement',
+      );
     });
   }
   private async refreshItem(c: ClosureAdmin, item: ClosureOrder, shiftId?: string) {
@@ -450,7 +493,14 @@ export class Page extends Workspace {
   }
   contact(item: ClosureOrder, outcome: ClosureContact['contact']) {
     const c = this.selected;
-    if (!this.admin || !c || this.pending || !this.items.includes(item) || !this.outcomes.includes(outcome)) return;
+    if (
+      !this.admin ||
+      !c ||
+      this.pending ||
+      !this.items.includes(item) ||
+      !this.outcomes.includes(outcome)
+    )
+      return;
     const body: ClosureContact = { version: item.version, contact: outcome };
     return this.run(() =>
       this.write(
@@ -461,7 +511,11 @@ export class Page extends Workspace {
           const current = await this.refreshItem(c, item);
           if (current?.contacted_at)
             this.note.set(
-              [this.contacts[current.contact], this.dt(current.contacted_at), current.contacted_by].join(' · '),
+              [
+                this.contacts[current.contact],
+                this.dt(current.contacted_at),
+                current.contacted_by,
+              ].join(' · '),
             );
         },
         async () => {
@@ -528,7 +582,9 @@ export class Page extends Workspace {
           await this.refreshItem(c, item, shift_id);
           if (e.code === 'insufficient_cash')
             throw new Error('В смене недостаточно наличных. Задача остаётся открытой.');
-          throw new Error('Изменились сумма, статус или смена. Проверьте данные перед новой выдачей.');
+          throw new Error(
+            'Изменились сумма, статус или смена. Проверьте данные перед новой выдачей.',
+          );
         },
       );
     });

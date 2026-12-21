@@ -373,3 +373,26 @@ func TestCheckoutGraceAndRefund(t *testing.T) {
 	}
 	require.Equal(t, "confirmed", s.read(c).Status)
 }
+
+func TestOnlineReserve(t *testing.T) {
+	s := newSuite(t)
+	s.login()
+	d := reviewDepartment(s, "session")
+	path := "/api/v1/admin/departments/" + d.ID + "/booking-policy"
+	sel := s.find(d.ID, 1)
+	var p map[string]any
+	s.call("GET", path, s.admin, "", nil, 200, &p)
+	s.call("PATCH", path, s.admin, "", map[string]any{"version": p["version"], "online_resource_ids": []string{"bad-id"}}, 400, nil)
+	s.call("PATCH", path, s.admin, "", map[string]any{"version": p["version"], "online_resource_ids": sel.ResourceIDs}, 200, &p)
+	s.call("PATCH", path, s.admin, "", map[string]any{"version": p["version"], "counter_resource_ids": sel.ResourceIDs}, 400, nil)
+	c := s.create(sel)
+	body := map[string]any{"selection": sel, "buyer": map[string]string{"name": "Иван", "phone": "+79000000043"}, "expected_amount_kopecks": c.Order.Amount}
+	const holds = "/api/v1/admin/cashier/holds"
+	s.call("POST", holds, s.admin, "", body, 409, nil)
+	s.hold(c)
+	s.release(c)
+	s.call("PATCH", path, s.admin, "", map[string]any{"version": p["version"], "online_resource_ids": []string{}}, 200, &p)
+	var sale staffOrderView
+	s.call("POST", holds, s.admin, "", body, 201, &sale)
+	s.call("POST", holds+"/"+sale.ID+"/release", s.admin, "", map[string]any{"version": sale.Version}, 200, nil)
+}

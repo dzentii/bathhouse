@@ -18,7 +18,7 @@ func archiveLayout(ctx context.Context, tx pgx.Tx, d Department, plan layout) er
 	return err
 }
 func archiveCurrentLayout(ctx context.Context, tx pgx.Tx, d Department) error {
-	plan, _, err := loadLayout(ctx, tx, d, false)
+	plan, _, err := loadLayout(ctx, tx, d, true)
 	if err != nil {
 		return err
 	}
@@ -75,14 +75,18 @@ func (s *Service) layoutVersions(w http.ResponseWriter, r *http.Request) {
 
 // A template must never copy foreign resource IDs or silently retire seats.
 // The draft can be inspected before the regular publication checks.
-func templatePatch(current, source layout) layoutPatch {
-	ids := map[string]string{}
+func templatePatch(current, source layout, foreign bool) layoutPatch {
+	seats := map[string]seatPlacement{}
 	for _, a := range current.Resources {
-		ids[a.Label] = a.ID
+		seats[a.Label] = a
 	}
 	patch := layoutPatch{Elements: source.Elements}
 	for _, a := range source.Resources {
-		a.ID = ids[a.Label]
+		local := seats[a.Label]
+		a.ID = local.ID
+		if foreign {
+			a.Comment = local.Comment
+		}
 		patch.Resources = append(patch.Resources, a)
 	}
 	return patch

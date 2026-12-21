@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BookingConfig, ManagedDepartment, Schedule, Tariff } from '../../core/api/contract';
 import { allowed } from '../../core/admin-auth.service';
 import { addDays } from '../../core/format';
-import { basisPoints, ChangeDraft, newSlot } from './draft';
+import { basisPoints, ChangeDraft, dayDraftSummary, newSlot } from './draft';
 import { comparePlan, compareSchedule, compareTariffs, PlanItem } from './comparison';
 
 const today = '2026-12-16';
@@ -15,6 +15,23 @@ const draftForToday = () => {
   d.from = today;
   return d;
 };
+
+describe('Bulk change date summary', () => {
+  it('explains an unchanged date without showing the full editor', () => {
+    expect(dayDraftSummary({ date: today, type: '', mode: 'keep', slots: [newSlot()] })).toBe(
+      '16.12.2026 · тип дня без изменений · расписание без изменений',
+    );
+  });
+
+  it('summarizes closures, resets and custom intervals', () => {
+    expect(dayDraftSummary({ date: today, type: 'holiday', mode: 'closed', slots: [] })).toBe(
+      '16.12.2026 · праздник · закрыть день',
+    );
+    expect(dayDraftSummary({ date: today, type: '', mode: 'custom', slots: [newSlot()] })).toBe(
+      '16.12.2026 · тип дня без изменений · 1 интервал',
+    );
+  });
+});
 
 describe('Booking changes', () => {
   it('only allows managers, owners and administrators to open the route', () => {

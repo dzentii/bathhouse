@@ -9,7 +9,8 @@ import type { VisitorProfile } from '../core/api/contract';
 export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 export const phonePattern = /^\+[1-9]\d{9,14}$/;
 export function phoneNumber(value: string) {
-  return value.replace(/[\s()-]/g, '');
+  const digits = value.replace(/[\s()-]/g, '');
+  return /^[78]\d{10}$/.test(digits) ? '+7' + digits.slice(1) : digits;
 }
 export function passwordValid(value: string) {
   const size = new TextEncoder().encode(value).length;
@@ -65,6 +66,8 @@ export class VisitorApi {
 export function failure(e: unknown) {
   if (!(e instanceof HttpErrorResponse)) return 'Не удалось обновить данные. Повторите проверку.';
   switch (e.status) {
+    case 0:
+      return 'Нет связи с сервером. Проверьте подключение и повторите действие.';
     case 400:
     case 422:
       return 'Проверьте введённые данные.';

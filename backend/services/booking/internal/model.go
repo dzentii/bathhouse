@@ -53,17 +53,18 @@ type Schedule struct {
 	Calendar   map[string]string `json:"calendar"`
 }
 type Tariff struct {
-	ID              string   `json:"id"`
-	ValidFrom       string   `json:"valid_from"`
-	ValidUntil      string   `json:"valid_until"`
-	DayTypes        []string `json:"day_types"`
-	StartMinute     int      `json:"start_minute"`
-	EndMinute       int      `json:"end_minute"`
-	DurationMinutes int      `json:"duration_minutes"`
-	Adult           int64    `json:"adult_kopecks"`
-	Child           int64    `json:"child_kopecks"`
-	Hourly          int64    `json:"hourly_kopecks"`
-	ExtraHourly     int64    `json:"extra_hourly_kopecks"`
+	Benefits        []Benefit `json:"benefits,omitempty"`
+	ID              string    `json:"id"`
+	ValidFrom       string    `json:"valid_from"`
+	ValidUntil      string    `json:"valid_until"`
+	DayTypes        []string  `json:"day_types"`
+	StartMinute     int       `json:"start_minute"`
+	EndMinute       int       `json:"end_minute"`
+	DurationMinutes int       `json:"duration_minutes"`
+	Adult           int64     `json:"adult_kopecks"`
+	Child           int64     `json:"child_kopecks"`
+	Hourly          int64     `json:"hourly_kopecks"`
+	ExtraHourly     int64     `json:"extra_hourly_kopecks"`
 }
 type Tariffs struct {
 	Rules []Tariff `json:"rules"`
@@ -76,6 +77,7 @@ type AdmissionPolicy struct {
 	AgeSchedule []AgeChange `json:"age_schedule,omitempty"`
 	AgePolicy
 	DepositPercent int      `json:"sauna_deposit_percent"`
+	OnlineIDs      []string `json:"online_resource_ids"`
 	CounterIDs     []string `json:"counter_resource_ids"`
 	ReleaseBefore  int      `json:"release_before_minutes"`
 	ExtraFromAge   *int     `json:"sauna_extra_from_age,omitempty"`
@@ -125,9 +127,14 @@ type PriceLine struct {
 	Denominator int64  `json:"denominator"`
 }
 type Quote struct {
-	Groups  []AdmissionGroup `json:"admission_groups,omitempty"`
-	Deposit int64            `json:"deposit_kopecks,omitempty"`
-	Ages    *AgePolicy       `json:"age_policy,omitempty"`
+	AgeChecks  int              `json:"age_checks,omitempty"`
+	Benefits   []Benefit        `json:"benefits,omitempty"`
+	Applied    []BenefitSeat    `json:"benefit_seats,omitempty"`
+	ExtraFrom  *int             `json:"extra_from_age,omitempty"`
+	BaseGuests int              `json:"base_guests,omitempty"`
+	Groups     []AdmissionGroup `json:"admission_groups,omitempty"`
+	Deposit    int64            `json:"deposit_kopecks,omitempty"`
+	Ages       *AgePolicy       `json:"age_policy,omitempty"`
 	OvertimeRate
 	DepartmentID    string      `json:"department_id"`
 	BathID          int         `json:"bath_id"`
@@ -149,11 +156,14 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	MovePaid              int64           `json:"move_paid_kopecks,omitempty"`
+	PendingMove           *moveOffer      `json:"pending_move,omitempty"`
 	VisitorID             string          `json:"-"`
 	ClosureDue            int64           `json:"closure_due_kopecks,omitempty"`
 	ClosureReason         string          `json:"closure_reason,omitempty"`
 	HandoffShift          *string         `json:"handoff_shift_id,omitempty"`
 	Generation            int             `json:"-"`
+	MoveRefund            int64           `json:"move_refund_kopecks,omitempty"`
 	DepositPaid           int64           `json:"deposit_paid_kopecks,omitempty"`
 	BalancePaidAt         *time.Time      `json:"balance_paid_at,omitempty"`
 	BalanceDue            int64           `json:"balance_due_kopecks,omitempty"`

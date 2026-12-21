@@ -99,7 +99,7 @@ func (s *Service) previewMove(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Conflict("version_conflict", "Обновите заказ"))
 		return
 	}
-	if o.Status != "confirmed" || !o.Selection.StartsAt.After(o.ServerTime) {
+	if !manualReady(o) && (o.Status != "confirmed" || !o.Selection.StartsAt.After(o.ServerTime)) {
 		platform.Fail(w, platform.Conflict("order_inactive", "Нужна подтверждённая бронь до начала визита"))
 		return
 	}
@@ -116,13 +116,27 @@ func (s *Service) previewMove(w http.ResponseWriter, r *http.Request) {
 	sel.ResourceIDs, sel.StartsAt, sel.EndsAt = in.Resources, in.Start.UTC(), in.End.UTC()
 	q, err := staffBookingQuote(ctx, tx, d, sel)
 	if err == nil {
+		err = applyBenefits(&q, o.Quote.Applied, &o.Quote)
+	}
+	if err == nil {
 		err = requireAvailableExcept(ctx, tx, d, sel, o.ID)
 	}
 	if err != nil {
 		platform.Fail(w, err)
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"version": o.Version, "current_amount_kopecks": o.Amount, "proposed_quote": q, "price_difference_kopecks": q.Amount - o.Amount, "manual_move_allowed": o.BookingSource == "phone" || o.BookingSource == "front_desk"})
+	result := map[string]any{"version": o.Version, "current_amount_kopecks": o.Amount, "proposed_quote": q, "price_difference_kopecks": q.Amount - o.Amount}
+	err = s.checkMove(ctx, tx, o, sel, q)
+	result["manual_move_allowed"] = err == nil
+	if err != nil {
+		if issue, ok := err.(*platform.APIError); ok && issue.Status == 409 {
+			result["unavailable_reason"] = issue.Message
+		} else {
+			platform.Fail(w, err)
+			return
+		}
+	}
+	platform.JSON(w, 200, result)
 }
 
 // Reviewing a request acknowledges it. It never releases capacity, invalidates

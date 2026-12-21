@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AdminAuth, allowed } from '../core/admin-auth.service';
 import { BookingApi } from '../core/api/booking-api';
 import { HttpBookingApi } from '../core/api/http-booking-api';
+import type { OperationCounts } from '../core/api/contract';
 import { Staff, StaffError } from '../core/api/staff';
 import { ADMIN_ORDER_PAGE_SIZE } from '../core/models';
 import { AdminOrdersPage } from './orders/orders';
@@ -17,7 +18,7 @@ const numbers = { bath_id: 3, balance_due: 5, balance_overdue: 2 };
 const overdue = 'Начало посещения наступило, есть остаток';
 const balances = 'a[href*="issue=balance_overdue"]';
 
-async function summary(items: Partial<typeof numbers>[] = [numbers]) {
+async function summary(items: Partial<OperationCounts>[] = [numbers]) {
   const api = {
     all: vi.fn().mockResolvedValue([
       { id: 3, name: 'Баня' },
@@ -40,6 +41,7 @@ async function summary(items: Partial<typeof numbers>[] = [numbers]) {
         provide: AdminAuth,
         useValue: {
           token: 'staff',
+          can: (path: string) => allowed('admin', path, false),
           employee: () => ({ role: 'admin', bath_ids: [3] }),
         },
       },
@@ -98,6 +100,20 @@ describe('Sauna balances in the operations summary', () => {
     expect(TestBed.inject(Router).url).toContain('bath_id=3');
   });
 
+  it('carries list dates and scope through the order link without customer data', async () => {
+    const { harness } = await summary();
+    const orders = await harness.navigateByUrl(
+      '/admin/orders?bath_id=3&department_id=hall&from=2026-12-15&to=2026-12-18',
+      AdminOrdersPage,
+    );
+    orders.searchText = '+79991234567';
+    expect(orders.cardParams()).toEqual({
+      bath_id: '3', department_id: 'hall', from: '2026-12-15', to: '2026-12-18', issue: undefined,
+    });
+    const http = TestBed.inject(HttpTestingController);
+    http.match(() => true).forEach(req => req.flush({ items: [] }));
+  });
+
   it('distinguishes an omitted field from zero and refreshes on return', async () => {
     const { api, el, idle } = await summary([{ bath_id: 3 }]);
     expect(el.textContent).not.toContain(overdue);
@@ -111,6 +127,23 @@ describe('Sauna balances in the operations summary', () => {
     document.dispatchEvent(new Event('visibilitychange'));
     await idle();
     expect(el.querySelector(balances + ' strong')?.textContent).toBe('2');
+  });
+
+  it('shows a calm all clear state when every attention count is zero', async () => {
+    const { el } = await summary([
+      {
+        bath_id: 3,
+        balance_due: 0,
+        balance_overdue: 0,
+        refund_overdue: 0,
+        expired_hold: 0,
+        allocation_mismatch: 0,
+        payment_mismatch: 0,
+        cancellation_requested: 0,
+      },
+    ]);
+    expect(el.querySelector('.attention.clear')?.textContent).toContain('Срочных проблем нет');
+    expect(el.querySelector('.attention-list a')).toBeNull();
   });
 
   it.each([401, 403, 404, 503])('hides the previous snapshot on status %i', async (status) => {
