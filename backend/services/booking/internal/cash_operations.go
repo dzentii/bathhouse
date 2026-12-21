@@ -190,7 +190,7 @@ func (s *Service) correctTender(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, platform.Conflict("insufficient_cash", "Остаток наличных станет отрицательным"))
 		return
 	}
-	tag, err := tx.Exec(ctx, `UPDATE orders SET test_tender=$2,version=version+1 WHERE id=$1 AND NOT EXISTS(SELECT FROM test_refunds WHERE order_id=$1) AND NOT EXISTS(SELECT FROM move_adjustments WHERE order_id=$1)`, o.ID, in.Tender)
+	tag, err := tx.Exec(ctx, `UPDATE orders SET test_tender=$2,version=version+1 WHERE id=$1 AND pass_id IS NULL AND NOT EXISTS(SELECT FROM test_refunds WHERE order_id=$1) AND NOT EXISTS(SELECT FROM move_adjustments WHERE order_id=$1)`, o.ID, in.Tender)
 	if err == nil && tag.RowsAffected() != 1 {
 		err = unavailable
 	}

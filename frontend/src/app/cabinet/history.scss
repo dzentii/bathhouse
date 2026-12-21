@@ -90,13 +90,11 @@ article button.primary {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
   .work nav button {
-    grid-column: span 2;
+    grid-column: span 3;
     padding-inline: 2px;
     width: 100%;
   }
-  .work nav button:nth-child(n + 4) {
-    grid-column: span 3;
-  }
+
   article .work-row button {
     flex: 1 1 124px;
     padding-inline: 6px;
@@ -105,3 +103,19 @@ article button.primary {
     flex-basis: 100%;
   }
 }
+
+.session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px;
+  border-top: 1px solid var(--line-strong);
+}
+.session.next {
+  background: #edf5ed;
+  border-radius: 10px;
+  border-color: transparent;
+}
+.subscription .number { overflow-wrap: anywhere; }

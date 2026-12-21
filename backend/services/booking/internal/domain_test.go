@@ -20,7 +20,7 @@ func TestMinuteRejectsSignedTime(t *testing.T) {
 }
 
 func sauna() Department {
-	return Department{ID: "sauna", Mode: "sauna", BaseGuests: 5, MaxGuests: 10, MinDurationMinutes: 60, DurationStepMinutes: 60, StartStepMinutes: 30, BufferMinutes: 30, Schedule: Schedule{Week: map[string][]Slot{"3": {{"09:00", "23:00", "mixed"}}}}, Tariffs: Tariffs{Rules: []Tariff{
+	return Department{ID: "sauna", Mode: "sauna", BaseGuests: 5, MaxGuests: 10, MinDurationMinutes: 60, DurationStepMinutes: 60, StartStepMinutes: 30, BufferMinutes: 30, Schedule: Schedule{Week: map[string][]Slot{"3": {{Start: "09:00", End: "23:00", Gender: "mixed"}}}}, Tariffs: Tariffs{Rules: []Tariff{
 		{ID: "day", ValidFrom: "2026-09-30", ValidUntil: "2100-01-01", DayTypes: []string{"weekday"}, StartMinute: 0, EndMinute: 960, Hourly: 150000, ExtraHourly: 30000},
 		{ID: "evening", ValidFrom: "2026-09-30", ValidUntil: "2100-01-01", DayTypes: []string{"weekday"}, StartMinute: 960, EndMinute: 1440, Hourly: 190000, ExtraHourly: 38000},
 	}}}
@@ -100,7 +100,7 @@ func TestSaunaRules(t *testing.T) {
 }
 func TestMonthOpeningIsCalendarRule(t *testing.T) {
 	d := sauna()
-	d.Schedule.Week["2"] = []Slot{{"09:00", "23:00", "mixed"}}
+	d.Schedule.Week["2"] = []Slot{{Start: "09:00", End: "23:00", Gender: "mixed"}}
 	s := visit()
 	s.StartsAt = local("2026-12-01 15:30")
 	s.EndsAt = s.StartsAt.Add(time.Hour)
@@ -114,7 +114,7 @@ func TestScheduleExceptionsAndConflicts(t *testing.T) {
 	_, e := allowedSlot(d, visit())
 	require.Error(t, e)
 	require.NoError(t, ValidateSchedule(d.Schedule))
-	d.Schedule.Week["3"] = []Slot{{"09:00", "12:00", "male"}, {"11:00", "14:00", "female"}}
+	d.Schedule.Week["3"] = []Slot{{Start: "09:00", End: "12:00", Gender: "male"}, {Start: "11:00", End: "14:00", Gender: "female"}}
 	require.Error(t, ValidateSchedule(d.Schedule))
 }
 func TestTariffOverlapAndGaps(t *testing.T) {
@@ -133,7 +133,7 @@ func TestChildrenDoNotTakeSeats(t *testing.T) {
 	s := visit()
 	s.StartsAt = local("2026-11-11 09:00")
 	s.EndsAt = local("2026-11-11 11:00")
-	d.Schedule.Week["3"] = []Slot{{"09:00", "11:00", "male"}}
+	d.Schedule.Week["3"] = []Slot{{Start: "09:00", End: "11:00", Gender: "male"}}
 	s.Guests = []Guest{{30, 1}, {7, 2}, {0, 1}}
 	require.NoError(t, ValidateSelection(d, s, local("2026-11-10 00:00"), true))
 	s.Guests = append(s.Guests, Guest{8, 1})
@@ -147,4 +147,25 @@ func TestPhoneAndCapabilities(t *testing.T) {
 	_, e = normalizeBuyer(Buyer{"Иван", "123x4567890"})
 	require.Error(t, e)
 	require.NotEqual(t, capability("id", "key", "order"), capability("id", "key", "ticket"))
+}
+
+func TestSlotChannelBoundaries(t *testing.T) {
+	d := sauna()
+	d.Schedule.Week["3"][0].Channel = "online"
+	d.Schedule.Exceptions = map[string][]Slot{"2026-11-11": {
+		{Start: "09:00", End: "16:00", Gender: "mixed", Channel: "counter"},
+		{Start: "16:00", End: "24:00", Gender: "mixed", Channel: "online"},
+	}}
+	require.NoError(t, ValidateSchedule(d.Schedule))
+	for start, want := range map[string]string{
+		"2026-11-11 08:59": "",
+		"2026-11-11 09:00": "counter",
+		"2026-11-11 15:30": "counter",
+		"2026-11-11 16:00": "online",
+		"2026-11-11 23:59": "online",
+		"2026-11-12 00:00": "",
+		"2026-11-18 15:30": "online",
+	} {
+		require.Equal(t, want, d.channelAt(local(start).UTC()), start)
+	}
 }

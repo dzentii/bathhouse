@@ -150,7 +150,7 @@
       <div class="work-list">
         @for (r of sales.slice(start, start + 20); track $index) {
           <div>
-            {{ names[r.kind ?? 'ticket'] }}
+            {{ names[r.kind ?? 'ticket'] }} {{ r.item }}
             @if (r.seat_index) {
               · проход №{{ r.seat_index }}
             }
@@ -158,8 +158,8 @@
             <strong>{{ shiftMoney(r.amount_kopecks) }}</strong>
             <details>
               <summary>Подробности</summary>
-              <p>Заказ {{ r.order_id }} · отделение {{ r.department_id }}</p>
-              @if (admin) {
+              <p>{{ r.item ? 'Продажа' : 'Заказ' }} {{ r.order_id }} · отделение {{ r.department_id }}</p>
+              @if (admin && !r.item) {
                 <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
               }
             </details>

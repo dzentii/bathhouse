@@ -101,6 +101,7 @@
           </button>
         }
       </nav>
+      @if (tab !== 'passes') {
       <details class="filters" [open]="filtered">
         <summary>
           Поиск и фильтры
@@ -159,6 +160,7 @@
           <button [disabled]="locked" (click)="clear()">Сбросить</button>
         </div>
       </details>
+      }
       @if (!page() && !loading() && !error()) {
         <p role="status">Нажмите «Показать», чтобы применить фильтры.</p>
       }
@@ -166,6 +168,35 @@
         <p role="status">Обновляем покупки…</p>
       }
       @if (page(); as data) {
+        @if (tab === 'passes' && data.items.length) {
+          @for (pass of passes(); track pass.first.pass_id) {
+            <article class="subscription">
+              <div class="heading">
+                <strong>{{ pass.first.pass_name }}</strong>
+                <span>Цена покупки · {{ money(pass.first.pass_price_kopecks ?? 0) }}</span>
+              </div>
+              <p>{{ rooms()[pass.first.department_id] || pass.first.department_id }} · Осталось посещений · {{ pass.remaining }} из {{ pass.rows.length }}</p>
+              @for (visit of pass.rows; track visit.order_id) {
+                <div class="session" [class.next]="visit === pass.next">
+                  <div>
+                    <strong>{{ date(visit.starts_at) }} – {{ time(visit.ends_at) }}</strong>
+                    <p>Место {{ visit.pass_seat }} · {{ visit.pass_state ? passLabels[visit.pass_state] : '' }}</p>
+                  </div>
+                  @if (visit.actions.includes('ticket') && !blocked().has(visit.order_id + 'ticket')) {
+                    <button [class.primary]="visit === pass.next" [disabled]="locked" (click)="act(visit, 'ticket')">Открыть билет</button>
+                  }
+                </div>
+              }
+              <details class="number">
+                <summary>Номера продажи и заказов</summary>
+                <p>Абонемент · {{ pass.first.pass_id }}</p>
+                @for (visit of pass.rows; track visit.order_id) {
+                  <p>{{ date(visit.starts_at) }} · {{ visit.order_id }}</p>
+                }
+              </details>
+            </article>
+          }
+        } @else {
         @for (row of data.items; track $index) {
           <article>
             <div class="heading">
@@ -186,6 +217,7 @@
               }}
               ·
               {{ sources[row.booking_source] || row.booking_source }}
+              @if (row.pass_id) { · Абонемент № {{ row.pass_id.slice(0, 8) }} }
             </p>
             <p>
               @if (row.withheld_kopecks) {
@@ -208,6 +240,7 @@
             <details class="number">
               <summary>Номер заказа</summary>
               <span>{{ row.order_id }}</span>
+              @if (row.pass_id) { <p>Продажа абонемента · {{ row.pass_id }}</p> }
             </details>
             @if (row.kind === 'visit' || row.seat_index) {
               <p>
@@ -227,10 +260,13 @@
                   Открыть билет
                 </button>
               }
+              @if (row.pass_id) {
+                <button [disabled]="locked" (click)="load(0, 'passes')">Мои абонементы</button>
+              }
               @for (a of row.actions; track a) {
                 @if (
                   !secondary.includes(a) &&
-                  buttons[a] &&
+                  buttons[a] && !(row.pass_id && a === 'repeat_quote') &&
                   !blocked().has(row.order_id + a) &&
                   (a !== 'ticket' || row.ticket_url)
                 ) {
@@ -268,6 +304,7 @@
               <p>{{ hints[tab] }}</p>
             }
           </section>
+        }
         }
         @if (offset || data.has_more) {
           <div class="work-row">

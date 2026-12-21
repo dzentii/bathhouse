@@ -1,0 +1,117 @@
+<section class="work extras">
+  <h3>{{ unit.name }}</h3>
+  <work-status [page]="this" />
+  @if (receipt; as r) {
+    <article role="status" class="receipt">
+      <strong>Оплачено · {{ money(r.amount_kopecks) }}</strong>
+      <p>{{ lastName }}</p>
+      <small>Номер продажи · {{ r.id }}</small>
+      @for (v of r.visits; track v.order_id) {
+        <div class="visit">
+          <a [routerLink]="['/ticket', v.ticket_token]" target="_blank" rel="noopener">Открыть билет · {{ dt(v.starts_at) }}</a>
+          <a [href]="'/api/v1/tickets/' + v.ticket_token + '/pdf'" target="_blank" rel="noopener">PDF</a>
+          <span>{{ money(v.amount_kopecks) }}</span>
+          <small>Заказ {{ v.order_id }}</small>
+        </div>
+      }
+      @if (r.visits.length) {
+        <p>Один код привяжет все билеты абонемента к кабинету посетителя. Понадобится подтверждение телефона покупки.</p>
+        <cash-visitor-code [bathId]="unit.bath_id" [orderId]="r.visits[0].order_id" />
+      }
+      <button (click)="receipt = undefined">Следующая продажа</button>
+    </article>
+  }
+  <fieldset [disabled]="busy()">
+    @if (!manage && !shiftId) { <p>Откройте смену для приёма оплаты.</p> }
+    @if (!draft && !selected && !receipt) {
+      <div class="work-row">
+        @if (manage) { <button class="primary" (click)="edit()">Добавить позицию</button> }
+        <label>Поиск по названию или категории<input type="search" [(ngModel)]="search" /></label>
+        <button (click)="refresh()">Обновить остатки</button>
+      </div>
+      <div class="products">
+        @for (p of shown; track p.id) {
+          <button type="button" class="product" [disabled]="!manage && p.stock === 0" (click)="manage ? edit(p) : choose(p)">
+            <small>{{ names[p.kind] }} {{ !p.active ? '· Снято с продажи' : '' }}</small>
+            <strong>{{ p.name }}</strong>
+            <span>{{ money(p.unit_kopecks) }} @if (p.stock != null) { · Доступно {{ p.stock }} }</span>
+          </button>
+        } @empty {
+          @if (!busy() && !error()) {
+            <p>{{ search ? 'Ничего не найдено.' : manage ? 'Добавьте первую позицию и укажите цену.' : 'Нет активных позиций. Проверьте отделение или обратитесь к заведующему.' }}</p>
+          }
+        }
+      </div>
+    }
+    @if (draft; as p) {
+      <div class="work-row">
+        <label>Категория<select [(ngModel)]="p.kind" [disabled]="!!p.id">
+          @for (k of kinds; track k) { <option [value]="k">{{ names[k] }}</option> }
+        </select></label>
+        <label>Название позиции<input maxlength="80" [(ngModel)]="p.name" /></label>
+        <label>Цена, ₽<input type="number" step="0.01" min="0.01" max="1000000" [(ngModel)]="rubles" /></label>
+        @if (p.kind !== 'pass' && p.kind !== 'service') {
+          <label>Свободный остаток<input type="number" min="0" max="1000000" [(ngModel)]="p.stock" /></label>
+        }
+        <label><input type="checkbox" [(ngModel)]="p.active" /> В продаже</label>
+      </div>
+      @if (p.kind === 'rental' || p.kind === 'storage') {
+        <p>Укажите свободные единицы без уже выданных. При закрытии выдачи остаток увеличится автоматически.</p>
+      } @else if (p.kind === 'pass') {
+        <p>Цена за весь календарный месяц для одного взрослого. Даты выбирает кассир. Место и время одинаковы для всех посещений.</p>
+      }
+      <div class="work-row">
+        <button class="primary" (click)="save(p)">Сохранить позицию</button>
+        <button (click)="draft = undefined">Отменить</button>
+      </div>
+    }
+    @if (selected; as p) {
+      <h3>{{ p.name }} · {{ money(p.unit_kopecks) }}</h3>
+      @if (p.kind === 'pass') {
+        <p>Выберите первое посещение в пределах открытой продажи и остальные даты до конца того же месяца.</p>
+        <div class="work-row">
+          <label>Первое посещение<input type="date" [min]="today" [max]="lastStart" [(ngModel)]="first" (ngModelChange)="resetDates()" /></label>
+          <label>Время сеанса<select [(ngModel)]="interval" (ngModelChange)="dates = [first]">
+            @for (s of slots; track s.start) { <option [value]="s.start + '|' + s.end">{{ s.start }}–{{ s.end }}</option> }
+          </select></label>
+          <label>Место на весь месяц<select [(ngModel)]="seat">
+            <option value="">Выберите место</option>
+            @for (s of layout?.resources; track s.id) {
+              @if (!config?.online_resource_ids?.includes(s.id)) { <option [value]="s.id">{{ s.row }} {{ s.label }}</option> }
+            }
+          </select></label>
+        </div>
+        @if (!slots.length && !busy()) { <p>В этот день нет кассовых сеансов. Выберите другую дату.</p> }
+        <div class="work-row">
+          @for (d of eligible; track d) {
+            <button type="button" [attr.aria-pressed]="dates.includes(d)" [disabled]="d === first" (click)="toggle(d)">{{ long(d) }}</button>
+          }
+        </div>
+        <p>Выбрано посещений · {{ dates.length }}. При оплате проверим все даты. При конфликте вся продажа будет отменена.</p>
+        <div class="work-row">
+          <label>Имя посетителя<input maxlength="100" [(ngModel)]="visitor" /></label>
+          <label>Телефон посетителя<input type="tel" placeholder="+7" [(ngModel)]="phone" /></label>
+        </div>
+      } @else {
+        <label>Количество<input type="number" min="1" [max]="p.stock ?? 100" [(ngModel)]="quantity" /></label>
+        @if (p.stock != null) { <small>Доступно · {{ p.stock }}</small> }
+      }
+      <div class="work-row">
+        <label>Способ оплаты<select [(ngModel)]="method">
+          <option value="cash">Наличные</option><option value="card">Карта</option>
+        </select></label>
+        <button class="primary" [disabled]="!canSell || busy()" (click)="sell()">Принять оплату · {{ money(total) }}</button>
+        <button (click)="selected = undefined">Отменить выбор</button>
+      </div>
+    }
+    @if (!manage && issued.length) {
+      <h3>Открытые выдачи · {{ issued.length }}</h3>
+      @for (i of issued; track i.id) {
+        <div class="issue">
+          <span>{{ i.name }} × {{ i.quantity }} · {{ dt(i.sold_at) }}<small>Номер продажи · {{ i.id }}</small></span>
+          <button (click)="closeIssue(i)">{{ i.kind === 'storage' ? 'Освободить ячейку' : 'Принять бельё' }}</button>
+        </div>
+      }
+    }
+  </fieldset>
+</section>

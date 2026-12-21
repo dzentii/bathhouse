@@ -74,6 +74,8 @@
           @if (!readOnly) {
             <p>
               Перерыв задаётся промежутком между интервалами. Исключения заменяют расписание дня.
+              Канал продаж действует на весь интервал. Ограничения отдельных мест сохраняются.
+              Если канал места и интервала не совпадают, место недоступно.
             </p>
           }
           @if (!readOnly) {
@@ -124,6 +126,13 @@
                         <option value="female">Женское</option>
                       </select></label
                     >
+                    <label>Канал продаж
+                      <select [(ngModel)]="s.channel">
+                        <option [ngValue]="undefined">Сайт и касса</option>
+                        <option value="online">Только онлайн</option>
+                        <option value="counter">Только в кассе</option>
+                      </select>
+                    </label>
                     @if (!readOnly) {
                       <button (click)="rows.splice($index, 1); invalidate()">
                         Удалить интервал

@@ -393,6 +393,7 @@ export class HttpBookingApi extends BookingApi {
           id: `${i.starts_at}|${i.ends_at}`,
           start: ekb(i.starts_at).time,
           end: ekb(i.ends_at).time,
+          ...(i.channel ? { channel: i.channel } : {}),
           remainingGuests: i.remaining_guests,
           free: i.resources.filter((r) => r.state === 'free').length,
         })),
@@ -426,13 +427,13 @@ export class HttpBookingApi extends BookingApi {
         const seats: SessionAvailability['seats'] = {};
         for (const r of active) {
           const st = state.get(r.id);
-          if (staff && st === 'free' && cfg.online_resource_ids?.includes(r.id)) {
+          if (staff && st === 'free' && (item.channel === 'online' || cfg.online_resource_ids?.includes(r.id))) {
             seats[r.label] = 'online';
             continue;
           }
           seats[r.label] =
-            st === 'blocked' && counter.has(r.id) && now < release
-              ? 'counter'
+            st === 'blocked' && (item.counter_available_ids?.includes(r.id) ?? (counter.has(r.id) && now < release))
+              ? (staff ? 'free' : 'counter')
               : st === 'free'
                 ? 'free'
                 : st === 'blocked' || st === undefined
@@ -476,7 +477,10 @@ export class HttpBookingApi extends BookingApi {
       return this.availability(departmentId, date, duration).pipe(map((a) => ({
         ...day,
         intervals: a.items.map((i) => {
-          const room = i.resources.find((r) => r.state === 'free' && !(staff && cfg.online_resource_ids?.includes(r.id)));
+          const room = i.resources.find((r) => staff
+            ? i.channel !== 'online' && !cfg.online_resource_ids?.includes(r.id) &&
+              (r.state === 'free' || i.counter_available_ids?.includes(r.id))
+            : r.state === 'free');
           return {
             start: ekb(i.starts_at).time, end: ekb(i.ends_at).time,
             startsAt: i.starts_at, endsAt: i.ends_at,
@@ -1282,7 +1286,7 @@ export class HttpBookingApi extends BookingApi {
           name: z.name,
           seats: z.seats.map((label): AdminSeatState => {
             const st = a.seats[label];
-            return { label, state: st === 'free' ? 'free' : (st === 'blocked' || st === 'counter') ? 'blocked' : 'sold' };
+            return { label, state: st === 'free' || st === 'counter' ? 'free' : st === 'blocked' ? 'blocked' : 'sold' };
           }),
         })),
       },

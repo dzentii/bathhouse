@@ -1,5 +1,6 @@
 import { rememberDepartment } from '../admin-common';
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { switchMap } from 'rxjs';
@@ -23,9 +24,10 @@ export class AdminBlocksPage {
   readonly err = adminErrorHandler();
   readonly catalog = catalogResource();
 
-  readonly banyaId = signal(sessionStorage.getItem('sb-staff:bath') || '');
-  readonly departmentId = signal('');
-  readonly date = signal('');
+  private readonly params = inject(ActivatedRoute).snapshot.queryParamMap;
+  readonly banyaId = signal(this.params.get('bath_id') || sessionStorage.getItem('sb-staff:bath') || '');
+  readonly departmentId = signal(this.params.get('department_id') || '');
+  readonly date = signal(this.params.get('date') || '');
   readonly sessionId = signal('');
   readonly picked = signal<string[]>([]);
   readonly busy = signal(false);
@@ -56,6 +58,14 @@ export class AdminBlocksPage {
     stream: ({ params }) => this.api.adminBlocksFor(this.auth.token, params.d, params.date, params.s, params.seats),
   });
 
+  readonly canBlock = computed(() => {
+    const seats = this.seats.hasValue() ? this.seats.value().scheme.zones.flatMap(z => z.seats) : [];
+    return !this.seats.isLoading() && this.picked().length > 0 &&
+      this.picked().every(label => seats.some(s => s.label === label && s.state === 'free'));
+  });
+  readonly canRelease = computed(() => !!this.pending().length ||
+    (!this.blocks.isLoading() && this.blocks.hasValue() && this.blocks.value().length > 0));
+
   constructor() {
     rememberDepartment(this.banyaId, this.departmentId, this.departments);
     // По умолчанию — первая баня из каталога.
@@ -78,9 +88,14 @@ export class AdminBlocksPage {
     });
     effect(() => {
       this.sessionId();
+      this.departmentId();
+      this.date();
       untracked(() => {
         this.picked.set([]);
         this.confirmingBlock.set(null);
+        this.reason = '';
+        this.done.set(null);
+        this.error.set(null);
       });
     });
   }
@@ -94,7 +109,7 @@ export class AdminBlocksPage {
   }
 
   applyBlock(): void {
-    if (this.locked() || !this.session() || !this.picked().length) return;
+    if (this.locked() || !this.session() || !this.canBlock()) return;
     this.busy.set(true);
     this.error.set(null);
     this.done.set(null);
@@ -115,7 +130,7 @@ export class AdminBlocksPage {
   }
 
   releaseSelected(): void {
-    if (this.busy() || !this.session() || !this.picked().length) return;
+    if (this.busy() || !this.session() || !this.picked().length || !this.canRelease()) return;
     this.busy.set(true);
     this.error.set(null);
     this.confirmingBlock.set(null);
@@ -181,7 +196,7 @@ export class AdminBlocksPage {
   at = dateTimeEkb;
 
   aria(s: AdminSeatState): string {
-    const st = s.state === 'sold' ? `продано${s.orderId ? ', заказ ' + s.orderId : ''}` : s.state === 'blocked' ? 'заблокировано' : 'свободно';
+    const st = s.state === 'sold' ? `продано или удержано${s.orderId ? ', заказ ' + s.orderId : ''}` : s.state === 'blocked' ? 'заблокировано' : 'свободно';
     return `Место ${s.label}, ${st}`;
   }
   label(d: string): string { return `${weekdayShort(d)}, ${dayMonthShort(d)}`; }

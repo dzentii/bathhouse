@@ -17,7 +17,8 @@ const genders = { male: 'мужское', female: 'женское', mixed: 'об
 
 function intervals(value: Slot[] | undefined, fallback: string) {
   if (!value) return fallback;
-  return value.map((s) => s.start + '–' + s.end + ' · ' + genders[s.gender]).join(', ') || 'Закрыто';
+  return value.map((s) => s.start + '–' + s.end + ' · ' + genders[s.gender] +
+    (s.channel === 'online' ? ' · только онлайн' : s.channel === 'counter' ? ' · только в кассе' : '')).join(', ') || 'Закрыто';
 }
 
 export function compareSchedule(a: Schedule, b: Schedule) {

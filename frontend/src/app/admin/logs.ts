@@ -68,6 +68,12 @@ export function changes(a: unknown, b: unknown) {
 @Component({ imports: controls, templateUrl: './logs.html' })
 export class Page extends Workspace {
   tab = 'department';
+  cashierOnly = false;
+  cashierActor = '';
+  showCashier(actor = '') {
+    this.cashierActor = actor;
+    this.refresh();
+  }
   readonly peopleOpen = signal(false);
   readonly people = resource({
     params: () => this.peopleOpen() && this.workRole === 'owner' ? true : undefined,
@@ -101,6 +107,10 @@ export class Page extends Workspace {
     'order.staff_held': 'Сотрудник зарезервировал сауну до оплаты',
     'order.staff_confirmed': 'Сотрудник подтвердил бронь',
     'order.cashier_confirmed': 'Оплата на кассе',
+    'extras.product': 'Обновлён справочник товаров и услуг',
+    'extras.sale': 'Продажа товара, услуги или абонемента',
+    'extras.return': 'Закрыта выдача',
+    'order.cashier_released': 'Снят резерв на кассе',
     'order.cashier_held': 'Создан резерв на кассе',
     'order.test_refund': 'Тестовый возврат',
     'order.confirmed': 'Заказ подтверждён',
@@ -130,6 +140,8 @@ export class Page extends Workspace {
   mode(tab: string) {
     if (this.busy() || this.tab === tab) return;
     this.actor = this.employee = this.action = this.from = this.to = '';
+    this.cashierOnly = false;
+    this.cashierActor = '';
     this.tab = tab;
     if (!this.bath && tab === 'department')
       this.run(async () => {
@@ -169,6 +181,7 @@ export class Page extends Workspace {
       const data = await this.api.get<History>(secure ? 'security-events' : this.base + '/history', {
         limit: 50,
         ...this.next,
+        ...(!secure && this.cashierOnly ? { scope: 'cashier', actor_id: this.cashierActor || undefined } : {}),
         ...(secure ? { actor_id: this.actor, employee_id: this.employee, action: this.action } : {}),
       });
       this.entries.push(...data.items);

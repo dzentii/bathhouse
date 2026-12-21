@@ -539,6 +539,9 @@ func staffBookingQuote(ctx context.Context, tx pgx.Tx, d Department, sel Selecti
 	if err = requireSales(d, now); err != nil {
 		return Quote{}, err
 	}
+	if d.channelAt(sel.StartsAt) == "online" {
+		return Quote{}, platform.Conflict("online_only", "Этот интервал доступен только на сайте")
+	}
 	if hasOnlineSeat(d, sel.ResourceIDs) {
 		return Quote{}, platform.Conflict("online_only", "Выбранное место доступно только на сайте. Выберите другое место")
 	}

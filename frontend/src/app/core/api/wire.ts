@@ -79,7 +79,7 @@ export interface WConfig extends AgeConfig, Pick<import('./contract').BookingCon
   sales_pause_reason: string;
 }
 
-export interface WAvailabilityItem { remaining_guests?: number; starts_at: string; ends_at: string; gender: string; resources: WResource[] }
+export interface WAvailabilityItem { channel?: 'online' | 'counter'; counter_available_ids?: string[]; remaining_guests?: number; starts_at: string; ends_at: string; gender: string; resources: WResource[] }
 export interface WAvailability { department_id: string; date: string; server_time: string; items: WAvailabilityItem[] }
 
 export type WCalendarStatus = 'available' | 'sold_out' | 'closed' | 'out_of_sale' | 'unavailable';

@@ -1,3 +1,4 @@
+import { Extras } from './extras';
 import { Component, viewChild } from '@angular/core';
 import { ArchiveReview } from './baths/archive';
 import { StaffError } from '../core/api/staff';
@@ -20,8 +21,9 @@ import { agePolicy, validAges, validSchedule } from '../core/family';
 import { todayEkb, addDays, toMinutes } from '../core/format';
 import { AgeFields, PriceImpact } from './age-settings';
 import { Ready } from './readiness';
-@Component({ imports: [...controls, Ready, AgeFields, PriceImpact, ArchiveReview], templateUrl: './departments.html' })
+@Component({ imports: [...controls, Extras, Ready, AgeFields, PriceImpact, ArchiveReview], templateUrl: './departments.html' })
 export class Page extends Workspace {
+  goodsOpen = false;
   private readonly archive = viewChild.required(ArchiveReview);
   private syncTimer?: ReturnType<typeof setTimeout>;
   retryRecord = false;

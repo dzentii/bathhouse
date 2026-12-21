@@ -12,10 +12,11 @@ export function shiftMoney(kopecks: number | null | undefined) {
 const breakdown = [
   { label: 'Билеты и доплаты за перенос', kind: 'ticket', cash: 'cash_ticket_kopecks', card: 'card_ticket_kopecks' },
   { label: 'Доплаты за время', kind: 'overtime', cash: 'cash_overtime_kopecks', card: 'card_overtime_kopecks' },
+  { label: 'Товары, услуги и абонементы', kind: 'extra', cash: 'cash_extra_kopecks', card: 'card_extra_kopecks' },
   { label: 'Возвраты', kind: 'refund', cash: 'cash_refund_kopecks', card: 'card_refund_kopecks' },
 ] as const;
 export function hasBreakdown(s: Shift) {
-  return breakdown.every((r) => s[r.cash] != null && s[r.card] != null);
+  return breakdown.every((r) => r.kind === 'extra' || s[r.cash] != null && s[r.card] != null);
 }
 export function ownShift(rows: Shift[], id: string, bath: number) {
   return rows.find((s) => !s.closed_at && s.actor_id === id && s.bath_id === bath);
@@ -29,17 +30,19 @@ export function verifySales(rows: ShiftSale[], s: Shift) {
   if (rows.length !== s.count) return false;
   // The journal signs refunds, while shift subtotals use their positive magnitudes.
   const amounts = {
-    cash: { ticket: 0, overtime: 0, refund: 0 },
-    card: { ticket: 0, overtime: 0, refund: 0 },
+    cash: { ticket: 0, overtime: 0, refund: 0, extra: 0 },
+    card: { ticket: 0, overtime: 0, refund: 0, extra: 0 },
   };
   for (const r of rows) {
-    const kind = r.kind === 'move_refund' ? 'refund' : r.kind === 'move_charge' ? 'ticket' : r.kind ?? 'ticket';
+    const kind = r.kind === 'move_refund' || r.kind === 'refund' ? 'refund'
+      : r.kind === 'overtime' ? 'overtime'
+      : !r.kind || r.kind === 'ticket' || r.kind === 'move_charge' ? 'ticket' : 'extra';
     amounts[r.test_tender][kind] += kind === 'refund' ? Math.abs(r.amount_kopecks) : r.amount_kopecks;
   }
   return (['cash', 'card'] as const).every((tender) => {
     const a = amounts[tender];
     return (
-      a.ticket + a.overtime - a.refund === s[tender === 'cash' ? 'cash_kopecks' : 'card_kopecks'] &&
+      a.ticket + a.overtime + a.extra - a.refund === s[tender === 'cash' ? 'cash_kopecks' : 'card_kopecks'] &&
       breakdown.every((r) => s[r[tender]] == null || s[r[tender]] === a[r.kind])
     );
   });

@@ -28,8 +28,16 @@
       [p]="this"
       [all]="tab === 'audit'"
       [departments]="tab === 'department'"
-      (changed)="refresh()"
+      (changed)="showCashier()"
     />
+  }
+  @if (tab === 'department' && dep) {
+    <div class="work-row">
+      <label><input type="checkbox" [disabled]="busy()" [(ngModel)]="cashierOnly" (ngModelChange)="showCashier()" /> Только кассовые резервы, снятия и оплаты</label>
+      @if (cashierOnly && cashierActor) {
+        <button [disabled]="busy()" (click)="showCashier()">Показать всех кассиров</button>
+      }
+    </div>
   }
   @if (tab !== 'department') {
     <details (toggle)="peopleOpen.set($any($event.target).open)">
@@ -99,6 +107,9 @@
         <strong>{{ actions[e.action] || e.action }}</strong>
         <span>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }}</span>
       </summary>
+      @if (cashierOnly && e.actor_id && !cashierActor) {
+        <button [disabled]="busy()" (click)="showCashier(e.actor_id)">Все операции этого кассира</button>
+      }
       <p>Код действия · {{ e.action }}</p>
       <p>{{ tab === 'security' ? 'Сотрудник' : 'Объект' }} · {{ e.entity_id }}</p>
       @for (s of diff(e.before, e.after); track $index) {

@@ -20,6 +20,125 @@ tags:
 - name: Билет
 - name: Администрирование
 paths:
+  /api/v1/admin/departments/{departmentID}/extras:
+    get:
+      x-staff-roles: [owner, admin, manager, cashier]
+      summary: Справочник услуг и товаров
+      operationId: get_ExtraCatalog
+      tags: [Администрирование]
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExtraCatalog'}
+        default:
+          description: Ошибка операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+    put:
+      x-staff-roles: [owner, admin, manager]
+      summary: Добавить или изменить позицию
+      operationId: put_ExtraProduct
+      tags: [Администрирование]
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExtraProduct'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExtraProduct'}
+        default:
+          description: Ошибка операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/extras/issued:
+    get:
+      x-staff-roles: [owner, admin, manager, cashier]
+      summary: Незакрытые выдачи
+      operationId: get_ExtraIssues
+      tags: [Администрирование]
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+      - {name: offset, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExtraIssues'}
+        default:
+          description: Ошибка операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/extras/sales:
+    post:
+      x-staff-roles: [owner, admin, cashier]
+      summary: Продажа товара, услуги или абонемента
+      operationId: post_ExtraReceipt
+      tags: [Администрирование]
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExtraRequest'}
+      responses:
+        '201':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExtraReceipt'}
+        default:
+          description: Ошибка операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+  /api/v1/admin/departments/{departmentID}/extras/return:
+    post:
+      x-staff-roles: [owner, admin, cashier]
+      summary: Закрыть выдачу без возврата оплаты
+      operationId: post_ExtraReturn
+      tags: [Администрирование]
+      security: [{adminBearer: []}, {adminCookie: []}]
+      parameters:
+      - {name: departmentID, in: path, required: true, schema: {type: string}}
+      - {name: X-Idempotency-Key, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ExtraReturn'}
+      responses:
+        '200':
+          description: Успешная операция
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ExtraReturn'}
+        default:
+          description: Ошибка операции
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
   /api/v1/visitor/codes:
     post:
       summary: Запросить код подтверждения
@@ -834,6 +953,10 @@ paths:
       security:
       - visitorBearer: []
       parameters:
+      - in: query
+        name: passes
+        description: Только абонементы. При true limit и offset считаются в абонементах. Даты каждого абонемента идут подряд по возрастанию. Другие фильтры недоступны.
+        schema: {type: boolean, enum: [true]}
       - in: query
         name: limit
         schema:
@@ -7280,6 +7403,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
       parameters:
+      - {name: scope, in: query, schema: {type: string, enum: [cashier]}}
+      - {name: actor_id, in: query, schema: {type: string, maxLength: 80}}
       - name: departmentID
         in: path
         required: true
@@ -10432,6 +10557,11 @@ components:
             - seat_index
             - actions
             properties:
+              pass_name: {type: string}
+              pass_price_kopecks: {type: integer}
+              pass_seat: {type: string}
+              pass_state: {type: string, enum: [upcoming, inside, visited, past, cancelled, returned, unavailable]}
+              pass_id: {type: string, format: uuid, description: Общий номер продажи абонемента.}
               order_id:
                 type: string
                 format: uuid
@@ -10677,6 +10807,7 @@ components:
     Slot:
       type: object
       properties:
+        channel: {type: string, enum: [online, counter], description: Если отсутствует, действуют оба канала с учётом ограничений мест.}
         start:
           type: string
           pattern: ^[0-2][0-9]:[0-5][0-9]$
@@ -11814,6 +11945,8 @@ components:
         open_since_previous_day: {type: boolean}
         cash_ticket_kopecks: {type: integer, minimum: 0}
         card_ticket_kopecks: {type: integer, minimum: 0}
+        cash_extra_kopecks: {type: integer, minimum: 0}
+        card_extra_kopecks: {type: integer, minimum: 0}
         cash_overtime_kopecks: {type: integer, minimum: 0}
         card_overtime_kopecks: {type: integer, minimum: 0}
         cash_refund_kopecks: {type: integer, minimum: 0}
@@ -11825,6 +11958,79 @@ components:
         test_mode:
           type: boolean
           const: true
+    ExtraProduct:
+      type: object
+      required: [kind, name, unit_kopecks, version, active]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [drink, hygiene, rental, storage, service, pass]}
+        name: {type: string, maxLength: 80}
+        unit_kopecks: {type: integer, minimum: 1, maximum: 100000000}
+        version: {type: integer, minimum: 0}
+        active: {type: boolean}
+        stock: {type: integer, minimum: 0}
+    ExtraCatalog:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ExtraProduct'}}
+    ExtraIssues:
+      type: object
+      required: [items, limit, offset]
+      properties:
+        limit: {type: integer}
+        offset: {type: integer}
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, name, kind, sold_at, quantity]
+            properties:
+              id: {type: string}
+              name: {type: string}
+              kind: {type: string, enum: [storage, rental]}
+              sold_at: {type: string, format: date-time}
+              quantity: {type: integer}
+    ExtraRequest:
+      type: object
+      required: [product_id, version, quantity, shift_id, test_tender, expected_amount_kopecks]
+      properties:
+        product_id: {type: string, format: uuid}
+        version: {type: integer, minimum: 1}
+        quantity: {type: integer, minimum: 1, maximum: 100}
+        shift_id: {type: string, format: uuid}
+        test_tender: {type: string, enum: [cash, card]}
+        expected_amount_kopecks: {type: integer, minimum: 1}
+        pass:
+          type: object
+          required: [dates, start, end, buyer, resource_id]
+          properties:
+            dates: {type: array, uniqueItems: true, minItems: 1, maxItems: 31, items: {type: string, format: date}}
+            start: {type: string}
+            end: {type: string}
+            resource_id: {type: string}
+            buyer: {$ref: '#/components/schemas/Buyer'}
+    ExtraReturn:
+      type: object
+      required: [sale_id]
+      properties:
+        sale_id: {type: string, format: uuid}
+    ExtraReceipt:
+      type: object
+      required: [id, amount_kopecks, visits]
+      properties:
+        id: {type: string, format: uuid}
+        amount_kopecks: {type: integer}
+        visits:
+          type: array
+          items:
+            type: object
+            required: [order_id, starts_at, amount_kopecks, ticket_token]
+            properties:
+              order_id: {type: string, format: uuid}
+              starts_at: {type: string, format: date-time}
+              amount_kopecks: {type: integer}
+              ticket_token: {type: string}
     ShiftSale:
       type: object
       additionalProperties: false
@@ -11835,7 +12041,8 @@ components:
       - test_tender
       - amount_kopecks
       properties:
-        kind: {type: string, enum: [ticket, overtime, refund, move_charge, move_refund]}
+        item: {type: string}
+        kind: {type: string, enum: [ticket, overtime, refund, move_charge, move_refund, drink, hygiene, rental, storage, service, pass]}
         seat_index: {type: integer, minimum: 0, maximum: 100}
         order_id:
           type: string
@@ -13015,6 +13222,8 @@ components:
           items:
             type: object
             properties:
+              channel: {type: string, enum: [online, counter]}
+              counter_available_ids: {type: array, items: {type: string}, description: Свободные места для кассы без онлайн-продажи.}
               remaining_guests:
                 type: integer
                 minimum: 0

@@ -42,6 +42,23 @@ func slotsFor(s Schedule, t time.Time) []Slot {
 	}
 	return s.Week[strconv.Itoa(int(t.In(Location).Weekday()))]
 }
+
+// Valid slots never overlap. For saunas the interval can contain multiple start times.
+func (d Department) channelAt(start time.Time) string {
+	local := start.In(Location)
+	at := local.Hour()*60 + local.Minute()
+	for _, slot := range slotsFor(d.Schedule, local) {
+		if slot.Channel == "" {
+			continue
+		}
+		a, _ := minute(slot.Start)
+		z, _ := minute(slot.End)
+		if a <= at && at < z {
+			return slot.Channel
+		}
+	}
+	return ""
+}
 func dayType(s Schedule, t time.Time) string {
 	if k := s.Calendar[t.In(Location).Format("2006-01-02")]; k != "" {
 		return k
@@ -71,6 +88,9 @@ func ValidateSchedule(s Schedule) error {
 			end, e := minute(a.End)
 			if e != nil || end <= start || start < previous {
 				return platform.Bad("Интервалы расписания пересекаются или некорректны")
+			}
+			if a.Channel != "" && a.Channel != "counter" && a.Channel != "online" {
+				return platform.Bad("Выберите канал продаж для интервала")
 			}
 			if a.Gender != "male" && a.Gender != "female" && a.Gender != "mixed" {
 				return platform.Bad("Неизвестное назначение дня")

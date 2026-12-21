@@ -56,6 +56,7 @@ export interface SeatPlan { layout?: Layout; width: number; height: number; seat
 export interface SeatScheme { version: string; zones: SeatZone[]; plan?: SeatPlan }
 
 export interface SessionSlot {
+  channel?: 'online' | 'counter';
   remainingGuests?: number;
   id: string;
   start: string;

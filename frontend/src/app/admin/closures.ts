@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 import { Workspace, controls, iso, local } from './workspace';
-import { Layout, Block, BlockPreview, BookingConfig } from '../core/api/contract';
+import { addDays } from '../core/format';
+import { Layout, Block, BlockPreview, BookingConfig, OccupancyItem } from '../core/api/contract';
 import { SeatMap } from '../shared/seat-map';
 const path = 'resource-blocks';
 export function intersection(b: Block, ids: string[], start: string, end: string) {
@@ -21,6 +22,21 @@ export class Page extends Workspace {
   ids: string[] = [];
   rows: string[] = [];
   reason = '';
+  occupancy?: Record<string, string>;
+  get freeIds() {
+    return this.plan?.resources.filter(r => this.occupancy?.[r.label] === 'free').map(r => r.id) ?? [];
+  }
+  get hasBlocked() {
+    return this.labels(this.ids).some(label => this.occupancy?.[label] === 'blocked');
+  }
+  get protectedSelection() {
+    return this.labels(this.ids).some(label => ['booked','held'].includes(this.occupancy?.[label] ?? ''));
+  }
+  periodChanged() {
+    this.occupancy = undefined;
+    this.blocks = [];
+    this.invalidate();
+  }
   check?: BlockPreview;
   blocks: Block[] = [];
   off = 0;
@@ -56,6 +72,7 @@ export class Page extends Workspace {
   }
   async read() {
     this.plan = undefined;
+    this.occupancy = undefined;
     this.invalidate();
     this.intervals = [];
     this.ids = [];
@@ -86,7 +103,8 @@ export class Page extends Workspace {
   selectTime(t: { start: string; end: string }) {
     const day = this.from.slice(0, 11);
     this.from = day + t.start;
-    this.until = day + t.end;
+    this.until = t.end === '24:00' ? addDays(day.slice(0, 10), 1) + 'T00:00' : day + t.end;
+    this.occupancy = undefined;
     this.invalidate();
     this.list(0);
   }
@@ -104,7 +122,8 @@ export class Page extends Workspace {
     return ids.map((id) => this.plan?.resources.find((r) => r.id === id)?.label || id);
   }
   pick(row: string) {
-    this.ids = this.plan!.resources.filter((r) => !row || r.row === row).map((r) => r.id);
+    this.ids = this.plan!.resources.filter(r => (!row || r.row === row) &&
+      !['booked','held'].includes(this.occupancy?.[r.label] ?? '')).map(r => r.id);
     this.invalidate();
   }
   toggle(label: string) {
@@ -113,7 +132,9 @@ export class Page extends Workspace {
     this.invalidate();
   }
   async fetch() {
-    this.blocks = (
+    const from = iso(this.from), until = iso(this.until);
+    if (!(this.days > 0 && this.days <= 366)) return;
+    const blocks = (
       await this.api.get<{ items: Block[] }>(path, {
         department_id: this.dep,
         resource_id: this.resource,
@@ -124,9 +145,23 @@ export class Page extends Workspace {
         offset: this.off,
       })
     ).items;
+    if (from !== iso(this.from) || until !== iso(this.until)) return;
+    this.blocks = blocks;
+    this.occupancy = undefined;
+    if (this.days > 31 || !this.plan) return;
+    const items = await this.api.all<OccupancyItem>(this.base + '/occupancy', { from, until });
+    if (from !== iso(this.from) || until !== iso(this.until)) return;
+    const states = new Map<string, string>();
+    for (const i of items) {
+      if (i.state === 'booked' || !states.has(i.resource_id) || states.get(i.resource_id) === 'blocked')
+        states.set(i.resource_id, i.state);
+    }
+    this.occupancy = Object.fromEntries(this.plan.resources.map(r => [r.label, states.get(r.id) ?? 'free']));
+    this.ids = this.ids.filter(id => !['booked','held'].includes(states.get(id) ?? ''));
   }
   list(n: number) {
     this.off = n;
+    this.invalidate();
     this.run(() => this.fetch());
   }
   async inspect(offset = 0) {
@@ -141,7 +176,7 @@ export class Page extends Workspace {
     this.run(() => this.inspect(n));
   }
   block() {
-    if (!this.check?.can_block || !this.valid) return;
+    if (!this.check?.can_block || !this.valid || this.protectedSelection || !this.reason.trim()) return;
     const body = {
       ...this.window,
       scheme_version: this.check.scheme_version,

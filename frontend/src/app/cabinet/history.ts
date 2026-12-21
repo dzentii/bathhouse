@@ -1,6 +1,6 @@
 import { KeyValuePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, DestroyRef, inject, signal, viewChild } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { CabinetPage, Department, Order } from '../core/api/contract';
@@ -17,6 +17,7 @@ const tabs = {
   orders: 'Заказы',
   visits: 'Посещения',
   tickets: 'Билеты',
+  passes: 'Абонементы',
   payments: 'Платежи',
   refunds: 'Возвраты',
 };
@@ -57,6 +58,7 @@ export class HistoryPage {
   readonly hints = {
     orders:
       'Здесь появятся заказы, оформленные после входа. Покупку без входа можно добавить по номеру заказа.',
+    passes: 'Добавьте кассовый заказ по номеру и коду. Все даты абонемента появятся вместе.',
     tickets: 'После оплаты здесь появится билет. На входе покажите QR-код или назовите код билета.',
     visits: 'После проверки билета здесь появятся время входа и выхода.',
     payments: 'Здесь будут суммы оплат и доплат за посещения.',
@@ -132,13 +134,33 @@ export class HistoryPage {
     repeat_quote: 'Повторить посещение',
   };
   readonly uuid = uuid;
-  tab: Tab = this.route.snapshot.queryParams['tab'] === 'tickets' ? 'tickets' : 'orders';
+  tab: Tab = this.route.snapshot.queryParams['tab'] === 'passes' ? 'passes'
+    : this.route.snapshot.queryParams['tab'] === 'tickets' ? 'tickets' : 'orders';
   orderId = this.route.snapshot.queryParamMap.get('order_id') || '';
   department = '';
   manualRoom = false;
   status = '';
   offset = 0;
-  limit = 25;
+  get limit() { return this.tab === 'passes' ? 5 : 25; }
+  readonly passLabels = {
+    upcoming: 'Предстоит', inside: 'В бане', visited: 'Посещение завершено',
+    returned: 'Возврат оформлен', cancelled: 'Отменено', past: 'Сеанс прошёл',
+    unavailable: 'Билет недоступен',
+  };
+  readonly passes = computed(() => {
+    const groups = new Map<string, Row[]>();
+    for (const row of this.page()?.items ?? []) {
+      if (!row.pass_id) continue;
+      const group = groups.get(row.pass_id) ?? [];
+      group.push(row);
+      groups.set(row.pass_id, group);
+    }
+    return [...groups.values()].map(rows => ({
+      first: rows[0], rows,
+      next: rows.find(row => row.pass_state === 'inside' || row.pass_state === 'upcoming'),
+      remaining: rows.filter(row => row.pass_state === 'upcoming').length,
+    }));
+  });
   readonly page = signal<CabinetPage | null>(null);
   readonly loading = signal(false);
   readonly error = signal('');
@@ -175,6 +197,10 @@ export class HistoryPage {
     this.filter();
     this.offset = offset;
     this.tab = tab;
+    if (tab === 'passes') {
+      this.orderId = this.department = this.status = '';
+      this.manualRoom = false;
+    }
     if (this.orderId.trim() && !uuid.test(this.orderId.trim())) {
       this.error.set('Проверьте номер заказа.');
       return;
@@ -186,7 +212,9 @@ export class HistoryPage {
     if (this.status) params.set('status', this.status);
     this.loading.set(true);
     try {
-      const data = await this.api.request<CabinetPage>('cabinet/' + tab + '?' + params);
+      if (tab === 'passes') params.set('passes', 'true');
+      const path = tab === 'passes' ? 'orders' : tab;
+      const data = await this.api.request<CabinetPage>('cabinet/' + path + '?' + params);
       if (seq === this.sequence) {
         this.page.set(data);
         for (const row of data.items) void this.room(row.department_id);
@@ -207,7 +235,10 @@ export class HistoryPage {
     this.department = this.status = '';
     this.orderId = id;
     await this.load(0, 'orders');
-    if (!this.error()) this.notice.set('Заказ добавлен в кабинет.');
+    if (this.page()?.items[0]?.pass_id) {
+      await this.load(0, 'passes');
+      if (!this.error()) this.notice.set('Абонемент добавлен. Выберите дату, чтобы открыть билет.');
+    } else if (!this.error()) this.notice.set('Заказ добавлен в кабинет.');
   }
   async act(row: Row, action: Action, save = false) {
     const ticketShortcut = action === 'ticket' && row.actions.includes('share_pass');

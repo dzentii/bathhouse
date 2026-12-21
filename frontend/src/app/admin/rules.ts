@@ -101,7 +101,8 @@ export class Page extends Workspace {
     return this.cfg!.schedule.calendar[this.focusDate] ?? (weekday % 6 === 0 ? 'weekend' : 'weekday');
   }
   get focusSlots() {
-    return daySlots(this.cfg!.schedule, this.focusDate).map(s => s.start + '–' + s.end).join(', ') || 'Закрыто';
+    return daySlots(this.cfg!.schedule, this.focusDate).map(s => s.start + '–' + s.end +
+      (s.channel === 'online' ? ' (только онлайн)' : s.channel === 'counter' ? ' (только в кассе)' : '')).join(', ') || 'Закрыто';
   }
   scheduleDate(value: string) {
     return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value.split('-').reverse().join('.') : value;
@@ -171,7 +172,8 @@ export class Page extends Workspace {
     return {
       label: day.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }),
       tariff: this.labels[type],
-      hours: daySlots(schedule, this.date).map(s => s.start + '–' + s.end).join(', ') || 'Закрыто',
+      hours: daySlots(schedule, this.date).map(s => s.start + '–' + s.end +
+      (s.channel === 'online' ? ' (только онлайн)' : s.channel === 'counter' ? ' (только в кассе)' : '')).join(', ') || 'Закрыто',
     };
   }
   closeDay() {

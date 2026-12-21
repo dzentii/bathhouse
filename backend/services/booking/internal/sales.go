@@ -85,6 +85,9 @@ func webOrderQuote(ctx context.Context, db queryer, d Department, sel Selection,
 	if err := requireSales(d, now); err != nil {
 		return Quote{}, err
 	}
+	if d.channelAt(sel.StartsAt) == "counter" {
+		return Quote{}, platform.Conflict("counter_reserved", "Этот интервал продаётся только через кассу")
+	}
 	reserved := d.counterReserve(sel.StartsAt, now)
 	for _, id := range sel.ResourceIDs {
 		if reserved[id] {

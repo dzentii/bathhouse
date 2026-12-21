@@ -3,6 +3,7 @@ package booking
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -12,11 +13,13 @@ import (
 )
 
 type AvailabilityItem struct {
-	Remaining *int       `json:"remaining_guests,omitempty"`
-	StartsAt  time.Time  `json:"starts_at"`
-	EndsAt    time.Time  `json:"ends_at"`
-	Gender    string     `json:"gender"`
-	Resources []Resource `json:"resources"`
+	Channel          string     `json:"channel,omitempty"`
+	CounterAvailable []string   `json:"counter_available_ids"`
+	Remaining        *int       `json:"remaining_guests,omitempty"`
+	StartsAt         time.Time  `json:"starts_at"`
+	EndsAt           time.Time  `json:"ends_at"`
+	Gender           string     `json:"gender"`
+	Resources        []Resource `json:"resources"`
 }
 
 func durationQuery(r *http.Request, d Department) (int, error) {
@@ -52,12 +55,22 @@ func (s *Service) availabilityItems(ctx context.Context, d Department, date time
 		}
 		states := snap.states(sel.StartsAt, spanEnd(d, sel))
 		reserved := d.counterReserve(sel.StartsAt, now)
+		channel := d.channelAt(sel.StartsAt)
+		counter := []string{}
 		for i, r := range states {
-			if r.State == "free" && ((remaining != nil && *remaining == 0) || reserved[r.ID] || d.pendingSeat(r.ID, spanEnd(d, sel))) {
+			if r.State != "free" {
+				continue
+			}
+			if (remaining != nil && *remaining == 0) || d.pendingSeat(r.ID, spanEnd(d, sel)) {
 				states[i].State = "blocked"
+			} else if channel == "counter" || reserved[r.ID] {
+				states[i].State = "blocked"
+				if channel != "online" && !slices.Contains(d.OnlineIDs, r.ID) {
+					counter = append(counter, r.ID)
+				}
 			}
 		}
-		items = append(items, AvailabilityItem{Remaining: remaining, StartsAt: sel.StartsAt, EndsAt: sel.EndsAt, Gender: gender, Resources: states})
+		items = append(items, AvailabilityItem{Channel: channel, CounterAvailable: counter, Remaining: remaining, StartsAt: sel.StartsAt, EndsAt: sel.EndsAt, Gender: gender, Resources: states})
 	})
 	if limited {
 		return nil, platform.Err(503, "availability_limit", "Увеличьте длительность интервала для подробной доступности")
@@ -133,6 +146,9 @@ func (s *Service) calendar(w http.ResponseWriter, r *http.Request) {
 				err = visitCandidates(r.Context(), d, date, duration, now, snap.resources[0].ID, func(sel Selection, gender string) {
 					candidates++
 					genders[gender] = true
+					if d.channelAt(sel.StartsAt) == "counter" {
+						return
+					}
 					if d.Mode == "session" && snap.occupied[sel.StartsAt.Unix()] >= d.MaxGuests {
 						return
 					}

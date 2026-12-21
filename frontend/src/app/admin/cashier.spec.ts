@@ -142,7 +142,8 @@ describe('Cashier screen', () => {
     const page = fixture.componentInstance;
     const root: HTMLElement = fixture.nativeElement;
     const buttons = root.querySelectorAll<HTMLButtonElement>('.tasks button');
-    expect(buttons.length).toBe(3);
+    expect(buttons.length).toBe(4);
+    expect(buttons[3].textContent).toContain('Товары и услуги');
     expect(root.querySelector('.tasks a')?.getAttribute('href')).toContain('overtime=1');
     expect(root.querySelector('ticket-check')).toBeNull();
     page.name = 'Ирина';
@@ -254,6 +255,23 @@ describe('Cashier screen', () => {
     expect(c.resources).toEqual([]);
     expect(c.name).toBe('Ирина');
     expect(c.note()).toContain('Доступность');
+  });
+  it('uses the channel and only the counter seats confirmed by the server', async () => {
+    const c = (await screen()).componentInstance;
+    c.dep = 'hall';
+    c.day = '2099-12-19';
+    c.config = {} as NonNullable<Page['config']>;
+    const request = c.times();
+    http.expectOne(r => r.url.startsWith('/api/v1/departments/hall/availability?')).flush({
+      server_time: '2099-12-18T10:00:00Z',
+      items: [
+        { channel: 'counter', counter_available_ids: ['a'], resources: ['a', 'b'].map(id => ({ id, state: 'blocked' })) },
+        { channel: 'online', resources: [{ id: 'a', state: 'free' }] },
+      ],
+    });
+    http.expectOne(r => r.url.startsWith(base + 'departments/hall/occupancy?')).flush({ items: [], limit: 100 });
+    await request;
+    expect(c.slots.map(i => i.resources.map(r => r.state))).toEqual([['free', 'blocked'], ['blocked']]);
   });
   it('never unlocks a counter seat under an overlapping closure or when closures cannot be checked', async () => {
     const c = (await screen()).componentInstance;

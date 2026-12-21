@@ -172,7 +172,7 @@ func inspectBathEntry(ctx context.Context, tx pgx.Tx, bath int, active bool, ite
 		return row, err
 	}
 	check, err := inspectReadiness(ctx, d, snap.resources, func(sel Selection) {
-		if row.Available || len(row.Issues) > 0 || d.Mode == "session" && snap.occupied[sel.StartsAt.Unix()] >= d.MaxGuests {
+		if d.channelAt(sel.StartsAt) == "counter" || row.Available || len(row.Issues) > 0 || d.Mode == "session" && snap.occupied[sel.StartsAt.Unix()] >= d.MaxGuests {
 			return
 		}
 		reserved := d.counterReserve(sel.StartsAt, now)

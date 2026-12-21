@@ -170,6 +170,12 @@ func (s *Service) cashCode(w http.ResponseWriter, r *http.Request) {
 	if op.Replay(w, r) {
 		return
 	}
+	// One valid claim per pass, even when a replacement is issued for a different date.
+	if _, e = tx.Exec(ctx, `DELETE FROM visitor_claims c USING orders o WHERE c.order_id=o.id
+ AND o.pass_id=(SELECT pass_id FROM orders WHERE id=$1)`, o.ID); e != nil {
+		platform.Fail(w, e)
+		return
+	}
 	code := platform.RandomToken()[:24]
 	var until time.Time
 	e = tx.QueryRow(ctx, `INSERT INTO visitor_claims(order_id,digest,issued_by,expires_at) VALUES($1,$2,$3,least(clock_timestamp()+interval '10 minutes',$4::timestamptz))
@@ -233,6 +239,11 @@ func (s *Service) attach(w http.ResponseWriter, r *http.Request) {
 		}
 		v = verified
 	}
+	// Serialize pass claims with code issuance before taking individual order locks.
+	if _, e = tx.Exec(ctx, `SELECT id FROM departments WHERE id=(SELECT department_id FROM orders WHERE id=$1 AND pass_id IS NOT NULL) FOR UPDATE`, id); e != nil {
+		platform.Fail(w, e)
+		return
+	}
 	o, e := getOrder(ctx, tx, id, true)
 	if e != nil {
 		platform.Fail(w, e)
@@ -271,7 +282,16 @@ func (s *Service) attach(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, missingOrder)
 		return
 	}
-	_, e = tx.Exec(ctx, "INSERT INTO order_history(order_id,action) VALUES($1,'order.visitor_attached')", id)
+	// Pass membership is immutable. A matching phone alone never grants access
+	// to any other sale. Expired and purged visits are not reactivated.
+	_, e = tx.Exec(ctx, `WITH siblings AS (
+ UPDATE orders SET visitor_id=$2
+ WHERE pass_id=(SELECT pass_id FROM orders WHERE id=$1) AND id<>$1 AND visitor_id IS NULL
+ AND booking_source='cashier' AND contacts_purged_at IS NULL AND access_expires_at>clock_timestamp()
+ AND coalesce(original_phone,buyer->>'phone','')=$3
+ RETURNING id)
+ INSERT INTO order_history(order_id,action) SELECT id,'order.visitor_attached' FROM siblings
+ UNION ALL SELECT $1::uuid,'order.visitor_attached'`, id, v.ID, v.Contact)
 	if e != nil {
 		platform.Fail(w, e)
 		return
@@ -372,6 +392,14 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.TrimPrefix(r.URL.Path, "/api/v1/cabinet/")
+	if kind == "orders" && q.Has("passes") {
+		if q.Get("passes") != "true" || q.Has("order_id") || q.Has("department_id") || q.Has("status") {
+			platform.Fail(w, platform.Bad("Для абонементов доступны только параметры страницы"))
+			return
+		}
+		s.passSchedule(w, r, limit, offset)
+		return
+	}
 	args := []any{visitorFrom(r.Context()).ID, q.Get("status"), q.Get("department_id"), limit + 1, offset}
 	// Keep the UUID column indexable even after PostgreSQL switches to a generic plan.
 	orderFilter := ""
@@ -385,7 +413,7 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		args = append(args, id)
 	}
 	rows, e := s.DB.Query(r.Context(), `SELECT o.id::text,o.status,o.department_id,o.starts_at,o.ends_at,o.booking_source,o.version,
- x.at,x.kind,x.amount,x.seat,x.exited,x.withheld,o.ticket_generation,
+ x.at,x.kind,x.amount,x.seat,x.exited,x.withheld,o.ticket_generation,o.pass_id::text,
  coalesce(jsonb_array_length(o.selection->'resource_ids'),0)>0,
  o.access_expires_at>now() AND o.booking_source='web',
  o.ticket_expires_at>now() AND o.ticket_hash IS NOT NULL AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND `+settledForEntry+`,
@@ -415,14 +443,18 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		var version, amount, due, withheld int64
 		var moveDue *int64
 		var seat, generation int
+		var passID *string
 		var web, cancel, future, unused, repeat bool
 		var ticket, pay *bool
-		e = rows.Scan(&id, &status, &dep, &start, &end, &source, &version, &at, &event, &amount, &seat, &exited, &withheld, &generation, &repeat, &web, &ticket, &unused, &pay, &cancel, &due, &future, &moveDue)
+		e = rows.Scan(&id, &status, &dep, &start, &end, &source, &version, &at, &event, &amount, &seat, &exited, &withheld, &generation, &passID, &repeat, &web, &ticket, &unused, &pay, &cancel, &due, &future, &moveDue)
 		if e != nil {
 			platform.Fail(w, e)
 			return
 		}
 		item := map[string]any{"order_id": id, "status": status, "department_id": dep, "starts_at": start, "ends_at": end, "booking_source": source, "version": version, "at": at, "kind": event, "amount_kopecks": amount, "seat_index": seat}
+		if passID != nil {
+			item["pass_id"] = *passID
+		}
 		if event == "refund" {
 			item["withheld_kopecks"] = withheld
 		}
@@ -468,6 +500,62 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 	}
 	if e = rows.Err(); e != nil {
 		platform.Fail(w, e)
+		return
+	}
+	platform.JSON(w, 200, map[string]any{"items": items, "has_more": more})
+}
+
+// Page by purchase, never by visit. Check ownership on both sides of the
+// join because some tickets of the same sale may no longer be linked.
+func (s *Service) passSchedule(w http.ResponseWriter, r *http.Request, limit, offset int) {
+	rows, err := s.DB.Query(r.Context(), `WITH owned AS (
+ SELECT pass_id, max(created_at) AS purchased FROM orders
+ WHERE visitor_id=$1 AND pass_id IS NOT NULL GROUP BY pass_id
+ ORDER BY purchased DESC,pass_id LIMIT $2 OFFSET $3
+)
+SELECT o.pass_id::text,s.name,s.amount,o.id::text,o.status,o.department_id,o.starts_at,o.ends_at,o.version,
+ o.created_at,o.amount_kopecks,coalesce(o.quote#>>'{resources,0,label}',''),
+ CASE WHEN cardinality(o.returned_seats)>0 THEN 'returned'
+ WHEN o.status<>'confirmed' THEN 'cancelled'
+ WHEN EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND exited_at IS NULL) THEN 'inside'
+ WHEN EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id) THEN 'visited'
+ WHEN o.ends_at<=now() THEN 'past'
+ WHEN o.ticket_hash IS NULL OR o.ticket_expires_at IS NULL OR o.ticket_expires_at<=now() THEN 'unavailable'
+ ELSE 'upcoming' END
+ FROM owned p JOIN orders o ON o.pass_id=p.pass_id JOIN extra_sales s ON s.id=p.pass_id
+ WHERE o.visitor_id=$1 ORDER BY p.purchased DESC,p.pass_id,o.starts_at,o.id`, visitorFrom(r.Context()).ID, limit+1, offset)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []map[string]any{}
+	last := ""
+	more := false
+	for rows.Next() {
+		var pass, name, id, status, dep, seat, state string
+		var price, version, amount int64
+		var start, end, created time.Time
+		if err = rows.Scan(&pass, &name, &price, &id, &status, &dep, &start, &end, &version, &created, &amount, &seat, &state); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		if pass != last {
+			if limit == 0 {
+				more = true
+				break
+			}
+			last = pass
+			limit--
+		}
+		actions := []string{}
+		if state == "upcoming" || state == "inside" {
+			actions = append(actions, "ticket")
+		}
+		items = append(items, map[string]any{"pass_id": pass, "pass_name": name, "pass_price_kopecks": price, "pass_seat": seat, "pass_state": state, "order_id": id, "status": status, "department_id": dep, "starts_at": start, "ends_at": end, "version": version, "at": created, "amount_kopecks": amount, "kind": "order", "booking_source": "cashier", "seat_index": 0, "actions": actions})
+	}
+	if err = rows.Err(); err != nil {
+		platform.Fail(w, err)
 		return
 	}
 	platform.JSON(w, 200, map[string]any{"items": items, "has_more": more})

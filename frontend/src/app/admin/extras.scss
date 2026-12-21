@@ -1,0 +1,11 @@
+:host { display: block; min-width: 0; }
+.extras { overflow-wrap: anywhere; }
+fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
+.products { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(220px,100%),1fr)); gap: 12px; }
+.work .product { display: grid; gap: 6px; justify-items: start; text-align: left; padding: 16px; height: auto; white-space: normal; }
+.product strong { font-size: 18px; }
+small { display: block; font-size: 13px; font-weight: 400; }
+.receipt { padding: 16px; background: #e7f2eb; border-radius: 12px; }
+.issue, .visit { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.issue { justify-content: space-between; }
+.work button[aria-pressed=true] { background: var(--green); color: white; opacity: 1; }

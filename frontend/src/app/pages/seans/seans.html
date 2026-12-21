@@ -40,7 +40,7 @@
           <button class="chip" type="button" [class.on]="s.id === sessionId()" [disabled]="sessions.isLoading()"
                   [attr.aria-pressed]="s.id === sessionId()" (click)="pickSession(s.id)">
             <span class="chip-time">{{ s.start }}–{{ s.end }}</span>
-            <span class="chip-small chip-free">{{ s.free ? s.free + ' свободно' : 'онлайн мест нет' }} @if(s.remainingGuests!=null){ · гостей до {{s.remainingGuests}} }</span>
+            <span class="chip-small chip-free">{{ s.channel === 'counter' ? 'только в кассе' : s.free ? s.free + ' свободно' : 'онлайн мест нет' }} @if(s.remainingGuests!=null){ · гостей до {{s.remainingGuests}} }</span>
           </button>
         }
       </div>

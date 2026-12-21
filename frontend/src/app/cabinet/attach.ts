@@ -22,6 +22,7 @@ import { VisitorAction, VisitorStatus, uuid } from './visitor-api';
         [attr.aria-invalid]="!!id && !uuid.test(id)"
     /></label>
     @if (cash) {
+      <p>Для абонемента введите номер заказа, указанный рядом с кодом кассира. После подтверждения телефона все доступные даты появятся в кабинете.</p>
       <label
         >Код от кассира<input type="password" autocomplete="off" [(ngModel)]="secret" [disabled]="locked"
       /></label>

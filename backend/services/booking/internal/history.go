@@ -94,6 +94,14 @@ func (s *Service) departmentHistory(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
+	if scope := r.URL.Query().Get("scope"); scope != "" {
+		if scope != "cashier" {
+			platform.Fail(w, platform.Bad("Неизвестный раздел журнала"))
+			return
+		}
+		s.cashierHistory(w, r, id, window)
+		return
+	}
 	query := url.Values{"limit": {strconv.Itoa(window.Limit)}, "before": {window.Before.Format(time.RFC3339Nano)}, "before_id": {window.BeforeID}}
 	// #nosec G704 -- Fixed configured service origin; the department ID is escaped as one path segment and query values are encoded.
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.Config.CatalogURL+"/internal/departments/"+url.PathEscape(id)+"/history?"+query.Encode(), nil)
@@ -152,4 +160,39 @@ func internalResponse(ctx context.Context, req *http.Request, key string, target
 		return platform.Err(503, "service_unavailable", "Не удалось прочитать полную историю")
 	}
 	return ctx.Err()
+}
+
+// Department access is checked by the route middleware. Never include buyer data,
+// free-form notes or payment details from the order history.
+func (s *Service) cashierHistory(w http.ResponseWriter, r *http.Request, id string, window platform.HistoryWindow) {
+	actor := r.URL.Query().Get("actor_id")
+	if actor != "" && !platform.SafeText(actor, 1, 80, false) {
+		platform.Fail(w, platform.Bad("Некорректный код сотрудника"))
+		return
+	}
+	rows, err := s.DB.Query(r.Context(), `SELECT 'cashier:'||h.id::text,h.action,h.order_id::text,h.actor_id::text,h.actor_name,h.created_at
+ FROM order_history h JOIN orders o ON o.id=h.order_id
+ WHERE o.department_id=$1 AND h.action IN ('order.cashier_held','order.cashier_released','order.cashier_confirmed')
+ AND ($5='' OR h.actor_id::text=$5)
+ AND (h.created_at,('cashier:'||h.id::text) COLLATE "C")<($2,$3)
+ ORDER BY h.created_at DESC,('cashier:'||h.id::text) COLLATE "C" DESC LIMIT $4`, id, window.Before, window.BeforeID, window.Limit, actor)
+	if err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	defer rows.Close()
+	items := []platform.HistoryEntry{}
+	for rows.Next() {
+		e := platform.HistoryEntry{Source: "booking"}
+		if err = rows.Scan(&e.ID, &e.Action, &e.EntityID, &e.ActorID, &e.ActorName, &e.CreatedAt); err != nil {
+			platform.Fail(w, err)
+			return
+		}
+		items = append(items, e)
+	}
+	if err = rows.Err(); err != nil {
+		platform.Fail(w, err)
+		return
+	}
+	platform.HistoryResponse(w, items, window.Limit)
 }

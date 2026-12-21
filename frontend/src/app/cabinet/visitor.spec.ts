@@ -152,6 +152,41 @@ describe('Visitor cabinet', () => {
     expect(api.state.current()).toBeNull();
   });
 
+  it('keeps pass dates together after attachment and opens only the next available ticket', async () => {
+    api.state.start(session, phone);
+    const f = TestBed.createComponent(HistoryPage);
+    const history = f.componentInstance;
+    const url = '/api/v1/cabinet/orders?limit=25&offset=0';
+    http.expectOne(url).flush({ items: [], has_more: false });
+    await f.whenStable();
+    const added = history.added(id);
+    const row = {
+      order_id: id, pass_id: id, pass_name: 'Декабрь', pass_price_kopecks: 150000,
+      pass_seat: '12', status: 'confirmed', version: 1, booking_source: 'cashier',
+      starts_at: '2026-12-24T05:00:00Z', ends_at: '2026-12-24T06:00:00Z', actions: [],
+    };
+    http.expectOne(url + '&order_id=' + id).flush({ items: [row], has_more: false });
+    await f.whenStable();
+    const items = ['visited', 'returned', 'upcoming'].map((state, index) => ({
+      ...row, order_id: id + index, pass_state: state, actions: index === 2 ? ['ticket'] : [],
+    }));
+    http.expectOne('/api/v1/cabinet/orders?limit=5&offset=0&passes=true')
+      .flush({ items, has_more: true });
+    await added;
+    f.detectChanges();
+    expect(history.passes()).toHaveLength(1);
+    expect(history.passes()[0].remaining).toBe(1);
+    expect(history.passes()[0].next?.order_id).toBe(id + '2');
+    expect(f.nativeElement.querySelectorAll('.session button')).toHaveLength(1);
+    expect(f.nativeElement.textContent).toContain('Возврат оформлен');
+    expect(f.nativeElement.textContent).toContain('Посещение завершено');
+    const more = history.load(5);
+    http.expectOne('/api/v1/cabinet/orders?limit=5&offset=5&passes=true')
+      .flush({ items: [], has_more: false });
+    await more;
+    expect(history.passes()).toHaveLength(0);
+  });
+
   it('resets filters to the first page and refuses actions on a stale order', async () => {
     api.state.start(session, phone);
     const f = TestBed.createComponent(HistoryPage);

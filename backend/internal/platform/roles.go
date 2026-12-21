@@ -97,11 +97,12 @@ func canUseOperation(role, method, pattern string) bool {
 		"POST resource-blocks/release",
 		"POST resource-blocks/{blockID}/release",
 		"PUT departments/{departmentID}/info",
+		"PUT departments/{departmentID}/extras",
 		"PUT schedules/{departmentID}",
 		"PUT tariffs/{departmentID}",
 		"PUT walkins/{infoID}":
 		return role == "owner" || role == "admin" || role == "manager"
-	case "GET departments/{departmentID}/occupancy",
+	case "GET departments/{departmentID}/extras", "GET departments/{departmentID}/extras/issued", "GET departments/{departmentID}/occupancy",
 		"GET schedules/{departmentID}",
 		"GET walkins/{infoID}":
 		return role == "owner" || role == "admin" || role == "manager" || role == "cashier"
@@ -130,7 +131,7 @@ func canUseOperation(role, method, pattern string) bool {
 		"GET cashier/shifts/{shiftID}",
 		"GET cashier/shifts/{shiftID}/sales":
 		return role == "owner" || role == "admin" || role == "cashier" || role == "accountant"
-	case "GET cashier/handoffs",
+	case "POST departments/{departmentID}/extras/sales", "POST departments/{departmentID}/extras/return", "GET cashier/handoffs",
 		"GET cashier/holds",
 		"GET cashier/holds/{orderID}",
 		"GET closures",

@@ -43,9 +43,10 @@ type Resource struct {
 	State   string `json:"state,omitempty"`
 }
 type Slot struct {
-	Start  string `json:"start"`
-	End    string `json:"end"`
-	Gender string `json:"gender"`
+	Channel string `json:"channel,omitempty"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+	Gender  string `json:"gender"`
 }
 type Schedule struct {
 	Week       map[string][]Slot `json:"week"`

@@ -1,3 +1,4 @@
+import { Extras } from './extras';
 import { WalkPrices } from '../shared/walk-prices';
 import { NgTemplateOutlet } from '@angular/common';
 import { rxResource } from '@angular/core/rxjs-interop';
@@ -35,7 +36,7 @@ import { CashVisitorCode } from './visitor-code';
 type Checkout = Pick<Order, 'version' | 'quote'> & { id: string; expires_at?: string };
 
 type Sale = { key: string; path: string; body: object; bath: number; actor?: string };
-@Component({ imports: [WalkPrices, NgTemplateOutlet, GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode], templateUrl: './cashier.html', styleUrl: './cashier.scss' })
+@Component({ imports: [Extras, WalkPrices, NgTemplateOutlet, GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode], templateUrl: './cashier.html', styleUrl: './cashier.scss' })
 export class Page extends Admission {
   private readonly booking = inject(BookingApi);
   counterCheckFailed = false;
@@ -48,7 +49,7 @@ export class Page extends Admission {
   set shift(s: Shift | undefined) {
     this.activeShift.set(s);
   }
-  task: 'sale' | 'check' | 'booking' | '' = (this.admin && this.params['link']) || this.params['department_id'] ? 'sale' : '';
+  task: 'sale' | 'check' | 'booking' | 'extras' | '' = (this.admin && this.params['link']) || this.params['department_id'] ? 'sale' : '';
   readonly recent = rxResource({
     params: () => {
       const shift = this.activeShift();
@@ -82,6 +83,9 @@ export class Page extends Admission {
     const advance = this.config?.advance_days ?? 7;
     return this.config?.mode === 'sauna' ? saunaLastDate(this.today, advance) : addDays(this.today, advance);
   }
+  get onlineDay() {
+    return this.slots.length > 0 && this.slots.every(s => s.channel === 'online');
+  }
   get nextScheduledDay() {
     const schedule = this.config?.schedule;
     if (!schedule || !this.day || this.day < this.today) return;
@@ -90,7 +94,7 @@ export class Page extends Admission {
       date = addDays(date, 1);
       const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
       const slots = schedule.exceptions?.[date] ?? schedule.week[String(weekday)];
-      if (slots?.length) return date;
+      if (slots?.some(s => s.channel !== 'online')) return date;
     }
     return;
   }
@@ -670,7 +674,7 @@ export class Page extends Admission {
     this.availabilityStale = false;
     this.occupancy = occ;
     // Occupancy excludes emergency closures. Only release counter seats after both checks succeed.
-    this.counterCheckFailed = !closures;
+    this.counterCheckFailed = !closures && a.items.some(i => i.counter_available_ids == null);
     const online = new Set(cfg?.online_resource_ids);
     const owned = new Set(occ.filter((x) => this.pick && x.id === 'pick:' + this.pick.id + ':' + x.resource_id)
       .map((x) => x.resource_id));
@@ -679,8 +683,13 @@ export class Page extends Admission {
       remaining_guests: i.remaining_guests != null && slot?.starts_at === i.starts_at
         ? i.remaining_guests + owned.size : i.remaining_guests,
       resources: i.resources.map((r) => {
+        if (i.channel === 'online') return { ...r, state: 'blocked' as const };
         if (r.state === 'held' && slot?.starts_at === i.starts_at && slot.ends_at === i.ends_at &&
           owned.has(r.id) && !online.has(r.id)) return { ...r, state: 'free' as const };
+        // New servers distinguish counter inventory from actual closures and full sessions.
+        if (r.state === 'blocked' && i.counter_available_ids != null) {
+          return !online.has(r.id) && i.counter_available_ids.includes(r.id) ? { ...r, state: 'free' as const } : r;
+        }
         if (online.has(r.id) && r.state === 'free') return { ...r, state: 'blocked' as const };
         if (
           r.state !== 'blocked' ||
@@ -701,6 +710,7 @@ export class Page extends Admission {
       }),
     }));
     this.index = this.slots.findIndex((i) => i.starts_at === slot?.starts_at && i.ends_at === slot?.ends_at);
+    if (this.slot?.channel === 'online') this.index = -1;
     this.resources = selected.filter((id) => this.slot?.resources.some((r) => r.id === id && r.state === 'free'));
     if (this.pick && (owned.size !== selected.length || selected.length !== this.resources.length)) {
       this.leavePick();

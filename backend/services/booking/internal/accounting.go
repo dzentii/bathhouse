@@ -21,7 +21,9 @@ const moneyEvents = `WITH ` + reportDepartments + `, movements AS (
  CASE WHEN booking_source='web' THEN 'web' ELSE test_tender END AS method,
  CASE WHEN deposit_paid_kopecks>0 THEN 'deposit' ELSE 'ticket' END AS kind,
  coalesce(nullif(deposit_paid_kopecks,0),` + originalReceipt + `) AS gross,0::bigint AS refund,0::bigint AS withheld,'' AS reason, id AS operation_id,0 AS seat
- FROM orders o WHERE status='confirmed' AND booking_source IN ('web','cashier') AND confirmed_at>=$1 AND confirmed_at<$2
+ FROM orders o WHERE pass_id IS NULL AND status='confirmed' AND booking_source IN ('web','cashier') AND confirmed_at>=$1 AND confirmed_at<$2
+ UNION ALL SELECT id,department_id,sold_at,shift_id,tender,kind,amount,0,0,name||' × '||quantity,id,0
+ FROM extra_sales WHERE sold_at>=$1 AND sold_at<$2
  UNION ALL SELECT o.id,o.department_id,x.created_at,x.shift_id,x.method,CASE WHEN x.difference>0 THEN 'move_charge' ELSE 'move_refund' END,
  greatest(x.difference,0),greatest(-x.difference,0),0,'',x.id,0 FROM move_adjustments x JOIN orders o ON o.id=x.order_id WHERE x.created_at>=$1 AND x.created_at<$2
  UNION ALL SELECT id,department_id,balance_paid_at,NULL,'web','balance',amount_kopecks+move_refund_kopecks-move_paid_kopecks-deposit_paid_kopecks,0,0,'',id,0

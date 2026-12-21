@@ -188,3 +188,10 @@ describe('Cash shift reconciliation', () => {
     expect(api.send).toHaveBeenCalledOnce();
   });
 });
+
+it('сверяет товары и абонементы отдельно от посещений', () => {
+  const row: ShiftSale = { ...sales[0], kind: 'pass', amount_kopecks: 150000, item: 'Месяц × 1' };
+  const full = { ...shift, count: 5, cash_kopecks: 200000, cash_extra_kopecks: 150000, card_extra_kopecks: 0 };
+  expect(verifySales([...sales, row], full)).toBe(true);
+  expect(verifySales([...sales, { ...row, kind: 'ticket' }], full)).toBe(false);
+});

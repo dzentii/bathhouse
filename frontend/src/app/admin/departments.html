@@ -27,6 +27,16 @@
         >
       }
     </div>
+    @if (current; as unit) {
+      <details #goods (toggle)="goodsOpen = goods.open">
+        <summary>Товары, услуги и абонементы · цены и остатки</summary>
+        @if (goodsOpen) {
+          @for (d of [unit]; track d.id) {
+            <extra-sales [unit]="d" [manage]="true" />
+          }
+        }
+      </details>
+    }
     @if (conflict) {
       <p class="work-note">На сервере · {{ conflict }}</p>
     }

@@ -170,6 +170,7 @@ def verify_cabinet(admin, order_id, order_token, cash_id):
          token=token, body={'order_token': order_token, 'proof': proof('+79000000000', 'claim', token, order_id)})
     call('POST', '/api/v1/admin/orders/' + cash_id + '/visitor-code', '/api/v1/admin/orders/{orderID}/visitor-code',
          token=admin, body={'purchase_verified': True})
+    call('GET', cabinet + 'orders?passes=true&limit=5', token=token)
     for name in ['orders', 'tickets', 'payments', 'visits', 'refunds']:
         call('GET', cabinet + name + '?limit=5', token=token)
     # Negative cases must fail without a second confirmation or valid proof.
@@ -578,6 +579,16 @@ assert not call('GET', walk, walk_template, token=admin)['policy']['enabled']
 policy = call('PUT', walk, walk_template, body={'version': 0, 'capacity': 1, 'duration_minutes': 60,
               'unit_kopecks': 15000, 'enabled': True}, token=admin)
 shift = call('POST', shifts, body={'bath_id': bid, 'opening_kopecks': 0}, token=admin, want=201)
+extras = '/api/v1/admin/departments/' + walk_dep['id'] + '/extras'
+extras_template = '/api/v1/admin/departments/{departmentID}/extras'
+towel = call('PUT', extras, extras_template, token=admin,
+             body={'name': 'Полотенце', 'kind': 'rental', 'active': True, 'unit_kopecks': 7000, 'version': 0, 'stock': 2})
+rental = call('POST', extras + '/sales', extras_template + '/sales', token=admin, want=201,
+              body={'product_id': towel['id'], 'version': towel['version'], 'quantity': 2, 'shift_id': shift['id'],
+                    'test_tender': 'card', 'expected_amount_kopecks': 14000})
+assert call('GET', extras + '/issued', extras_template + '/issued', token=admin)['items'][0]['id'] == rental['id']
+call('POST', extras + '/return', extras_template + '/return', token=admin, body={'sale_id': rental['id']})
+assert call('GET', extras, extras_template, token=admin)['items'][0]['stock'] == 2
 sale = call('POST', walk + '/sales', walk_template + '/sales', body={'shift_id': shift['id'], 'version': policy['version'],
             'test_tender': 'cash', 'guests': [{'age': 30, 'count': 1}], 'expected_amount_kopecks': 15000}, token=admin, want=201)
 assert call('GET', '/api/v1/walkins/' + walk_dep['id'], '/api/v1/walkins/{infoID}')['available'] == 0

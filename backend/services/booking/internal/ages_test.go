@@ -22,7 +22,7 @@ func TestAgePolicy(t *testing.T) {
 	d := sauna()
 	d.Mode = "session"
 	d.AgePolicy = AgePolicy{ChildFrom: 4, FullFrom: 10}
-	d.Schedule.Week["3"] = []Slot{{"09:00", "11:00", "mixed"}}
+	d.Schedule.Week["3"] = []Slot{{Start: "09:00", End: "11:00", Gender: "mixed"}}
 	r := &d.Tariffs.Rules[0]
 	r.DurationMinutes = 120
 	r.Adult = 10000

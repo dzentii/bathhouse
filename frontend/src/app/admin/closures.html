@@ -28,28 +28,37 @@
           >Начало блокировки<input
             type="datetime-local"
             [(ngModel)]="from"
-            (ngModelChange)="intervals = []; invalidate()" /></label
+            (ngModelChange)="intervals = []; periodChanged()" (change)="list(0)" /></label
         ><label
           >Окончание блокировки<input
             type="datetime-local"
             [(ngModel)]="until"
-            (ngModelChange)="invalidate()"
+            (ngModelChange)="periodChanged()" (change)="list(0)"
         /></label>
         <button [disabled]="busy() || !from" (click)="times()">
           Показать сеансы на дату начала
         </button>
         @for (t of intervals; track $index) {
-          <button (click)="selectTime(t)">{{ t.start }} — {{ t.end }}</button>
+          <button [disabled]="busy()" (click)="selectTime(t)">{{ t.start }} — {{ t.end }}{{ t.channel === 'online' ? ' · только онлайн' : t.channel === 'counter' ? ' · только в кассе' : '' }}</button>
         }
       </div>
       <div class="work-row">
-        <button (click)="pick('')">Выбрать весь зал</button
+        <button [disabled]="busy() || !(days > 0 && days <= 366)" (click)="list(0)">Обновить занятость</button>
+        @if (occupancy) {
+          <button [disabled]="!freeIds.length || busy()" (click)="ids = freeIds; invalidate()">Только свободные · {{ freeIds.length }}</button>
+        }
+        <button (click)="pick('')">Выбрать все доступные для действия</button
         ><button (click)="ids = []; invalidate()">Снять выбор</button>
         @for (row of rows; track row) {
           <button (click)="pick(row)">Выбрать ряд {{ row }}</button>
         }
       </div>
-      <seat-map [plan]="p" [selected]="labels(ids)" (choose)="toggle($event)" />
+      @if (occupancy) {
+        <p>Занятость за выбранный период с учётом уборки. Проданные и удерживаемые места защищены. Для снятия блокировки выберите закрытое место.</p>
+      } @else {
+        <p>Схема без данных о занятости. Для отображения занятости выберите период до 31 дня и нажмите «Обновить занятость».</p>
+      }
+      <seat-map [state]="occupancy" [allowBlocked]="true" [plan]="p" [selected]="labels(ids)" (choose)="toggle($event)" />
       <p role="status">
         {{
           ids.length
@@ -66,7 +75,7 @@
         <button class="primary" [disabled]="busy() || !valid" (click)="preview(0)">
           Проверить, нет ли пересечений
         </button>
-        <button [disabled]="busy() || !valid || days > 31" (click)="bulk()">
+        <button [disabled]="busy() || !valid || days > 31 || (!!occupancy && !hasBlocked)" (click)="bulk()">
           Снять блокировки в выбранной области
         </button>
       </div>
@@ -93,7 +102,7 @@
           }
           <button
             class="primary"
-            [disabled]="busy() || !c.can_block || !reason.trim()"
+            [disabled]="busy() || !c.can_block || protectedSelection || !reason.trim()"
             (click)="block()"
           >
             Заблокировать выбранные места

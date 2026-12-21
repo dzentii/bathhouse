@@ -36,7 +36,7 @@
     <select class="sel" [ngModel]="date()" [disabled]="locked()" (ngModelChange)="date.set($event)">
       @for (d of (dates.hasValue() ? dates.value() : undefined) ?? []; track d.date) {
         <option [value]="d.date">
-          {{ label(d.date) }}{{ d.hasSessions ? '' : ' · нет сеансов' }}
+          {{ label(d.date) }}{{ d.hasSessions ? '' : d.status === 'sold_out' ? ' · онлайн мест нет' : ' · нет сеансов' }}
         </option>
       }
     </select>
@@ -50,7 +50,7 @@
       (ngModelChange)="sessionId.set($event)"
     >
       @for (s of (sessions.hasValue() ? sessions.value() : undefined) ?? []; track s.id) {
-        <option [value]="s.id">{{ s.start }}–{{ s.end }}</option>
+        <option [value]="s.id">{{ s.start }}–{{ s.end }}{{ s.channel === 'counter' ? ' · только в кассе' : s.channel === 'online' ? ' · только онлайн' : '' }}</option>
       }
     </select>
   </label>
@@ -80,6 +80,7 @@
         <span><span class="lg sw sw-picked"></span>Выбрано для действия</span>
       </div>
     </div>
+    <p class="note">Проданные и удерживаемые места защищены. Снять можно только ручную блокировку.</p>
     @if (!sessionId()) {
       <app-notice kind="empty">Нет сеансов на выбранную дату.</app-notice>
     } @else if (seats.error(); as e) {
@@ -97,7 +98,7 @@
                 class="aseat"
                 [class]="'aseat ' + s.state"
                 [class.on]="picked().includes(s.label)"
-                [disabled]="locked()"
+                [disabled]="locked() || s.state === 'sold'"
                 [attr.aria-pressed]="picked().includes(s.label)"
                 [attr.aria-label]="aria(s)"
                 [title]="s.orderId ? 'Заказ ' + s.orderId : ''"
@@ -136,12 +137,15 @@
     @if (done(); as m) {
       <app-notice kind="success">{{ m }}</app-notice>
     }
+    @if (picked().length && !canBlock() && !canRelease() && !blocks.isLoading() && !blocks.error()) {
+      <p class="note">Ручных блокировок для снятия нет. Проверьте закрытия отделения, вместимость и каналы продаж.</p>
+    }
     <div class="actions">
       <button
         class="btn btn-primary btn-sm"
         type="button"
         (click)="applyBlock()"
-        [disabled]="locked() || !session() || !picked().length"
+        [disabled]="locked() || !session() || !canBlock()"
       >
         Заблокировать
       </button>
@@ -149,7 +153,7 @@
         class="btn btn-quiet btn-sm"
         type="button"
         (click)="releaseSelected()"
-        [disabled]="busy() || !session() || !picked().length"
+        [disabled]="busy() || !session() || !picked().length || !canRelease()"
       >
         {{ pending().length ? 'Повторить снятие' : 'Снять блокировку с выбранных мест' }}
       </button>

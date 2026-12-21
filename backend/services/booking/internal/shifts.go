@@ -34,6 +34,8 @@ type cashShift struct {
 	Expected     int64      `json:"expected_kopecks"`
 	Difference   *int64     `json:"difference_kopecks"`
 	Overnight    bool       `json:"open_since_previous_day"`
+	CashExtras   int64      `json:"cash_extra_kopecks"`
+	CardExtras   int64      `json:"card_extra_kopecks"`
 	CashTickets  int64      `json:"cash_ticket_kopecks"`
 	CardTickets  int64      `json:"card_ticket_kopecks"`
 	CashOvertime int64      `json:"cash_overtime_kopecks"`
@@ -45,17 +47,20 @@ type cashShift struct {
 
 const shiftSQL = `SELECT s.register_number,s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
  t.n,t.cash,t.card,s.opening_kopecks+t.cash,s.actual_kopecks-s.opening_kopecks-t.cash,` + overnightSQL + `,
- t.cash_ticket,t.card_ticket,t.cash_overtime,t.card_overtime,t.cash_refund,t.card_refund,true
+ t.cash_extra,t.card_extra,t.cash_ticket,t.card_ticket,t.cash_overtime,t.card_overtime,t.cash_refund,t.card_refund,true
  FROM cash_shifts s CROSS JOIN LATERAL (
  SELECT count(*) n,coalesce(sum(CASE WHEN kind='refund' THEN -amount_kopecks ELSE amount_kopecks END) FILTER(WHERE test_tender='cash'),0)::bigint cash,
  coalesce(sum(CASE WHEN kind='refund' THEN -amount_kopecks ELSE amount_kopecks END) FILTER(WHERE test_tender='card'),0)::bigint card,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='extra' AND test_tender='cash'),0)::bigint cash_extra,
+ coalesce(sum(amount_kopecks) FILTER(WHERE kind='extra' AND test_tender='card'),0)::bigint card_extra,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='ticket' AND test_tender='cash'),0)::bigint cash_ticket,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='ticket' AND test_tender='card'),0)::bigint card_ticket,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='overtime' AND test_tender='cash'),0)::bigint cash_overtime,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='overtime' AND test_tender='card'),0)::bigint card_overtime,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='refund' AND test_tender='cash'),0)::bigint cash_refund,
  coalesce(sum(amount_kopecks) FILTER(WHERE kind='refund' AND test_tender='card'),0)::bigint card_refund
- FROM (SELECT ` + originalReceipt + ` AS amount_kopecks,test_tender,'ticket' kind FROM orders o WHERE shift_id=s.id AND status='confirmed'
+ FROM (SELECT ` + originalReceipt + ` AS amount_kopecks,test_tender,'ticket' kind FROM orders o WHERE shift_id=s.id AND status='confirmed' AND pass_id IS NULL
+ UNION ALL SELECT amount,tender,'extra' FROM extra_sales WHERE shift_id=s.id
  UNION ALL SELECT abs(difference),method,CASE WHEN difference>0 THEN 'ticket' ELSE 'refund' END FROM move_adjustments WHERE shift_id=s.id
  UNION ALL SELECT amount_kopecks,test_tender,'overtime' FROM overtime_sales WHERE shift_id=s.id
  UNION ALL SELECT amount_kopecks,method,'refund' FROM test_refunds WHERE shift_id=s.id) sales) t
@@ -262,13 +267,14 @@ func (s *Service) shiftSales(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,`+originalReceipt+` AS amount_kopecks,'ticket' AS kind,0 AS seat_index FROM orders o
- WHERE shift_id=$1 AND status='confirmed'
- UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,x.difference,CASE WHEN x.difference>0 THEN 'move_charge' ELSE 'move_refund' END,0
+	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,`+originalReceipt+` AS amount_kopecks,'ticket' AS kind,0 AS seat_index,'' AS item FROM orders o
+ WHERE shift_id=$1 AND status='confirmed' AND pass_id IS NULL
+ UNION ALL SELECT id::text,department_id,sold_at,tender,amount,kind,0,name||' × '||quantity FROM extra_sales WHERE shift_id=$1
+ UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,x.difference,CASE WHEN x.difference>0 THEN 'move_charge' ELSE 'move_refund' END,0,''
  FROM move_adjustments x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
- UNION ALL SELECT o.id::text,o.department_id,x.confirmed_at,x.test_tender,x.amount_kopecks,'overtime',x.seat_index
+ UNION ALL SELECT o.id::text,o.department_id,x.confirmed_at,x.test_tender,x.amount_kopecks,'overtime',x.seat_index,''
  FROM overtime_sales x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
- UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,-x.amount_kopecks,'refund',x.seat_indices[1]
+ UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,-x.amount_kopecks,'refund',x.seat_indices[1],''
  FROM test_refunds x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1 ORDER BY confirmed_at,order_id,kind,seat_index LIMIT $2 OFFSET $3`, shift.ID, limit, offset)
 	if e != nil {
 		platform.Fail(w, e)

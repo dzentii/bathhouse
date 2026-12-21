@@ -221,6 +221,13 @@
                           <option value="female">Женское</option>
                         </select>
                       </label>
+                    <label>Канал продаж
+                      <select [(ngModel)]="slot.channel">
+                        <option [ngValue]="undefined">Сайт и касса</option>
+                        <option value="online">Только онлайн</option>
+                        <option value="counter">Только в кассе</option>
+                      </select>
+                    </label>
                       @if (day.slots.length > 1) {
                         <button (click)="day.slots.splice($index, 1); invalidate()">Убрать интервал</button>
                       }

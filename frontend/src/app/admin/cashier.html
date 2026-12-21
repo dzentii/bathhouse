@@ -5,7 +5,7 @@
   </div>
   <work-scope
     [p]="this"
-    [departments]="task === 'check' || (task === 'sale' && !order)"
+    [departments]="task === 'extras' || task === 'check' || (task === 'sale' && !order)"
     (changed)="change()"
   />
   <work-status [page]="this" />
@@ -82,6 +82,9 @@
       <button [attr.aria-pressed]="task === 'booking'" [disabled]="busy() || !!pending" (click)="leavePick(); task = 'booking'">
         Найти бронь<small>Оплата по номеру брони</small>
       </button>
+      <button [attr.aria-pressed]="task === 'extras'" [disabled]="busy() || !!pending || order?.status === 'held'" (click)="leavePick(); task = 'extras'">
+        Товары и услуги<small>Прокат, хранение и абонементы</small>
+      </button>
       <a routerLink="/admin/visits" [queryParams]="{ bath_id: bath, overtime: 1 }"
         >Принять доплату<small>За дополнительное время</small></a
       >
@@ -96,11 +99,18 @@
                 : 'Продажа билета'
               : task === 'booking'
                 ? 'Оплата брони'
-                : 'Проверка билета'
+                : task === 'extras' ? 'Товары и услуги' : 'Проверка билета'
           }}
         </h2>
         <button [disabled]="busy() || !!pending" (click)="leavePick(); task = ''">← К операциям смены</button>
       </div>
+    }
+    @if (task === 'extras') {
+      @if (current; as unit) {
+        @for (d of [unit]; track d.id) {
+          <extra-sales [unit]="d" [shiftId]="shift?.id" (paid)="refresh(true)" />
+        }
+      } @else { <p>Выберите отделение для продажи.</p> }
     }
     @if (!task && !order && shift?.count) {
       <section>
@@ -113,11 +123,11 @@
               <span>{{ dt(sale.confirmed_at) }}</span>
               <span
                 >{{
-                  sale.kind === 'move_charge' ? 'Доплата при переносе' : sale.kind === 'move_refund' ? 'Возврат разницы' : sale.kind === 'refund'
+                  sale.item || (sale.kind === 'move_charge' ? 'Доплата при переносе' : sale.kind === 'move_refund' ? 'Возврат разницы' : sale.kind === 'refund'
                     ? 'Возврат'
                     : sale.kind === 'overtime'
                       ? 'Доплата'
-                      : 'Билет'
+                      : 'Билет')
                 }}
                 · {{ departmentName(sale.department_id) }}</span
               >
@@ -374,8 +384,10 @@
                   >
                     <option [ngValue]="-1">Выберите время</option>
                     @for (i of slots; track $index) {
-                      <option [ngValue]="$index">
+                      <option [ngValue]="$index" [disabled]="i.channel === 'online'">
                         {{ dt(i.starts_at) }} — {{ dt(i.ends_at) }}
+                        @if (i.channel === 'online') { · только на сайте }
+                        @if (i.channel === 'counter') { · только в кассе }
                         @if (i.remaining_guests != null) {
                           · гостей до {{ i.remaining_guests }}
                         }
@@ -393,9 +405,9 @@
                   останутся заблокированными до обновления.
                 </p>
               }
-              @if (!busy() && !slots.length && !error()) {
+              @if (!busy() && (!slots.length || onlineDay) && !error()) {
                 <p role="status">
-                  На выбранную дату нет доступного времени. Выберите другой день.
+                  {{ onlineDay ? 'Все интервалы на эту дату продаются только на сайте.' : 'На выбранную дату нет доступного времени.' }} Выберите другой день.
                 </p>
                 @if (nextScheduledDay; as next) {
                   <button type="button" (click)="day = next; updateDay(true)">

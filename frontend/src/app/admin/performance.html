@@ -82,9 +82,9 @@
               </td>
               <td data-label="Метод">{{ names[m.method] || m.method }}</td>
               <td data-label="Вид / причина">
-                {{ kinds[m.kind] || m.kind }}
+                {{ kinds[m.kind] || names[m.kind] || m.kind }}
                 @if (m.reason) {
-                  <small>{{ reason(m.reason) }}</small>
+                  <small>{{ m.kind === 'refund' || m.kind === 'move_refund' ? reason(m.reason) : m.reason }}</small>
                 }
               </td>
               <td data-label="Операций" class="amount">{{ m.count }}</td>

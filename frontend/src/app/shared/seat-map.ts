@@ -75,6 +75,7 @@ export const objects = {
           <g
             [class.picked]="on"
             [class.closed]="!free"
+            [class.releasable]="allowBlocked() && state()?.[label] === 'blocked'"
             [class.online]="state()?.[label] === 'online'"
             [class.counter]="state()?.[label] === 'counter'"
             [attr.aria-label]="'Место ' + label + ', ' + words[state()?.[label] || 'free']"
@@ -85,7 +86,7 @@ export const objects = {
             (pointerup)="endDrag($event)"
             (lostpointercapture)="cancelDrag($event)"
             [attr.transform]="transform(drag?.index === $index ? drag!.preview : s)"
-            (click)="$event.stopPropagation(); free && choose.emit(label); free && seatIndex.emit($index)"
+            (click)="$event.stopPropagation(); (free || (allowBlocked() && state()?.[label] === 'blocked')) && choose.emit(label); free && seatIndex.emit($index)"
           >
             <rect
               [attr.x]="-s.width / 2"
@@ -112,7 +113,7 @@ export const objects = {
               type="button"
               class="chip"
               [class.on]="selected().includes(r.label)"
-              [disabled]="!!state() && state()![r.label] !== 'free'"
+              [disabled]="!!state() && state()![r.label] !== 'free' && !(allowBlocked() && state()![r.label] === 'blocked')"
               [attr.aria-pressed]="selected().includes(r.label)"
               (click)="choose.emit(r.label)"
             >
@@ -188,6 +189,9 @@ export const objects = {
     .closed {
       cursor: default;
     }
+    .releasable { cursor: pointer; }
+    .releasable rect { fill: #f9ded8; stroke: #963726; }
+    .releasable.picked rect { fill: #2f5d4a; }
     .online rect {
       fill: #d3ebff;
       stroke: #205680;
@@ -215,6 +219,7 @@ export class SeatMap {
   state = input<Record<string, string>>();
   selected = input<string[]>([]);
   conflicts = input<string[]>([]);
+  allowBlocked = input(false);
   editable = input(false);
   drag?: { index: number; pointer: number; start: DOMPoint; preview: Layout['resources'][number] };
   beginDrag(e: PointerEvent, index: number) {
