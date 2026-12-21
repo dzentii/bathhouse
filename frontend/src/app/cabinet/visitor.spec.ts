@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VisitorAction, VisitorApi, passwordValid, phoneNumber } from './visitor-api';
 import { VisitorCode } from './code';
 import { CheckoutStore } from '../core/checkout.store';
-import { RepeatOrder } from './repeat';
+import { buyerData, RepeatOrder } from './repeat';
 import { HistoryPage } from './history';
 
 describe('Visitor cabinet', () => {
@@ -150,6 +150,38 @@ describe('Visitor cabinet', () => {
     http.expectOne('/api/v1/visitor/me').flush({}, { status: 401, statusText: 'Unauthorized' });
     await expect(expired).rejects.toMatchObject({ status: 401 });
     expect(api.state.current()).toBeNull();
+  });
+
+  it('accepts optional buyer mail and rejects a malformed address', () => {
+    expect(buyerData('Иван', phone, ' ')).toEqual({ name: 'Иван', phone });
+    expect(buyerData('Иван', phone, ' guest+visit@example.test ')?.email).toBe('guest+visit@example.test');
+    expect(buyerData('Иван', phone, 'a..b@example.test')).toBeFalsy();
+    expect(buyerData('Иван', phone, 'a@')).toBeFalsy();
+  });
+
+  it('requests a copy from the tickets tab without sending an address', async () => {
+    api.state.start(session, phone);
+    const f = TestBed.createComponent(HistoryPage);
+    const history = f.componentInstance;
+    http.expectOne('/api/v1/cabinet/orders?limit=25&offset=0').flush({ items: [], has_more: false });
+    await f.whenStable();
+    const load = history.load(0, 'tickets');
+    const row = {
+      order_id: id, status: 'confirmed', version: 1, booking_source: 'web', can_email_ticket: true, at: '2027-01-01T04:05:00Z',
+      starts_at: '2027-01-02T05:00:00Z', ends_at: '2027-01-02T06:00:00Z', actions: ['ticket'],
+      ticket_url: '/api/v1/tickets/test', amount_kopecks: 70000, kind: 'order',
+    };
+    http.expectOne('/api/v1/cabinet/tickets?limit=25&offset=0').flush({ items: [row], has_more: false });
+    await load;
+    f.detectChanges();
+    expect(f.nativeElement.textContent).toContain('Отправить билет на почту ещё раз');
+    const pending = history.resend(history.page()!.items[0]);
+    const req = http.expectOne('/api/v1/cabinet/orders/' + id + '/mail');
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({});
+    req.flush({ queued: true }, { status: 202, statusText: 'Accepted' });
+    await pending;
+    expect(history.notice()).toContain('очередь');
   });
 
   it('keeps pass dates together after attachment and opens only the next available ticket', async () => {

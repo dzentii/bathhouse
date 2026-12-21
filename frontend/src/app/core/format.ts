@@ -196,3 +196,15 @@ export function atMidnightEkb(refresh: () => void) {
   schedule();
   return () => clearTimeout(timer);
 }
+
+export function isValidEmail(raw = ''): boolean {
+  const value = raw.trim();
+  if (!value) return true;
+  const local = value.split('@')[0];
+  return value.length <= 254 && local.length <= 64 && !local.startsWith('.') && !local.endsWith('.') &&
+    !local.includes('..') && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(value);
+}
+
+export function optionalEmail(raw = '') {
+  return raw.trim() ? { email: raw.trim() } : {};
+}

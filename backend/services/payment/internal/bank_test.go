@@ -178,6 +178,12 @@ func TestBankFlow(t *testing.T) {
 	require.Equal(t, "missing_link", items[0].Kind)
 	callback(403)
 	v.Set("checksum", acquiring.Signature(v, account.Secret))
+	// Even a correctly signed notification cannot enable local callbacks.
+	local := account
+	local.LocalPolling = true
+	s.Accounts[1] = local
+	callback(403)
+	s.Accounts[1] = account
 	callback(200)
 	callback(200)
 	step()
@@ -229,6 +235,13 @@ func TestBankIdentity(t *testing.T) {
 	state := 2
 	st := acquiring.Status{Number: strings.ReplaceAll(j.id, "-", ""), ID: j.bank, Currency: "643", Amount: 2000, State: &state}
 	require.True(t, j.matches(st))
+	sandbox := j
+	sandbox.mode = "alfa_test"
+	require.False(t, sandbox.matches(st))
+	rubles := st
+	rubles.Currency = "810"
+	require.True(t, sandbox.matches(rubles))
+	require.False(t, j.matches(rubles))
 	for _, change := range []func(*acquiring.Status){
 		func(s *acquiring.Status) { s.Amount++ },
 		func(s *acquiring.Status) { s.Currency = "840" },
@@ -239,5 +252,30 @@ func TestBankIdentity(t *testing.T) {
 		bad := st
 		change(&bad)
 		require.False(t, j.matches(bad))
+	}
+}
+
+func TestAlfaFullReversal(t *testing.T) {
+	j := job{id: uuid.NewString(), bank: uuid.NewString(), mode: "alfa_test", amount: 50000, target: 50000, inflight: 50000}
+	state := 3
+	zero, nonzero := int64(0), int64(50000)
+	st := acquiring.Status{Number: strings.ReplaceAll(j.id, "-", ""), ID: j.bank, Amount: j.amount, Currency: "810", State: &state, Info: &acquiring.Amounts{State: "REVERSED", Approved: &zero, Deposited: &zero}}
+	require.True(t, j.fullReversal(st))
+	for _, change := range []func(*job, *acquiring.Status){
+		func(j *job, _ *acquiring.Status) { j.inflight = 0 },
+		func(j *job, _ *acquiring.Status) { j.target = 25000; j.inflight = 25000 },
+		func(j *job, _ *acquiring.Status) { j.refunded = 20000 },
+		func(j *job, _ *acquiring.Status) { j.mode = "alfa_emulator" },
+		func(_ *job, s *acquiring.Status) { s.Info.Deposited = &nonzero },
+		func(_ *job, s *acquiring.Status) { s.Info.Approved = nil },
+		func(_ *job, s *acquiring.Status) { s.Info.State = "REFUNDED" },
+		func(_ *job, s *acquiring.Status) { s.Amount++ },
+		func(_ *job, s *acquiring.Status) { s.ID = uuid.NewString() },
+		func(_ *job, s *acquiring.Status) { s.State = nil },
+	} {
+		bad, v, info := j, st, *st.Info
+		v.Info = &info
+		change(&bad, &v)
+		require.False(t, bad.fullReversal(v))
 	}
 }

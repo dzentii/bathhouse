@@ -97,7 +97,7 @@
             </div>
             <div>
               <dt>Покупатель</dt>
-              <dd>{{ o.buyer.name }} · {{ o.buyer.phone }}</dd>
+              <dd>{{ o.buyer.name }} · {{ o.buyer.phone }} @if (o.buyer.email) { · {{ o.buyer.email }} }</dd>
             </div>
             <div>
               <dt>Заказ</dt>

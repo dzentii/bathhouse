@@ -78,6 +78,8 @@
             <label
               >Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="locked"
             /></label>
+            <label>Почта для билета · необязательно<input type="email" maxlength="254" [(ngModel)]="email" [disabled]="action.locked()" /></label>
+            @if (!validEmail(email)) { <small role="alert">Проверьте адрес почты</small> }
             <button
               class="primary"
               [disabled]="locked || !buyer"
@@ -262,6 +264,9 @@
               }
               @if (row.pass_id) {
                 <button [disabled]="locked" (click)="load(0, 'passes')">Мои абонементы</button>
+              }
+              @if (row.can_email_ticket && row.actions.includes('ticket') && row.ticket_url) {
+                <button [disabled]="locked" (click)="resend(row)">Отправить билет на почту ещё раз</button>
               }
               @for (a of row.actions; track a) {
                 @if (

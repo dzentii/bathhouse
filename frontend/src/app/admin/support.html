@@ -1,4 +1,5 @@
 <div class="work">
+  @if (order.buyer && order.buyer.email) { <order-mail [orderId]="order.id" /> }
   @if (admin && order.bookingSource === 'cashier') {
     @if (order.status === 'confirmed') {
       <details><summary>Привязать покупку к кабинету</summary><cash-visitor-code class="work" [bathId]="+order.banya.id" [orderId]="order.id" /></details>

@@ -168,6 +168,11 @@ def verify_cabinet(admin, order_id, order_token, cash_id):
          token=token, body={k: fresh[k] for k in ('starts_at', 'ends_at')})
     call('POST', cabinet + 'orders/' + order_id + '/attach', cabinet + 'orders/{orderID}/attach',
          token=token, body={'order_token': order_token, 'proof': proof('+79000000000', 'claim', token, order_id)})
+    for role, auth in [('admin', admin), ('cabinet', token)]:
+        path = '/api/v1/' + role + '/orders/'
+        if role == 'admin':
+            call('GET', path + order_id + '/mail', path + '{orderID}/mail', token=auth)
+        call('POST', path + order_id + '/mail', path + '{orderID}/mail', token=auth, body={}, want=409)
     call('POST', '/api/v1/admin/orders/' + cash_id + '/visitor-code', '/api/v1/admin/orders/{orderID}/visitor-code',
          token=admin, body={'purchase_verified': True})
     call('GET', cabinet + 'orders?passes=true&limit=5', token=token)

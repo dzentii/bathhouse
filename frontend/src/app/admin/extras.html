@@ -91,6 +91,7 @@
         <div class="work-row">
           <label>Имя посетителя<input maxlength="100" [(ngModel)]="visitor" /></label>
           <label>Телефон посетителя<input type="tel" placeholder="+7" [(ngModel)]="phone" /></label>
+          <label>Почта для билета · необязательно<input name="email" type="email" autocomplete="off" maxlength="254" [(ngModel)]="email" /></label> @if (!validEmail(email)) { <small role="alert">Проверьте адрес почты</small> }
         </div>
       } @else {
         <label>Количество<input type="number" min="1" [max]="p.stock ?? 100" [(ngModel)]="quantity" /></label>

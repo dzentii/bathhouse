@@ -1,0 +1,21 @@
+# Local development only. Mount a private host file in Payment alone.
+services:
+  payment:
+    user: "${ALFA_TEST_UID:?set ALFA_TEST_UID for the Docker namespace}:${ALFA_TEST_GID:?set ALFA_TEST_GID to your gid}"
+    environment:
+      SSL_CERT_FILE: /run/alfa-root.pem
+      ALLOW_ALFA_TEST: "1"
+      ACQUIRING_FILE: /run/alfa-test.json
+    volumes:
+      - type: bind
+        source: ${HOME}/.config/banya/alfa-test.json
+        target: /run/alfa-test.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${ALFA_TEST_CA:-./tmp/alfa-local/root.pem}
+        target: /run/alfa-root.pem
+        read_only: true
+        bind:
+          create_host_path: false

@@ -1,3 +1,4 @@
+import { isValidEmail } from '../core/format';
 import { KeyValuePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, computed, inject, signal, viewChild } from '@angular/core';
@@ -169,6 +170,8 @@ export class HistoryPage {
   readonly ticket = signal<{ token: string; share: boolean } | null>(null);
   readonly blocked = signal(new Set<string>());
   name = '';
+  readonly validEmail = isValidEmail;
+  email = '';
   phone = '';
   private sequence = 0;
   constructor() {
@@ -178,12 +181,12 @@ export class HistoryPage {
     return this.loading() || this.action.locked() || !!this.repeat()?.action.locked();
   }
   get buyer() {
-    return buyerData(this.name, this.phone);
+    return buyerData(this.name, this.phone, this.email);
   }
   close() {
     this.detail.set(null);
     this.ticket.set(null);
-    this.name = this.phone = '';
+    this.email = this.name = this.phone = '';
   }
   filter() {
     if (!this.action.locked()) this.action.reset();
@@ -240,6 +243,15 @@ export class HistoryPage {
       if (!this.error()) this.notice.set('Абонемент добавлен. Выберите дату, чтобы открыть билет.');
     } else if (!this.error()) this.notice.set('Заказ добавлен в кабинет.');
   }
+  resend(row: Row) {
+    if (this.locked || !row.can_email_ticket) return;
+    this.notice.set('');
+    this.action.reset();
+    return this.action.send('cabinet/orders/' + row.order_id + '/mail', {}, () => {
+      this.notice.set('Билет поставлен в очередь на отправку на почту из заказа. На стенде используется локальный ящик.');
+    });
+  }
+
   async act(row: Row, action: Action, save = false) {
     const ticketShortcut = action === 'ticket' && row.actions.includes('share_pass');
     if (
@@ -297,6 +309,7 @@ export class HistoryPage {
       }
       if (action === 'repeat_quote' || action === 'read' || (action === 'edit' && !save)) {
         this.name = String(order?.buyer?.name || '');
+        this.email = String(order?.buyer?.email || '');
         this.phone = String(order?.buyer?.phone || '');
         this.detail.set({ row: fresh, order, action });
         window.scrollTo(0, 0);

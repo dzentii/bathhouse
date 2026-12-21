@@ -145,6 +145,7 @@ func canUseOperation(role, method, pattern string) bool {
 		"POST cashier/shifts",
 		"POST cashier/shifts/{shiftID}/close",
 		"POST closures/{closureID}/orders/{orderID}/settle",
+		"GET orders/{orderID}/mail", "POST orders/{orderID}/mail",
 		"POST orders/{orderID}/visitor-code",
 		"POST orders/{orderID}/checkout",
 		"POST orders/{orderID}/overtime",

@@ -36,7 +36,7 @@ func (s *Service) callback(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(503)
 		return
 	}
-	if !ok || err != nil || a.Mode != mode || a.User != merchant || !acquiring.Verify(v, a.Secret) {
+	if !ok || err != nil || a.LocalPolling || a.Mode != mode || a.User != merchant || !acquiring.Verify(v, a.Secret) {
 		w.WriteHeader(403)
 		return
 	}
@@ -122,7 +122,13 @@ func (s *Service) reconcile(ctx context.Context) error {
 		if err = tx.Commit(ctx); err != nil {
 			return err
 		}
-		reg, regErr := a.Client().Register(ctx, acquiring.Request{Number: strings.ReplaceAll(j.id, "-", ""), Amount: j.amount, Deadline: j.deadline})
+		client := a.Client()
+		if a.LocalPolling {
+			// The browser retains the order credential in its session. Never
+			// put a token or a payment decision into the return URL.
+			client.Return += j.order
+		}
+		reg, regErr := client.Register(ctx, acquiring.Request{Number: strings.ReplaceAll(j.id, "-", ""), Amount: j.amount, Deadline: j.deadline})
 		tx, err = s.DB.Begin(ctx)
 		if err != nil {
 			return err
@@ -167,9 +173,20 @@ func (j job) emit(ctx context.Context, tx pgx.Tx, outcome string, paid *time.Tim
 // The extended status response may omit orderId. The client always requests
 // by the immutable bank ID, and orderNumber must match this attempt as well.
 func (j job) matches(st acquiring.Status) bool {
-	return st.State != nil && st.Currency == "643" && st.Amount == j.amount &&
+	return st.State != nil && st.Currency == acquiring.RubleCode(j.mode) && st.Amount == j.amount &&
 		st.Number == strings.ReplaceAll(j.id, "-", "") && j.bank != "" && (st.ID == "" || st.ID == j.bank)
 }
+
+// Alfa may settle a single full refund as a reversal. In that case the
+// deposited and refunded amounts are both zero. Never infer a partial
+// return or settle a reversal that we did not request.
+func (j job) fullReversal(st acquiring.Status) bool {
+	info := st.Info
+	return j.mode == "alfa_test" && j.amount > 0 && j.target == j.amount && j.inflight == j.target && j.refunded == 0 &&
+		j.matches(st) && *st.State == 3 && info != nil && info.State == "REVERSED" && info.Refunded == 0 &&
+		info.Approved != nil && *info.Approved == 0 && info.Deposited != nil && *info.Deposited == 0
+}
+
 func (j job) recordRegistration(ctx context.Context, tx pgx.Tx, reg acquiring.Registration, err error) error {
 	if err != nil {
 		return j.finish(ctx, tx, "register", "uncertain", 5)
@@ -191,6 +208,11 @@ func (j job) run(ctx context.Context, tx pgx.Tx, p acquiring.Provider) error {
 			return j.finish(ctx, tx, "lookup", "blocked", 60)
 		}
 		st, err := lookup.Lookup(ctx, number)
+		// No bank ID or payment form was ever saved. Only close an expired
+		// UAT registration on an explicit not-found reply, never on a timeout.
+		if j.mode == "alfa_test" && j.target == 0 && errors.Is(err, acquiring.ErrOrderNotFound) && time.Now().After(j.deadline.Add(time.Minute)) {
+			return j.emit(ctx, tx, "declined", nil)
+		}
 		if err != nil {
 			return j.finish(ctx, tx, "lookup", "uncertain", 60)
 		}
@@ -222,6 +244,12 @@ func (j job) run(ctx context.Context, tx pgx.Tx, p acquiring.Provider) error {
 		return j.finish(ctx, tx, "status", "mismatch", 60)
 	}
 	if j.target > 0 {
+		if j.fullReversal(st) {
+			if _, err = tx.Exec(ctx, "UPDATE attempts SET bank_refunded=refund_target,refund_inflight=NULL,updated_at=now() WHERE id=$1", j.id); err != nil {
+				return err
+			}
+			return j.finish(ctx, tx, "refund", "reversed", 0)
+		}
 		if st.Info == nil || (*st.State != 2 && *st.State != 4) || st.Info.Refunded < j.refunded || st.Info.Refunded > j.target {
 			return j.finish(ctx, tx, "refund", "mismatch", 60)
 		}
@@ -271,7 +299,7 @@ func (j job) run(ctx context.Context, tx pgx.Tx, p acquiring.Provider) error {
 		return j.emit(ctx, tx, "success", paid)
 	case 3, 6:
 		return j.emit(ctx, tx, "declined", nil)
-	case 0:
+	case 0, 5: // Registered or awaiting the 3-D Secure challenge.
 		if time.Now().After(j.deadline.Add(time.Minute)) {
 			return j.finish(ctx, tx, "status", "expired_unconfirmed", 300)
 		}

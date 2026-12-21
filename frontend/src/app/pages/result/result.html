@@ -181,6 +181,14 @@
         }
       }
       @if (o && (view() === 'success' || (balance(o) && view() === 'declined'))) {
+        @if (!o.fullyReturned) {
+          <p><strong>{{o.banya.name}} · {{o.department.name}}</strong><br>
+            {{long(o.selection.date)}} · {{o.selection.start}}–{{o.selection.end}} по Екатеринбургу<br>
+            {{o.selection.kind === 'sauna' ? 'Помещение' : 'Места'}} · {{o.returnedLabels?.length ? 'см. актуальный билет' : places(o.selection)}}</p>
+          @if (o.buyer.email) {
+            <p class="note">Почта для {{balance(o) ? 'подтверждения предоплаты' : 'билета'}} · {{o.buyer.email}}. На стенде письма доступны только в локальном ящике.</p>
+          }
+        }
         @if (o.canRequest && !inCabinet()) {
           <button class="btn btn-ghost" (click)="cancel(o)" [disabled]="sending()">Запросить отмену</button>
         }

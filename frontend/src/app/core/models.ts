@@ -155,7 +155,7 @@ export interface Guests {
   children: (number | null)[];
 }
 
-export interface Buyer { name: string; phone: string }
+export interface Buyer { name: string; phone: string; email?: string }
 
 export interface QuoteLine { label: string; amount: Kopecks }
 export interface Quote extends QuoteDetails { resourceLabels?: string[]; lines: QuoteLine[]; total: Kopecks; tariffName: string; currency?: 'RUB' }

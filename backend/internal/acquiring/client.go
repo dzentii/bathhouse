@@ -17,9 +17,11 @@ import (
 )
 
 const TestOrigin = "https://alfa.rbsuat.com"
+const TestFormOrigin = "https://uatpayment2way.com"
 const EmulatorOrigin = "http://alfa-emulator:8080"
 const PublicOrigin = "http://127.0.0.1:18191"
 
+var ErrOrderNotFound = errors.New("bank order not found by order number")
 var ErrInvalid = errors.New("invalid gateway reply")
 
 type Request struct {
@@ -46,7 +48,10 @@ type Status struct {
 	Info      *Amounts `json:"paymentAmountInfo,omitempty"`
 }
 type Amounts struct {
-	Refunded int64 `json:"refundedAmount"`
+	State     string `json:"paymentState,omitempty"`
+	Approved  *int64 `json:"approvedAmount,omitempty"`
+	Deposited *int64 `json:"depositedAmount,omitempty"`
+	Refunded  int64  `json:"refundedAmount"`
 }
 type Provider interface {
 	Register(context.Context, Request) (Registration, error)
@@ -91,9 +96,19 @@ func (c Client) call(ctx context.Context, method string, v url.Values, out any) 
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, 65537))
 	var code struct {
-		Code json.Number `json:"errorCode"`
+		Code    json.Number `json:"errorCode"`
+		Message string      `json:"errorMessage"`
+		ID      string      `json:"orderId"`
+		State   *int        `json:"orderStatus"`
 	}
-	if err != nil || len(b) > 65536 || json.Unmarshal(b, &code) != nil || code.Code != "0" && !(method == "register" && code.Code == "") {
+	if err != nil || len(b) > 65536 || json.Unmarshal(b, &code) != nil {
+		return ErrInvalid
+	}
+	if method == "getOrderStatusExtended" && v.Get("orderNumber") != "" && code.Code == "6" &&
+		code.Message == "Заказ не найден" && code.ID == "" && code.State == nil {
+		return ErrOrderNotFound
+	}
+	if code.Code != "0" && !(method == "register" && code.Code == "") {
 		return ErrInvalid
 	}
 	if out != nil && json.Unmarshal(b, out) != nil {
@@ -101,15 +116,36 @@ func (c Client) call(ctx context.Context, method string, v url.Values, out any) 
 	}
 	return nil
 }
+
+// Alfa UAT uses the bank's ruble code. The local emulator uses ISO 4217.
+func RubleCode(mode string) string {
+	if mode == "alfa_test" {
+		return "810"
+	}
+	return "643"
+}
+
+func (c Client) allowedForm(u *url.URL) bool {
+	if u.User != nil || !strings.HasPrefix(u.Path, "/") {
+		return false
+	}
+	origin := u.Scheme + "://" + u.Host
+	return origin == c.Public || (c.Origin == TestOrigin && origin == TestFormOrigin)
+}
+
 func (c Client) Register(ctx context.Context, r Request) (Registration, error) {
 	var a Registration
 	ttl := int64(time.Until(r.Deadline) / time.Second)
 	if ttl < 1 {
 		return a, ErrInvalid
 	}
-	err := c.call(ctx, "register", url.Values{"orderNumber": {r.Number}, "amount": {strconv.FormatInt(r.Amount, 10)}, "currency": {"643"}, "returnUrl": {c.Return}, "sessionTimeoutSecs": {strconv.FormatInt(ttl, 10)}}, &a)
+	currency := "643"
+	if c.Origin == TestOrigin {
+		currency = RubleCode("alfa_test")
+	}
+	err := c.call(ctx, "register", url.Values{"orderNumber": {r.Number}, "amount": {strconv.FormatInt(r.Amount, 10)}, "currency": {currency}, "returnUrl": {c.Return}, "sessionTimeoutSecs": {strconv.FormatInt(ttl, 10)}}, &a)
 	u, e := url.Parse(a.FormURL)
-	if err != nil || a.OrderID == "" || len(a.OrderID) > 36 || e != nil || u.User != nil || u.Scheme+"://"+u.Host != c.Public || !strings.HasPrefix(u.Path, "/") {
+	if err != nil || a.OrderID == "" || len(a.OrderID) > 36 || e != nil || !c.allowedForm(u) {
 		return Registration{}, ErrInvalid
 	}
 	return a, nil
@@ -132,7 +168,10 @@ func (c Client) status(ctx context.Context, id, number string) (Status, error) {
 		return Status{}, ErrInvalid
 	}
 	var a Status
-	if c.call(ctx, "getOrderStatusExtended", v, &a) != nil || a.State == nil {
+	if err := c.call(ctx, "getOrderStatusExtended", v, &a); err != nil {
+		return Status{}, err
+	}
+	if a.State == nil {
 		return Status{}, ErrInvalid
 	}
 	for _, attr := range a.Attributes {

@@ -21,7 +21,7 @@ import {
   dateLong,
   dateTimeEkb,
   durationLabel,
-  isValidPhone,
+  isValidEmail, optionalEmail, isValidPhone,
   normalizePhone,
   timeEkb,
   todayEkb,
@@ -141,6 +141,7 @@ export class AdminTodayPage {
   );
   readonly seatsRemoved = signal<string[]>([]);
   name = '';
+  email = '';
   phone = '';
   reason = '';
   channel: StaffBookingChannel = 'phone';
@@ -539,8 +540,9 @@ export class AdminTodayPage {
       return;
     if (this.moveId() && (!this.mayMove() || this.moveNeedsRefresh() || this.move.isLoading()))
       return;
-    const buyer = { name: this.name.trim(), phone: normalizePhone(this.phone) };
+    const buyer = { name: this.name.trim(), phone: normalizePhone(this.phone), ...optionalEmail(this.email) };
     const reason = this.reason.trim();
+    if (!original && !isValidEmail(this.email)) { this.error.set('Проверьте адрес почты покупателя'); return; }
     if (original ? !reason : !buyer.name || !isValidPhone(this.phone)) {
       this.error.set(original ? 'Укажите причину переноса.' : 'Укажите имя и телефон покупателя.');
       return;
@@ -594,7 +596,7 @@ export class AdminTodayPage {
       next: (o) => {
         this.retryOperation.set(undefined);
         this.busy.set(false);
-        this.name = this.phone = this.reason = '';
+        this.name = this.email = this.phone = this.reason = '';
         this.resetSelection();
         void this.router.navigate(['/admin/orders', o.id], {
           queryParams: operation.isMove && o.ticketToken && !o.pendingMove ? { moved: 1 } : undefined,

@@ -2,12 +2,12 @@
 export type VisitorSession = { id: string; token: string };
 export type VisitorOK = { ok: unknown };
 export type VisitorProfile = { id: string; phone: string; name: string; verified_at: string; sessions: Array<{ id: string; current: boolean; expires_at: string }> };
-export type CabinetPage = { items: Array<{ pass_name?: string; pass_price_kopecks?: number; pass_seat?: string; pass_state?: "upcoming" | "inside" | "visited" | "past" | "cancelled" | "returned" | "unavailable"; pass_id?: string; order_id: string; status: string; department_id: string; starts_at: string; ends_at: string; booking_source: string; version: number; at: string; kind: "order" | "visit" | "ticket" | "deposit" | "balance" | "overtime" | "refund" | "move_charge" | "move_refund"; withheld_kopecks?: number; move_due_kopecks?: number; balance_due_kopecks?: number; deposit_paid_kopecks?: number; amount_kopecks: number; seat_index: number; exited_at?: string; actions: Array<"read" | "edit" | "hold" | "release" | "pay" | "pay_balance" | "pay_move" | "request_cancellation" | "ticket" | "share_pass" | "reissue_ticket" | "repeat_quote">; ticket_url?: string }>; has_more: boolean };
+export type CabinetPage = { items: Array<{ can_email_ticket?: boolean; pass_name?: string; pass_price_kopecks?: number; pass_seat?: string; pass_state?: "upcoming" | "inside" | "visited" | "past" | "cancelled" | "returned" | "unavailable"; pass_id?: string; order_id: string; status: string; department_id: string; starts_at: string; ends_at: string; booking_source: string; version: number; at: string; kind: "order" | "visit" | "ticket" | "deposit" | "balance" | "overtime" | "refund" | "move_charge" | "move_refund"; withheld_kopecks?: number; move_due_kopecks?: number; balance_due_kopecks?: number; deposit_paid_kopecks?: number; amount_kopecks: number; seat_index: number; exited_at?: string; actions: Array<"read" | "edit" | "hold" | "release" | "pay" | "pay_balance" | "pay_move" | "request_cancellation" | "ticket" | "share_pass" | "reissue_ticket" | "repeat_quote">; ticket_url?: string }>; has_more: boolean };
 export type CabinetDraft = { order: Order };
 export type Error = { error: { code: string; message: string; details?: ResourceConflictDetails } };
 export type ResourceConflictDetails = { resource_ids: Array<string> };
 export type Guest = { category?: "adult" | "child"; age?: number; count: number };
-export type Buyer = { name: string; phone: string };
+export type Buyer = { email?: string; name: string; phone: string };
 export type Selection = { guardian_seats?: Array<number>; department_id: string; resource_ids: Array<string>; starts_at: string; ends_at: string; guests: Array<Guest> };
 export type Resource = { id: string; label: string; x: number; y: number; state?: "free" | "held" | "booked" | "blocked"; version?: number; active?: boolean };
 export type Slot = { channel?: "online" | "counter"; start: string; end: string; gender: "male" | "female" | "mixed" };

@@ -82,6 +82,13 @@
                      [class.invalid]="showErrors() && phoneError()" [attr.aria-invalid]="showErrors() && !!phoneError()" aria-describedby="phone-err">
               @if (showErrors() && phoneError(); as m) { <span id="phone-err" class="field-error">{{ m }}</span> }
             </div>
+            <div class="field">
+              <label for="email">Электронная почта для билета · необязательно</label>
+              <input id="email" name="email" class="inp" type="email" autocomplete="email" placeholder="name@example.ru" maxlength="254"
+                [ngModel]="d.buyer.email" (ngModelChange)="setBuyer({email: $event})"
+                [attr.aria-invalid]="emailError()" aria-describedby="email-note">
+              <span id="email-note" [class]="emailError() ? 'field-error' : 'note'">{{ emailError() ? 'Проверьте адрес, например name@example.ru' : 'На тестовом стенде письма остаются в локальном ящике.' }}</span>
+            </div>
           </div>
           @if (!api.supportsCabinet) {
           } @else if (customer.isLoggedIn()) {

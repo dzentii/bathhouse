@@ -84,6 +84,10 @@ func authorize(o Order, token string) error {
 	return nil
 }
 func normalizeBuyer(b Buyer) (Buyer, error) {
+	b.Email = strings.TrimSpace(b.Email)
+	if b.Email != "" && !validMail(b.Email) {
+		return b, platform.Bad("Проверьте адрес электронной почты")
+	}
 	b.Name = strings.TrimSpace(b.Name)
 	if b.Name == "" || len([]rune(b.Name)) > 100 {
 		return b, platform.Bad("Имя обязательно, не более 100 символов")

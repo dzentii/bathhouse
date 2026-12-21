@@ -128,7 +128,7 @@ export interface WOrder extends Pick<import('./contract').Order,
   department_id: string;
   status: WOrderStatus;
   selection: WSelection;
-  buyer: { name?: string; phone?: string };
+  buyer: { name?: string; phone?: string; email?: string };
   quote: WQuote;
   amount_kopecks: number;
   created_at: string;

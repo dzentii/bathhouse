@@ -24,6 +24,7 @@
       <dl class="dl">
         @if (o.buyer.name) { <dt>Имя</dt><dd>{{ o.buyer.name }}</dd> }
         @if (o.buyer.phone) { <dt>Телефон</dt><dd>{{ o.buyer.phone }}</dd> }
+        @if (o.buyer.email) { <dt>Почта</dt><dd>{{ o.buyer.email }}</dd> }
         @if (!o.buyer.name && !o.buyer.phone) {
           <dt>Контакты</dt><dd>Недоступны</dd>
         }

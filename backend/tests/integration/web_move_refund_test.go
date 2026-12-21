@@ -28,7 +28,7 @@ func TestWebMoveRefund(t *testing.T) {
 			phone := testPhone()
 			token := visitor.register(phone, uuid.NewString())["token"].(string)
 			var c created
-			s.call("POST", "/api/v1/cabinet/orders", token, "", map[string]any{"selection": source, "buyer": map[string]string{"name": "Посетитель", "phone": phone}}, 201, &c)
+			s.call("POST", "/api/v1/cabinet/orders", token, "", map[string]any{"selection": source, "buyer": map[string]string{"name": "Посетитель", "phone": phone, "email": "visitor+" + uuid.NewString() + "@example.test"}}, 201, &c)
 			c.Token = token
 			h := s.hold(c)
 			initial := h.Order.Amount
@@ -36,6 +36,7 @@ func TestWebMoveRefund(t *testing.T) {
 			id := c.Order.ID
 			public := "/api/v1/orders/" + id
 			path := "/api/v1/admin/orders/" + id
+			mail := watchMail(t, s, id, token, s.admin)
 			pay := func(part string, amount int64) {
 				body := paymentBody(h, "success")
 				body["part"], body["amount_kopecks"] = part, amount
@@ -45,9 +46,12 @@ func TestWebMoveRefund(t *testing.T) {
 			}
 			if mode == "sauna" {
 				pay("deposit", original/2)
+				mail("deposit")
 				pay("balance", original/2)
+				mail("balance")
 			} else {
 				pay("full", original)
+				mail("ticket")
 			}
 			var o staffOrderView
 			s.call("GET", path, s.admin, "", nil, 200, &o)
@@ -130,6 +134,7 @@ func TestWebMoveRefund(t *testing.T) {
 					require.True(t, o.Selection.StartsAt.Equal(start))
 					require.Equal(t, price, o.Amount)
 					original += diff
+					mail("move")
 					continue
 				}
 				old, err := url.Parse(o.TicketURL)
@@ -154,10 +159,12 @@ func TestWebMoveRefund(t *testing.T) {
 				require.Equal(t, "mock", view.Reconciliation.State)
 				require.Equal(t, original, view.Recorded)
 				require.Equal(t, price, o.Amount)
+				mail("move")
 			}
 			in := map[string]any{"version": o.Version, "expected_amount_kopecks": o.Amount}
 			s.call("POST", path+"/refund", s.admin, "", in, 200, nil)
 			s.call("POST", path+"/refund", s.admin, "", in, 409, nil)
+			mail("refund")
 			var check struct {
 				Net            int64 `json:"net_kopecks"`
 				Refunded       int64 `json:"refunded_kopecks"`

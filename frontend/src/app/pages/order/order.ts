@@ -10,7 +10,7 @@ import { map, of } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { ApiError, Guests } from '../../core/models';
-import { ageText, asApiError, dateLong, guestsCount, isValidPhone, normalizePhone, resourcesText, uuidv4 } from '../../core/format';
+import { ageText, asApiError, dateLong, guestsCount, isValidEmail, optionalEmail, isValidPhone, normalizePhone, resourcesText, uuidv4 } from '../../core/format';
 import { CustomerAuth } from '../../core/customer-auth.service';
 import { SiteHeader } from '../../shared/site-header';
 import { Notice } from '../../shared/notice';
@@ -57,7 +57,7 @@ export class OrderPage {
     const p = this.customer.profile();
     const d = this.draft();
     if (p && d && !d.buyer.name.trim() && !d.buyer.phone.trim()) {
-      this.store.update({ buyer: { name: [p.firstName, p.lastName].filter(Boolean).join(' '), phone: p.phone } });
+      this.store.update({ buyer: { ...d.buyer, name: [p.firstName, p.lastName].filter(Boolean).join(' '), phone: p.phone } });
     }
   }
   readonly busy = signal(false);
@@ -172,6 +172,7 @@ export class OrderPage {
   });
 
   readonly nameError = computed(() => (this.draft()?.buyer.name.trim() ? null : 'Укажите имя'));
+  readonly emailError = computed(() => !isValidEmail(this.draft()?.buyer.email));
   readonly phoneError = computed(() => (isValidPhone(this.draft()?.buyer.phone ?? '') ? null : 'Введите номер телефона полностью'));
 
   fieldError(field: string): string | null { const e = this.error(); return e?.field === field ? e.message : null; }
@@ -203,7 +204,7 @@ export class OrderPage {
   }
   ageLabel(a: number): string { return a === 0 ? 'до 1 года' : ageText(a); }
 
-  setBuyer(patch: Partial<{ name: string; phone: string }>): void {
+  setBuyer(patch: Partial<{ name: string; phone: string; email: string }>): void {
     const d = this.draft();
     if (!d) return;
     this.store.update({ buyer: { ...d.buyer, ...patch } });
@@ -216,11 +217,11 @@ export class OrderPage {
     const q = this.q();
     this.showErrors.set(true);
     if (!d || !q || this.busy() || this.unavailable() || this.quote.isLoading()) return;
-    if (!this.guestsValid() || this.nameError() || this.phoneError()) {
+    if (!this.guestsValid() || this.nameError() || this.phoneError() || this.emailError()) {
       setTimeout(() => document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       return;
     }
-    const buyer = { name: d.buyer.name.trim(), phone: normalizePhone(d.buyer.phone) };
+    const buyer = { ...optionalEmail(d.buyer.email), name: d.buyer.name.trim(), phone: normalizePhone(d.buyer.phone) };
     // Один ключ на одно и то же содержимое: повторное нажатие или сетевой повтор не создаст второе удержание.
     const payload = JSON.stringify([d.selection, d.guests, buyer, q.total]);
     if (this.idemKey?.payload !== payload) this.idemKey = { payload, key: uuidv4() };

@@ -1,7 +1,7 @@
 import { Component, Input, OnInit, output } from '@angular/core';
 import { Workspace, controls } from './workspace';
 import { CashVisitorCode } from './visitor-code';
-import { addDays, dateLong, isValidPhone, normalizePhone, nowEkbMinutes, toMinutes } from '../core/format';
+import { addDays, dateLong, isValidEmail, optionalEmail, isValidPhone, normalizePhone, nowEkbMinutes, toMinutes } from '../core/format';
 import { daySlots } from '../core/closures';
 import type { BookingConfig, ExtraCatalog, ExtraProduct, ExtraIssues, ExtraRequest, ExtraReceipt, Layout, ManagedDepartment } from '../core/api/contract';
 
@@ -43,6 +43,8 @@ export class Extras extends Workspace implements OnInit {
   dates: string[] = [];
   seat = '';
   visitor = '';
+  readonly validEmail = isValidEmail;
+  email = '';
   phone = '';
   search = '';
   get path() { return this.base + '/extras'; }
@@ -65,7 +67,7 @@ export class Extras extends Workspace implements OnInit {
     const p = this.selected;
     return !!this.shiftId && !!p && this.unit.active && Number.isInteger(this.quantity) && this.quantity >= 1 &&
       this.quantity <= Math.min(100, p.stock ?? 100) &&
-      (p.kind !== 'pass' || (!!this.seat && !!this.interval && this.first >= this.today && this.first <= this.lastStart && this.dates.length > 0 && !!this.visitor.trim() && isValidPhone(this.phone)));
+      (p.kind !== 'pass' || (!!this.seat && !!this.interval && this.first >= this.today && this.first <= this.lastStart && this.dates.length > 0 && !!this.visitor.trim() && isValidPhone(this.phone) && isValidEmail(this.email)));
   }
   ngOnInit() {
     this.dep = this.unit.id;
@@ -112,7 +114,7 @@ export class Extras extends Workspace implements OnInit {
     this.receipt = undefined;
     if (p.kind !== 'pass') return;
     this.config = this.layout = undefined;
-    this.visitor = this.phone = this.seat = '';
+    this.visitor = this.email = this.phone = this.seat = '';
     this.run(async () => {
       const [cfg, layout] = await Promise.all([
         this.api.get<BookingConfig>(this.base + '/booking-config', {}, true),
@@ -146,7 +148,7 @@ export class Extras extends Workspace implements OnInit {
     if (p.kind === 'pass') {
       const [start, end] = this.interval.split('|');
       body.pass = { dates: this.dates, start, end, resource_id: this.seat,
-        buyer: { name: this.visitor.trim(), phone: normalizePhone(this.phone) } };
+        buyer: { name: this.visitor.trim(), phone: normalizePhone(this.phone), ...optionalEmail(this.email) } };
       summary += ' · место ' + this.layout?.resources.find(r => r.id === this.seat)?.label +
         ' · ' + start + '–' + end + '\n' + this.dates.map(dateLong).join(', ');
     }
@@ -155,7 +157,7 @@ export class Extras extends Workspace implements OnInit {
       this.receipt = await this.api.send<ExtraReceipt>(this.path + '/sales', body);
       this.lastName = summary;
       this.selected = undefined;
-      this.visitor = this.phone = this.search = '';
+      this.visitor = this.email = this.phone = this.search = '';
       this.paid.emit();
       await this.reload();
     }, async () => {

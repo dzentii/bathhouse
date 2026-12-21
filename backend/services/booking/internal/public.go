@@ -41,6 +41,8 @@ func (s *Service) Routes(r chi.Router) {
 	})
 	r.Group(func(r chi.Router) {
 		r.Use(platform.AdminOnly(s.Config), s.authorizeBathRoute, platform.RequireIdempotency(s.Config.InternalKey))
+		r.Get("/api/v1/admin/orders/{orderID}/mail", s.mailHistory)
+		r.Post("/api/v1/admin/orders/{orderID}/mail", s.resendMail)
 		r.Post("/api/v1/admin/orders/{orderID}/visitor-code", s.cashCode)
 		r.Get("/api/v1/admin/cashier/shifts/{shiftID}/sales", s.shiftSales)
 		r.Get("/api/v1/admin/departments/{departmentID}/extras", s.extras)
@@ -223,6 +225,10 @@ func Start(ctx context.Context) error {
 	var wg sync.WaitGroup
 	defer func() { stop(); wg.Wait() }()
 	wg.Add(6)
+	if s.mailEnabled() {
+		wg.Add(1)
+		go func() { defer wg.Done(); s.runMail(work) }()
+	}
 	go func() { defer wg.Done(); s.runRefundChecks(work) }()
 	go func() { defer wg.Done(); s.runLayouts(work) }()
 	go func() { defer wg.Done(); platform.RunPublisher(work, db, c) }()

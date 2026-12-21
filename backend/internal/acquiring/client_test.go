@@ -91,3 +91,81 @@ func TestLookupRequiresMatchingIdentifiers(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalPollingOnlyForDevelopmentSandbox(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("ALLOW_ALFA_TEST", "1")
+	path := t.TempDir() + "/account.json"
+	a := Account{Mode: "alfa_test", User: "sandbox-api", Password: uuid.NewString(), Return: "http://localhost:4200/result/", LocalPolling: true, Organization: "test"}
+	write := func(account Account) {
+		data, err := json.Marshal(Accounts{1: account, 2: account})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, data, 0600))
+	}
+	write(a)
+	accounts, err := Load(path, false)
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
+	require.Equal(t, TestOrigin, accounts[2].Client().Origin)
+	require.Empty(t, accounts[1].Secret)
+	_, err = Load(path, true)
+	require.Error(t, err)
+	for _, change := range []func(*Account){
+		func(a *Account) { a.Return = "http://localhost:4200.example.org/result/" },
+		func(a *Account) { a.Return = "http://localhost:4200/result/?token=x" },
+		func(a *Account) { a.Mode = "alfa_live" },
+		func(a *Account) { a.Secret = uuid.NewString() },
+		func(a *Account) { a.LocalPolling = false; a.Return = "https://example.org/" },
+	} {
+		bad := a
+		change(&bad)
+		write(bad)
+		_, err = Load(path, false)
+		require.Error(t, err)
+	}
+	write(a)
+	t.Setenv("APP_ENV", "production")
+	_, err = Load(path, false)
+	require.Error(t, err)
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("ALLOW_ALFA_TEST", "")
+	_, err = Load(path, false)
+	require.Error(t, err)
+}
+
+func TestAlfaFormOrigins(t *testing.T) {
+	bank := Account{Mode: "alfa_test"}.Client()
+	for raw, want := range map[string]bool{
+		TestOrigin + "/checkout":                           true,
+		TestFormOrigin + "/checkout":                       true,
+		"http://uatpayment2way.com/checkout":               false,
+		"https://uatpayment2way.com.evil.example/checkout": false,
+		"https://example.com@uatpayment2way.com/checkout":  false,
+		"https://uatpayment2way.com:444/checkout":          false,
+	} {
+		u, err := url.Parse(raw)
+		require.NoError(t, err)
+		require.Equal(t, want, bank.allowedForm(u), raw)
+		require.False(t, Account{Mode: "alfa_emulator"}.Client().allowedForm(u))
+	}
+}
+
+func TestBankOrderNotFoundOnlyOnExplicitLookup(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		want  error
+	}{
+		{`{"errorCode":"6","errorMessage":"Заказ не найден"}`, ErrOrderNotFound},
+		{`{"errorCode":"6","errorMessage":"Заказ не найден","orderStatus":2}`, ErrInvalid},
+		{`{"errorCode":"6","errorMessage":"Ошибка"}`, ErrInvalid},
+		{`{"errorCode":"5","errorMessage":"Заказ не найден"}`, ErrInvalid},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(tc.reply)) }))
+		client := Client{Origin: server.URL}
+		_, err := client.Lookup(context.Background(), "test")
+		require.ErrorIs(t, err, tc.want)
+		_, err = client.Status(context.Background(), "bank-id")
+		require.ErrorIs(t, err, ErrInvalid)
+		server.Close()
+	}
+}

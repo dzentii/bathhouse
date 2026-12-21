@@ -43,6 +43,9 @@ func TestCashierRolesAndSale(t *testing.T) {
 	body := map[string]any{"selection": sel, "buyer": map[string]string{"name": "Test", "phone": "+79000000043"}, "expected_amount_kopecks": price.Amount, "hold_minutes": 31}
 	s.call("POST", base, cashier, "", body, 400, nil)
 	body["hold_minutes"] = 3
+	body["buyer"].(map[string]string)["email"] = "invalid"
+	s.call("POST", base, cashier, "", body, 400, nil)
+	body["buyer"].(map[string]string)["email"] = "cashier@example.test"
 	web := s.create(sel)
 	type view struct {
 		staffOrderView
@@ -94,6 +97,10 @@ func TestCashierRolesAndSale(t *testing.T) {
 	s.call("POST", shifts+"/"+shift.ID+"/close", s.admin, "", closeShift, 200, nil)
 
 	require.NotEmpty(t, again.TicketURL)
+	mailPath := "/api/v1/admin/orders/" + again.ID + "/mail"
+	s.call("GET", mailPath, accountant, "", nil, 403, nil)
+	s.call("POST", mailPath, manager, "", map[string]any{}, 403, nil)
+	watchMail(t, s, again.ID, "", cashier)("ticket")
 	ticket, err := url.Parse(again.TicketURL)
 	require.NoError(t, err)
 	var pass struct {

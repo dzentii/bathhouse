@@ -140,11 +140,11 @@ func TestChildrenDoNotTakeSeats(t *testing.T) {
 	require.Error(t, ValidateSelection(d, s, local("2026-11-10 00:00"), true))
 }
 func TestPhoneAndCapabilities(t *testing.T) {
-	b, e := normalizeBuyer(Buyer{"  Иван  ", "8 (900) 123-45-67"})
+	b, e := normalizeBuyer(Buyer{"", "  Иван  ", "8 (900) 123-45-67"})
 	require.NoError(t, e)
 	require.Equal(t, "+79001234567", b.Phone)
 	require.Equal(t, "Иван", b.Name)
-	_, e = normalizeBuyer(Buyer{"Иван", "123x4567890"})
+	_, e = normalizeBuyer(Buyer{"", "Иван", "123x4567890"})
 	require.Error(t, e)
 	require.NotEqual(t, capability("id", "key", "order"), capability("id", "key", "ticket"))
 }

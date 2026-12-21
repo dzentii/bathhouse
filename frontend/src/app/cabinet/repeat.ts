@@ -1,3 +1,4 @@
+import { isValidEmail, optionalEmail } from '../core/format';
 import { Component, inject, input, output, signal, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CabinetDraft, Quote, Selection, Layout } from '../core/api/contract';
@@ -5,8 +6,9 @@ import { CheckoutStore } from '../core/checkout.store';
 import { dateTimeEkb, formatMoney, timeEkb, todayEkb, addDays } from '../core/format';
 import { VisitorAction, VisitorStatus, phoneNumber, phonePattern } from './visitor-api';
 
-export function buyerData(name: string, phone: string) {
-  const buyer = { name: name.trim(), phone: phoneNumber(phone) };
+export function buyerData(name: string, phone: string, email = '') {
+  if (!isValidEmail(email)) return null;
+  const buyer = { ...optionalEmail(email), name: name.trim(), phone: phoneNumber(phone) };
   return buyer.name && [...buyer.name].length <= 100 && phonePattern.test(buyer.phone)
     ? buyer
     : null;
@@ -71,6 +73,8 @@ export class CabinetQuote {
         <label
           >Телефон покупателя<input type="tel" [(ngModel)]="phone" [disabled]="action.locked()"
         /></label>
+        <label>Почта для билета · необязательно<input type="email" maxlength="254" [(ngModel)]="email" [disabled]="action.locked()" /></label>
+        @if (!validEmail(email)) { <small role="alert">Проверьте адрес почты</small> }
         <label
           ><input type="checkbox" [(ngModel)]="accepted" [disabled]="action.locked()" />Я проверил
           время, места, состав и возраст гостей и согласен со стоимостью.</label
@@ -174,10 +178,12 @@ export class RepeatOrder implements OnInit {
   end = '';
 
   name = '';
+  readonly validEmail = isValidEmail;
+  email = '';
   phone = '';
   accepted = false;
   get buyer() {
-    return buyerData(this.name, this.phone);
+    return buyerData(this.name, this.phone, this.email);
   }
   calculate() {
     const ids = this.selected;

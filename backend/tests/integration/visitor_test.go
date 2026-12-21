@@ -309,6 +309,7 @@ func TestVisitorCash(t *testing.T) {
 	issue := func() string {
 		return s.write("admin/orders/"+o.ID+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)["claim_code"].(string)
 	}
+	s.write("cabinet/orders/"+o.ID+"/mail", a, "", map[string]any{}, 404)
 	old := issue()
 	fresh := issue()
 	target := "cabinet/orders/" + o.ID + "/attach"

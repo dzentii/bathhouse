@@ -21,6 +21,7 @@ import (
 const ticketWarning = "Тестовый билет: не является чеком, подтверждением реальной оплаты или разрешением на фактический проход."
 
 type Ticket struct {
+	BuyerName        string     `json:"-"`
 	Generation       int        `json:"-"`
 	Manual           string     `json:"manual_code,omitempty"`
 	Refunded         int64      `json:"refunded_kopecks,omitempty"`
@@ -39,11 +40,14 @@ type Ticket struct {
 }
 
 func (s *Service) loadTicket(ctx context.Context, token string) (Ticket, error) {
+	return s.readTicket(ctx, s.DB, token)
+}
+func (s *Service) readTicket(ctx context.Context, db queryer, token string) (Ticket, error) {
 	t := Ticket{Status: "confirmed", TestMode: true, Warning: ticketWarning}
 	if len(token) != 64 {
 		return t, platform.Err(404, "not_found", "Билет не найден")
 	}
-	err := s.DB.QueryRow(ctx, "SELECT id::text,quote,coalesce(balance_paid_at,confirmed_at),returned_seats,refunded_kopecks,ticket_generation FROM orders o WHERE "+settledForEntry+" AND ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt, &t.Returned, &t.Refunded, &t.Generation)
+	err := db.QueryRow(ctx, "SELECT id::text,quote,coalesce(balance_paid_at,confirmed_at),returned_seats,refunded_kopecks,ticket_generation FROM orders o WHERE "+settledForEntry+" AND ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt, &t.Returned, &t.Refunded, &t.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Билет не найден")
 	}
@@ -278,6 +282,9 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 	}
 	q := t.Visit
 	rows := []row{{"САНДУНОВСКИЕ БАНИ", 20, true}, {"ТЕСТОВЫЙ ЭЛЕКТРОННЫЙ БИЛЕТ", 14, true}, {"Заказ: " + t.OrderID, 10, false}, {"", 6, false}, {q.BathName, 14, true}, {q.BathAddress, 11, false}, {q.DepartmentName, 12, true}, {"Начало: " + q.StartsAt.In(Location).Format("02.01.2006 15:04") + " (Екатеринбург)", 11, false}, {"Окончание: " + q.EndsAt.In(Location).Format("02.01.2006 15:04"), 11, false}, {"", 6, false}}
+	if t.BuyerName != "" {
+		rows = append(rows, row{"Покупатель · " + t.BuyerName, 11, true})
+	}
 	if t.Manual != "" && len(t.Passes) == 0 {
 		rows = append(rows, row{"Код для ручного ввода " + printCode(t.Manual), 11, true})
 	}

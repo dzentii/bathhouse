@@ -1,3 +1,4 @@
+import { OrderMail } from './order-mail';
 import { Extras } from './extras';
 import { WalkPrices } from '../shared/walk-prices';
 import { NgTemplateOutlet } from '@angular/common';
@@ -29,14 +30,14 @@ import {
   PaymentLink,
   Layout,
 } from '../core/api/contract';
-import { addDays, dateLong, saunaLastDate, uuidv4, isValidPhone, normalizePhone } from '../core/format';
+import { addDays, dateLong, saunaLastDate, uuidv4, isValidEmail, optionalEmail, isValidPhone, normalizePhone } from '../core/format';
 import { SeatMap } from '../shared/seat-map';
 import { Admission, TicketCheck } from './admission';
 import { CashVisitorCode } from './visitor-code';
 type Checkout = Pick<Order, 'version' | 'quote'> & { id: string; expires_at?: string };
 
 type Sale = { key: string; path: string; body: object; bath: number; actor?: string };
-@Component({ imports: [Extras, WalkPrices, NgTemplateOutlet, GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode], templateUrl: './cashier.html', styleUrl: './cashier.scss' })
+@Component({ imports: [Extras, WalkPrices, NgTemplateOutlet, GroupSummary, ...controls, TicketCheck, SeatMap, Guardians, CashVisitorCode, OrderMail], templateUrl: './cashier.html', styleUrl: './cashier.scss' })
 export class Page extends Admission {
   private readonly booking = inject(BookingApi);
   counterCheckFailed = false;
@@ -106,6 +107,7 @@ export class Page extends Admission {
   layout?: Layout;
   guests: Guest[] = [{ age: 30, count: 1 }];
   name = '';
+  email = '';
   phone = '';
   minutes = 10;
   mode = this.admin && this.params['link'] ? 'link' : 'sale';
@@ -297,7 +299,7 @@ export class Page extends Admission {
   }
   get contacts() {
     const buyer = this.order?.buyer;
-    return [buyer?.name, buyer?.phone].filter((v) => typeof v === 'string' && v.trim()).join(' · ');
+    return [buyer?.name, buyer?.phone, buyer?.email].filter((v) => typeof v === 'string' && v.trim()).join(' · ');
   }
   get ticketPdf() {
     const count = this.order?.returned_seats?.length;
@@ -574,7 +576,7 @@ export class Page extends Admission {
   newSale() {
     if (this.busy() || this.pending || !this.order) return;
     this.order = this.link = this.checkout = undefined;
-    this.bookingNumber = this.phone = this.name = '';
+    this.bookingNumber = this.email = this.phone = this.name = '';
     this.guests = [{ age: 30, count: 1 }];
     this.guardians = this.quote = undefined;
     this.resources = [];
@@ -585,7 +587,7 @@ export class Page extends Admission {
   private resetForm() {
     this.leavePick();
     this.refreshFailed = false;
-    this.name = this.phone = '';
+    this.name = this.email = this.phone = '';
     this.guests = [{ age: 30, count: 1 }];
     this.order = undefined;
     this.link = undefined;
@@ -786,7 +788,8 @@ export class Page extends Admission {
       );
   }
   create() {
-    const buyer = { name: this.name.trim(), phone: normalizePhone(this.phone) };
+    const buyer = { name: this.name.trim(), phone: normalizePhone(this.phone), ...optionalEmail(this.email) };
+    if (!isValidEmail(this.email)) { this.error.set('Проверьте адрес почты покупателя'); return; }
     if (!buyer.name || !isValidPhone(buyer.phone)) {
       this.error.set('Укажите имя и телефон покупателя');
       return;
@@ -891,7 +894,7 @@ export class Page extends Admission {
               this.holds = [];
               this.quote = undefined;
               this.resources = [];
-              this.name = this.phone = '';
+              this.name = this.email = this.phone = '';
               this.dirty = false;
               await Promise.all([this.loadHolds(), this.loadIncoming()]);
               throw new Error('Оформление передано другому кассиру. Новый заказ не создан.');
@@ -935,7 +938,7 @@ export class Page extends Admission {
         this.resources = [];
         this.quote = undefined;
         this.dirty = false;
-        this.phone = '';
+        this.email = this.phone = '';
         this.name = '';
         if (this.order?.status === 'confirmed' && this.order.shift_id) {
           const updated = await this.api.get<Shift>(shifts + '/' + this.order.shift_id);

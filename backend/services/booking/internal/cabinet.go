@@ -28,6 +28,7 @@ func (s *Service) cabinetRoutes(r chi.Router) {
 		r.Use(s.requireVisitor, platform.RequireIdempotency(s.Config.InternalKey))
 		r.Post("/api/v1/cabinet/orders", s.create)
 		r.Post("/api/v1/cabinet/orders/{orderID}/attach", s.attach)
+		r.Post("/api/v1/cabinet/orders/{orderID}/mail", s.resendMail)
 		r.Post("/api/v1/cabinet/orders/{orderID}/repeat-quote", s.repeatQuote)
 		for _, list := range []string{"orders", "visits", "tickets", "payments", "refunds"} {
 			r.Get("/api/v1/cabinet/"+list, s.cabinetList)
@@ -413,7 +414,7 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		args = append(args, id)
 	}
 	rows, e := s.DB.Query(r.Context(), `SELECT o.id::text,o.status,o.department_id,o.starts_at,o.ends_at,o.booking_source,o.version,
- x.at,x.kind,x.amount,x.seat,x.exited,x.withheld,o.ticket_generation,o.pass_id::text,
+ x.at,x.kind,x.amount,x.seat,x.exited,x.withheld,o.ticket_generation,o.pass_id::text,coalesce(o.buyer->>'email','')<>'' AND o.contact_purge_at>clock_timestamp() AND o.ends_at>now(),
  coalesce(jsonb_array_length(o.selection->'resource_ids'),0)>0,
  o.access_expires_at>now() AND o.booking_source='web',
  o.ticket_expires_at>now() AND o.ticket_hash IS NOT NULL AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND `+settledForEntry+`,
@@ -444,14 +445,18 @@ func (s *Service) cabinetList(w http.ResponseWriter, r *http.Request) {
 		var moveDue *int64
 		var seat, generation int
 		var passID *string
+		var hasEmail bool
 		var web, cancel, future, unused, repeat bool
 		var ticket, pay *bool
-		e = rows.Scan(&id, &status, &dep, &start, &end, &source, &version, &at, &event, &amount, &seat, &exited, &withheld, &generation, &passID, &repeat, &web, &ticket, &unused, &pay, &cancel, &due, &future, &moveDue)
+		e = rows.Scan(&id, &status, &dep, &start, &end, &source, &version, &at, &event, &amount, &seat, &exited, &withheld, &generation, &passID, &hasEmail, &repeat, &web, &ticket, &unused, &pay, &cancel, &due, &future, &moveDue)
 		if e != nil {
 			platform.Fail(w, e)
 			return
 		}
 		item := map[string]any{"order_id": id, "status": status, "department_id": dep, "starts_at": start, "ends_at": end, "booking_source": source, "version": version, "at": at, "kind": event, "amount_kopecks": amount, "seat_index": seat}
+		if hasEmail && s.mailEnabled() && kind == "tickets" && ticket != nil && *ticket {
+			item["can_email_ticket"] = true
+		}
 		if passID != nil {
 			item["pass_id"] = *passID
 		}

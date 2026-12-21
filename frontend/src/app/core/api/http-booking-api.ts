@@ -640,7 +640,7 @@ export class HttpBookingApi extends BookingApi {
               const stale = state.version !== undefined && state.version !== o.version;
               remember(o);
               if (stale && o.status === 'draft') {
-                state.body = { selection: o.selection, buyer: { name: o.buyer?.name || '', phone: o.buyer?.phone || '' } };
+                state.body = { selection: o.selection, buyer: { ...(o.buyer?.email ? {email: o.buyer.email} : {}), name: o.buyer?.name || '', phone: o.buyer?.phone || '' } };
                 state.hold = uuidv4();
                 save();
                 throw {
@@ -1538,7 +1538,7 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
     ...visitDetails(visit),
     selection: toSelection(visit),
     guests: {...fromWireGuests(visit.guests), guardianSeats:o.selection?.guardian_seats},
-    buyer: { name: o.buyer?.name ?? '', phone: o.buyer?.phone ?? '' },
+    buyer: { ...(o.buyer?.email ? {email: o.buyer.email} : {}), name: o.buyer?.name ?? '', phone: o.buyer?.phone ?? '' },
     quote: {...toQuote(visit), total:o.amount_kopecks},
     previousTotal: change && change.previous !== o.amount_kopecks ? change.previous : undefined,
     newTotalConfirmed: change?.confirmed,

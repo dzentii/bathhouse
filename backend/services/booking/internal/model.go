@@ -22,6 +22,7 @@ type Guest struct {
 	Count int `json:"count" validate:"min=1,max=100"`
 }
 type Buyer struct {
+	Email string `json:"email,omitempty" validate:"omitempty,max=254"`
 	Name  string `json:"name,omitempty" validate:"required,min=1,max=100"`
 	Phone string `json:"phone,omitempty" validate:"required,min=10,max=32"`
 }

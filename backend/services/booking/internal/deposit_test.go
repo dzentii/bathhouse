@@ -93,7 +93,14 @@ func testSplitEvents(t *testing.T, ctx context.Context, s *Service, start, end t
 			return pid
 		}
 		send("balance", 50, "rejected")
+		if !late {
+			_, err = s.DB.Exec(ctx, `UPDATE orders SET buyer='{"name":"Иван","email":"test@example.test"}' WHERE id=$1`, id)
+			require.NoError(t, err)
+		}
 		first := send("deposit", 51, "accepted")
+		if !late {
+			testDepositMail(t, ctx, s, id)
+		}
 		send("deposit", 51, "rejected")
 		send("full", 101, "rejected")
 		send("balance", 51, "rejected")

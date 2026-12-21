@@ -821,6 +821,166 @@ paths:
           $ref: '#/components/responses/VisitorError'
         '503':
           $ref: '#/components/responses/VisitorError'
+  /api/v1/admin/orders/{orderID}/mail:
+    get:
+      summary: Журнал отправки билетов
+      operationId: get__api_v1_admin_orders_orderID_mail
+      tags: [Билеты]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      x-staff-roles:
+      - owner
+      - admin
+      - cashier
+      parameters:
+      - in: path
+        name: orderID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Последние 25 писем по заказу
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, can_resend, items]
+                properties:
+                  enabled: {type: boolean}
+                  can_resend: {type: boolean}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, state, attempts, created_at]
+                      properties:
+                        kind: {type: string, enum: [deposit, ticket, balance, refund, move, reissue, resend]}
+                        state: {type: string, enum: [pending, sent, cancelled, failed]}
+                        attempts: {type: integer}
+                        created_at: {type: string, format: date-time}
+                        sent_at: {type: [string, 'null'], format: date-time}
+                        next_try: {type: [string, 'null'], format: date-time}
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+    post:
+      summary: Повторно отправить билет на почту из заказа
+      operationId: post__api_v1_admin_orders_orderID_mail
+      tags: [Билеты]
+      security:
+      - adminBearer: []
+      - adminCookie: []
+      x-staff-roles:
+      - owner
+      - admin
+      - cashier
+      parameters:
+      - in: path
+        name: orderID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '202':
+          description: Письмо поставлено в очередь
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued: {type: boolean}
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
+  /api/v1/cabinet/orders/{orderID}/mail:
+    post:
+      summary: Повторно отправить билет на почту из заказа
+      operationId: post__api_v1_cabinet_orders_orderID_mail
+      tags: [Билеты]
+      security:
+      - visitorBearer: []
+      parameters:
+      - in: path
+        name: orderID
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - in: header
+        name: X-Idempotency-Key
+        required: true
+        schema:
+          type: string
+          format: uuid
+        description: UUID v4. Повтор с неизменным телом. Для Identity окно 3 минуты.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '202':
+          description: Письмо поставлено в очередь
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued: {type: boolean}
+        '400':
+          $ref: '#/components/responses/VisitorError'
+        '401':
+          $ref: '#/components/responses/VisitorError'
+        '403':
+          $ref: '#/components/responses/VisitorError'
+        '404':
+          $ref: '#/components/responses/VisitorError'
+        '409':
+          $ref: '#/components/responses/VisitorError'
+        '429':
+          $ref: '#/components/responses/VisitorError'
+        '503':
+          $ref: '#/components/responses/VisitorError'
   /api/v1/admin/orders/{orderID}/visitor-code:
     post:
       summary: Выдать код привязки после проверки кассовой покупки
@@ -10557,6 +10717,7 @@ components:
             - seat_index
             - actions
             properties:
+              can_email_ticket: {type: boolean}
               pass_name: {type: string}
               pass_price_kopecks: {type: integer}
               pass_seat: {type: string}
@@ -10726,6 +10887,7 @@ components:
     Buyer:
       type: object
       properties:
+        email: {type: string, maxLength: 254, description: Необязательная почта покупателя}
         name:
           type: string
           minLength: 1

@@ -1,3 +1,4 @@
+import { OrderMail } from './order-mail';
 import { Component, Input, output, OnChanges, viewChild } from '@angular/core';
 import { CashOperations } from './order/cash-operations';
 import { CashVisitorCode } from './visitor-code';
@@ -14,7 +15,7 @@ import { historyText } from '../core/api/http-booking-api';
 import { WHistoryEntry } from '../core/api/wire';
 @Component({
   selector: 'order-support',
-  imports: [...controls, ReconciliationView, CashOperations, CashVisitorCode],
+  imports: [...controls, ReconciliationView, CashOperations, CashVisitorCode, OrderMail],
   templateUrl: './support.html',
 })
 export class OrderSupport extends Workspace implements OnChanges {

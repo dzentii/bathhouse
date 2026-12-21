@@ -7,7 +7,7 @@ import { map, throwError } from 'rxjs';
 import { BookingApi } from '../../core/api/booking-api';
 import { CheckoutStore } from '../../core/checkout.store';
 import { PaymentCheck, OrderView } from '../../core/models';
-import { asApiError, uuidv4, dateTimeEkb } from '../../core/format';
+import { asApiError, uuidv4, dateLong, resourcesText, dateTimeEkb } from '../../core/format';
 import { SiteHeader } from '../../shared/site-header';
 import { Notice } from '../../shared/notice';
 import { MoneyPipe } from '../../shared/money.pipe';
@@ -44,6 +44,8 @@ export class ResultPage {
   readonly orderId = input.required<string>();
   readonly inCabinet = computed(() => this.store.isVisitorOrder(this.orderId()));
   token: string | null = null;
+  readonly long = dateLong;
+  readonly places = resourcesText;
   readonly dt = dateTimeEkb;
   readonly moveUntil = computed(() => Date.parse(this.order()?.moveDeadline ?? ''));
   readonly sending = signal(false);

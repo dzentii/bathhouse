@@ -240,6 +240,7 @@
             {{ o.id }}
           </details>
           <p>Контакты покупателя · {{ contacts || 'Недоступны' }}</p>
+          @if (o.buyer && o.buyer.email) { <order-mail [orderId]="o.id" /> }
           @if (o.closure_reason) {
             <p>Отмена по инициативе бани · {{ o.closure_reason }}</p>
           }
@@ -452,6 +453,7 @@
                   ><label
                     >Телефон<input type="tel" (input)="dirty = true" [(ngModel)]="phone"
                   /></label>
+                  <label>Почта для билета · необязательно<input name="email" type="email" autocomplete="off" maxlength="254" [(ngModel)]="email" /></label>
                   @if (mode === 'sale') {
                     <label
                       >На оплату после оформления, мин<input type="number" min="1" max="30" [(ngModel)]="minutes"
