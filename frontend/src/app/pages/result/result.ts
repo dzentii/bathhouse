@@ -23,6 +23,7 @@ type View = 'rejected' | 'success' | 'declined' | 'pending' | 'expired' | 'relea
 })
 export class ResultPage {
   private api = inject(BookingApi);
+  readonly supportsCabinet = this.api.supportsCabinet;
   private store = inject(CheckoutStore);
   readonly now = signal(Date.now());
   readonly recover = !!inject(ActivatedRoute).snapshot.data['recoverOrder'];

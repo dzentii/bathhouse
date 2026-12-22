@@ -9,7 +9,7 @@ import { SiteHeader } from '../../shared/site-header';
 import { SiteFooter } from '../../shared/site-footer';
 import { Icon } from '../../shared/icon';
 import { LoadError } from '../../shared/load-error';
-import { forkJoin, switchMap } from 'rxjs';
+import { forkJoin, of, switchMap } from 'rxjs';
 
 @Component({
   selector: 'app-home',
@@ -22,7 +22,7 @@ export class HomePage {
   readonly orders = inject(CheckoutStore).savedOrders();
 
   readonly data = rxResource({
-    stream: () => this.api.getBanyas().pipe(switchMap((bs) => forkJoin(bs.map((b) => this.api.getBanya(b.id))))),
+    stream: () => this.api.getBanyas().pipe(switchMap((bs) => bs.length ? forkJoin(bs.map((b) => this.api.getBanya(b.id))) : of([]))),
   });
 
   readonly steps = [
@@ -33,8 +33,10 @@ export class HomePage {
   ];
 
   totalDepts(): number {
-    return ((this.data.hasValue() ? this.data.value() : undefined) ?? []).reduce((n, b) => n + b.departments.length, 0) || 16;
+    return ((this.data.hasValue() ? this.data.value() : undefined) ?? []).reduce((n, b) => n + b.departments.length, 0);
   }
+
+  bathWord(n: number) { return plural(n, 'баня', 'бани', 'бань'); }
 
   word(n: number): string { return plural(n, 'отделение', 'отделения', 'отделений'); }
 

@@ -16,15 +16,11 @@
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 20px; }
 .cards.wide { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
 .dcard { background: var(--surface); border: 1px solid var(--line); display: flex; flex-direction: column; }
-.dphoto { height: 170px; }
-.cards.wide .dphoto { height: 190px; }
 .dbody { padding: 20px; display: flex; flex-direction: column; gap: 12px; flex: 1; }
 .tags { gap: 6px; }
 .card-cta { margin-top: auto; }
 
 .info-card { border: 1px dashed var(--line-quiet); display: flex; gap: 28px; align-items: center; padding: 24px; flex-wrap: wrap; }
-.info-photo { width: 220px; height: 130px; flex: none; }
 .info-body { flex: 1 1 320px; display: flex; flex-direction: column; gap: 10px; }
 .info-desc { font-size: 14px; line-height: 1.6; }
 .onsite { align-self: flex-start; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line-strong); padding: 5px 10px; }
-@media (max-width: 600px) { .info-photo { width: 100%; } }

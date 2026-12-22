@@ -15,7 +15,7 @@
         @if(d.banya.description){<p class="intro-desc">{{d.banya.description}}</p>}
         @for(c of d.banya.contacts;track $index){<p>{{c.label}} · @if(c.phone){<a [href]="'tel:'+c.phone">{{c.phone}}</a>} @if(c.email){<a [href]="'mailto:'+c.email">{{c.email}}</a>}</p>}
       </div>
-      @if (other(); as ob) { <a class="btn btn-ghost" [routerLink]="['/banya', ob.id]">Перейти в {{ otherName() }} <span aria-hidden="true">→</span></a> }
+      @if (other(); as ob) { <a class="btn btn-ghost" [routerLink]="['/banya', ob.id]">Перейти в {{ otherName() }} <span aria-hidden="true">→</span></a> } @else if (all().length > 2) { <a class="btn btn-ghost" routerLink="/">Все бани</a> }
     </section>
 
     <closure-notices [bath]="banyaId()" [departments]="d.departments" />
@@ -34,7 +34,6 @@
         @if (g.mode === 'info') {
           @for (x of g.items; track x.id) {
             <article class="info-card">
-              <div class="ph info-photo">Фото отделения</div>
               <div class="info-body">
                 <h3 class="h3">{{ x.name }}</h3>
                 <span class="text-2 info-desc">{{ x.description }}</span>
@@ -47,7 +46,6 @@
           <div class="cards" [class.wide]="g.mode === 'sauna'">
             @for (x of g.items; track x.id) {
               <article class="dcard">
-                <div class="ph ph-cover dphoto">Фото {{ g.mode === 'sauna' ? 'сауны' : 'отделения' }}</div>
                 <div class="dbody">
                   <h3 class="h3">{{ x.name }}</h3>
                   @if(x.description){<p>{{x.description}}</p>}@if(x.pause){<p>{{x.pause}}</p>}

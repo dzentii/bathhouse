@@ -1,9 +1,14 @@
 <app-site-header [step]="order()?.ticketToken ? 4 : 3" />
 <main class="container page-main page">
   @if (!token) {
-    <app-notice kind="empty" title="Оформление не найдено"
-      >Результат доступен только в браузере, где оформлялся заказ. <a routerLink="/">На главную</a></app-notice
-    >
+    <app-notice kind="empty" title="В этой вкладке нет доступа к заказу">
+      @if (supportsCabinet) {
+        <p>Если покупали через личный кабинет, откройте заказ в разделе «Мои покупки».</p>
+        <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{order_id: orderId()}">Найти заказ в кабинете</a>
+      }
+      <p>Для гостевой покупки вернитесь во вкладку оформления или проверьте письмо с билетом.</p>
+      <a routerLink="/">На главную</a>
+    </app-notice>
   } @else {
     @let o = order();
     @if (o && (o.closureReason || o.closureDue)) {

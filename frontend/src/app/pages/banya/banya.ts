@@ -31,8 +31,8 @@ export class BanyaPage {
 
   msg(e: unknown): string { return asApiError(e).message; }
 
-  private readonly all = toSignal(this.api.getBanyas().pipe(catchError(() => of([] as Banya[]))), { initialValue: [] as Banya[] });
-  readonly other = computed(() => this.all().find((b) => b.id !== this.banyaId()) ?? null);
+  readonly all = toSignal(this.api.getBanyas().pipe(catchError(() => of([] as Banya[]))), { initialValue: [] as Banya[] });
+  readonly other = computed(() => this.all().length === 2 ? this.all().find((b) => b.id !== this.banyaId()) ?? null : null);
   /** «Баня №2» → «Баню №2». */
   readonly otherName = computed(() => (this.other()?.name ?? '').replace(/^Баня/, 'Баню'));
 

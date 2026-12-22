@@ -55,7 +55,8 @@ export const objects = {
     <div class="view" tabindex="0" aria-label="Схема зала">
       <svg
         [style.width.%]="zoom * 100"
-        [attr.viewBox]="'0 0 ' + plan().width + ' ' + plan().height"
+        [attr.viewBox]="frame().box"
+        [style.min-width.px]="frame().minWidth * zoom"
         (click)="position($event)"
       >
         @for (e of plan().elements; track e.id) {
@@ -143,7 +144,6 @@ export const objects = {
       border: 1px solid var(--line);
     }
     svg {
-      min-width: 480px;
       display: block;
     }
     g {
@@ -152,6 +152,7 @@ export const objects = {
     rect {
       stroke: #2f5d4a;
       stroke-width: 2;
+      vector-effect: non-scaling-stroke;
       fill: white;
     }
     g:not(.decor) text { font-weight:600; }
@@ -264,6 +265,31 @@ export class SeatMap {
   place = output<{ x: number; y: number }>();
   // Scale only rendered markers. Never persist their display dimensions.
   readonly seats = computed(() => displaySeats(this.plan()));
+  // Keep the full coordinate space when positioning objects in the editor.
+  readonly frame = computed(() => {
+    const plan = this.plan();
+    const full = { box: `0 0 ${plan.width} ${plan.height}`, minWidth: 480 };
+    if (this.editable() || !this.seats().length) return full;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const item of [...this.seats(), ...plan.elements]) {
+      const angle = (item.rotation ?? 0) * Math.PI / 180;
+      const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+      const x = item.x ?? 0, y = item.y ?? 0;
+      const halfWidth = (item.width * c + item.height * s) / 2;
+      const halfHeight = (item.width * s + item.height * c) / 2;
+      const row = 'row' in item && item.row ? 25 : 0;
+      left = Math.min(left, x - halfWidth - row);
+      top = Math.min(top, y - halfHeight - row);
+      right = Math.max(right, x + halfWidth + row);
+      bottom = Math.max(bottom, y + halfHeight + row);
+    }
+    const width = Math.max(100, right - left + 16);
+    const height = Math.max(80, bottom - top + 16);
+    if (width >= plan.width * 0.9 && height >= plan.height * 0.9) return full;
+    const minWidth = Math.min(480, Math.ceil(width * 40 / Math.min(...this.seats().map(s => s.width))));
+    return { box: [(left + right - width) / 2, (top + bottom - height) / 2, width, height].join(' '), minWidth };
+  });
+
   labelSize(seat: Layout['resources'][number], marked: boolean) {
     return Math.min(24, seat.height * 0.65, (seat.width - 4) / (0.65 * seat.label.length + (marked ? 1.4 : 0)));
   }

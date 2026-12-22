@@ -14,7 +14,6 @@
     @if (v.department.mode === 'info') {
       <!-- Справочное отделение: без предварительной продажи -->
       <section class="top top-start">
-        <div class="ph info-photo">Фото отделения</div>
         <div class="facts">
           <span class="onsite">Без предварительной продажи</span>
           <h1 class="h1 title">{{ v.department.name }}</h1>
@@ -52,11 +51,6 @@
       </section>
     } @else {
       <section class="top">
-        <div class="gallery">
-          <div class="ph main-photo">Главное фото {{ isSauna() ? 'сауны' : 'отделения' }}</div>
-          <div class="ph thumb">Парная</div>
-          <div class="ph thumb">{{ isSauna() ? 'Бассейн / зона отдыха' : 'Зона отдыха' }}</div>
-        </div>
         <div class="facts">
           <span class="eyebrow">{{ isSauna() ? 'Сауна целиком' : 'Места на сеанс' }}</span>
           <h1 class="h1 title">{{ v.department.name }}</h1>
@@ -89,19 +83,6 @@
               {{ isSauna() ? 'Выбрать время' : 'Выбрать сеанс' }} <span aria-hidden="true">→</span>
             </a>
           </div>}
-        </div>
-      </section>
-
-      <section class="details">
-        <div class="stack stack-md">
-          <h2 class="section-title">Описание</h2>
-          <p class="body-text">{{ v.department.description }}</p>
-          @if (v.department.rules.length) {
-            <h2 class="section-title mt-24">Правила посещения</h2>
-            <ul class="rules-list">
-              @for (r of v.department.rules; track r) { <li>{{ r }}</li> }
-            </ul>
-          }
         </div>
         <div class="stack details-side">
           <div class="stack">
