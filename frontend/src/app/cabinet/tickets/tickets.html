@@ -40,7 +40,7 @@
               </dl>
             </div>
             <div class="today-side">
-              <span class="today-order">Заказ {{ o.id }}</span>
+              <span class="today-order">Заказ {{ o.order_number }}</span>
               <span class="today-left">{{ timeNote(o) }}</span>
               @if(o.ticketToken){<a class="btn btn-light" [routerLink]="['/ticket', o.ticketToken]">Открыть билет <span aria-hidden="true">→</span></a>}@else{<span>{{o.fullyReturned?'Все места возвращены':'Билет недоступен'}}</span>}
             </div>
@@ -69,7 +69,7 @@
                 <span><span class="k">Гости</span><br>{{ guestsCount(o) }}</span>
               </div>
               <div class="up-foot">
-                <span class="k">{{ o.id }} · {{ o.quote.total | money }}</span>
+                <span class="k">{{ o.order_number }} · {{ o.quote.total | money }}</span>
                 @if(o.ticketToken){<a class="btn btn-primary btn-sm" [routerLink]="['/ticket', o.ticketToken]">Открыть билет</a>}@else{<span>{{o.fullyReturned?'Все места возвращены':'Билет недоступен'}}</span>}
               </div>
             </article>

@@ -21,6 +21,7 @@ import (
 const ticketWarning = "Тестовый билет: не является чеком, подтверждением реальной оплаты или разрешением на фактический проход."
 
 type Ticket struct {
+	Number           string     `json:"order_number,omitempty"`
 	BuyerName        string     `json:"-"`
 	Generation       int        `json:"-"`
 	Manual           string     `json:"manual_code,omitempty"`
@@ -47,7 +48,7 @@ func (s *Service) readTicket(ctx context.Context, db queryer, token string) (Tic
 	if len(token) != 64 {
 		return t, platform.Err(404, "not_found", "Билет не найден")
 	}
-	err := db.QueryRow(ctx, "SELECT id::text,quote,coalesce(balance_paid_at,confirmed_at),returned_seats,refunded_kopecks,ticket_generation FROM orders o WHERE "+settledForEntry+" AND ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.OrderID, &t.Visit, &t.PaidAt, &t.Returned, &t.Refunded, &t.Generation)
+	err := db.QueryRow(ctx, "SELECT order_number::text,id::text,quote,coalesce(balance_paid_at,confirmed_at),returned_seats,refunded_kopecks,ticket_generation FROM orders o WHERE "+settledForEntry+" AND ticket_hash=$1 AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources')) AND status='confirmed' AND ticket_expires_at>clock_timestamp()", platform.Hash(token)).Scan(&t.Number, &t.OrderID, &t.Visit, &t.PaidAt, &t.Returned, &t.Refunded, &t.Generation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = platform.Err(404, "not_found", "Билет не найден")
 	}
@@ -88,12 +89,13 @@ func (s *Service) verifyTicket(w http.ResponseWriter, r *http.Request) {
 	var bath int32
 	var visit Quote
 	var paid time.Time
-	err := s.DB.QueryRow(ctx, `SELECT d.bath_id,o.quote,coalesce(o.balance_paid_at,o.confirmed_at),o.starts_at-d.entry_lead_minutes*interval '1 minute',statement_timestamp(),o.ends_at,
+	var number string
+	err := s.DB.QueryRow(ctx, `SELECT o.order_number::text,d.bath_id,o.quote,coalesce(o.balance_paid_at,o.confirmed_at),o.starts_at-d.entry_lead_minutes*interval '1 minute',statement_timestamp(),o.ends_at,
  EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3),
  EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3 AND exited_at IS NOT NULL),
  EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND (seat_index=0)<>($3::int=0))
  FROM orders o JOIN departments d ON d.id=o.department_id
- WHERE o.id=$1 AND ($4::integer IS NULL OR d.bath_id=$4) AND ($5::text IS NULL OR d.id=$5) AND o.status='confirmed' AND `+settledForEntry+` AND o.ticket_hash=$2 AND (NOT ($3=ANY(o.returned_seats) OR ($3=0 AND cardinality(o.returned_seats)>0)) OR EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3 AND exited_at IS NULL)) AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(s.ticketToken(id, ref.generation)), index, in.Bath, in.Department).Scan(&bath, &visit, &paid, &opens, &now, &end, &entered, &exited, &other)
+ WHERE o.id=$1 AND ($4::integer IS NULL OR d.bath_id=$4) AND ($5::text IS NULL OR d.id=$5) AND o.status='confirmed' AND `+settledForEntry+` AND o.ticket_hash=$2 AND (NOT ($3=ANY(o.returned_seats) OR ($3=0 AND cardinality(o.returned_seats)>0)) OR EXISTS(SELECT FROM ticket_visits WHERE order_id=o.id AND seat_index=$3 AND exited_at IS NULL)) AND o.ticket_expires_at>clock_timestamp()`, id, platform.Hash(s.ticketToken(id, ref.generation)), index, in.Bath, in.Department).Scan(&number, &bath, &visit, &paid, &opens, &now, &end, &entered, &exited, &other)
 	if err == pgx.ErrNoRows || err == nil && (!platform.CurrentAdmin(ctx).CanAccessBath(bath) || index > len(visit.Resources) || (len(visit.Groups) > 0 && index > len(visit.Groups))) {
 		err = missing
 	}
@@ -101,7 +103,7 @@ func (s *Service) verifyTicket(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	platform.JSON(w, 200, Ticket{SeatIndex: index, Opens: &opens, State: passState(now, opens, end, entered, exited, other), OrderID: id, Status: "confirmed", PaidAt: paid, TestMode: true, Warning: ticketWarning, Visit: visit})
+	platform.JSON(w, 200, Ticket{Number: number, SeatIndex: index, Opens: &opens, State: passState(now, opens, end, entered, exited, other), OrderID: id, Status: "confirmed", PaidAt: paid, TestMode: true, Warning: ticketWarning, Visit: visit})
 }
 
 type ticketLayout struct {
@@ -281,7 +283,7 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 		bold bool
 	}
 	q := t.Visit
-	rows := []row{{"САНДУНОВСКИЕ БАНИ", 20, true}, {"ТЕСТОВЫЙ ЭЛЕКТРОННЫЙ БИЛЕТ", 14, true}, {"Заказ: " + t.OrderID, 10, false}, {"", 6, false}, {q.BathName, 14, true}, {q.BathAddress, 11, false}, {q.DepartmentName, 12, true}, {"Начало: " + q.StartsAt.In(Location).Format("02.01.2006 15:04") + " (Екатеринбург)", 11, false}, {"Окончание: " + q.EndsAt.In(Location).Format("02.01.2006 15:04"), 11, false}, {"", 6, false}}
+	rows := []row{{"БОДРОСТЬ", 20, true}, {"ТЕСТОВЫЙ ЭЛЕКТРОННЫЙ БИЛЕТ", 14, true}, {"Заказ: " + t.Number, 10, false}, {"", 6, false}, {q.BathName, 14, true}, {q.BathAddress, 11, false}, {q.DepartmentName, 12, true}, {"Начало: " + q.StartsAt.In(Location).Format("02.01.2006 15:04") + " (Екатеринбург)", 11, false}, {"Окончание: " + q.EndsAt.In(Location).Format("02.01.2006 15:04"), 11, false}, {"", 6, false}}
 	if t.BuyerName != "" {
 		rows = append(rows, row{"Покупатель · " + t.BuyerName, 11, true})
 	}
@@ -354,7 +356,7 @@ func ticketPDFContext(ctx context.Context, t Ticket) ([]byte, error) {
 			if err := p.newPage(); err != nil {
 				return nil, err
 			}
-			if err := p.write("Заказ "+t.OrderID+" · "+q.StartsAt.In(Location).Format("02.01.2006 15:04"), 10, false); err != nil {
+			if err := p.write("Заказ "+t.Number+" · "+q.StartsAt.In(Location).Format("02.01.2006 15:04"), 10, false); err != nil {
 				return nil, err
 			}
 		}
@@ -413,7 +415,7 @@ func (s *Service) downloadTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `attachment; filename="ticket-`+t.OrderID+`.pdf"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="ticket-`+t.Number+`.pdf"`)
 	// PaidAt does not change on refunds. Do not validate an obsolete PDF
 	// against that timestamp, even if the client sends If-Modified-Since.
 	http.ServeContent(w, r, "ticket.pdf", time.Time{}, bytes.NewReader(data))

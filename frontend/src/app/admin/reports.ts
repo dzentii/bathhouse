@@ -1,3 +1,4 @@
+import { orderNumber } from '../core/numbers';
 import { VisitAttendance } from './attendance';
 import { Sales, RefundReport, AcquiringReport, acquiringIssues, refundReason } from '../core/finance';
 import { ReconciliationView } from './reconciliation';
@@ -72,6 +73,8 @@ export class Page extends Workspace {
     if (!this.valid || offset < 0 || offset > 10000) return;
     this.run(async () => {
       this.refunds = undefined;
+      if (this.refundOrder.trim() && !orderNumber.test(this.refundOrder.trim()))
+        throw new Error('Введите номер заказа цифрами.');
       this.refunds = await this.api.get<RefundReport>('reports/refunds', {
         ...this.filter,
         order_id: this.refundOrder.trim() || undefined,

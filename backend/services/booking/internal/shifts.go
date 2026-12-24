@@ -16,6 +16,7 @@ import (
 const overnightSQL = `(s.closed_at IS NULL AND s.opened_at < (date_trunc('day',statement_timestamp() AT TIME ZONE 'Asia/Yekaterinburg') AT TIME ZONE 'Asia/Yekaterinburg'))`
 
 type cashShift struct {
+	Number       string     `json:"shift_number"`
 	Register     *int32     `json:"register_number,omitempty"`
 	ID           string     `json:"id"`
 	Bath         int32      `json:"bath_id"`
@@ -45,7 +46,7 @@ type cashShift struct {
 	Test         bool       `json:"test_mode"`
 }
 
-const shiftSQL = `SELECT s.register_number,s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
+const shiftSQL = `SELECT s.shift_number::text,s.register_number,s.id::text,s.bath_id,s.actor_id::text,s.actor_name,s.opened_at,s.opening_kopecks,s.closed_at,s.closed_by::text,s.actual_kopecks,s.comment,s.version,
  t.n,t.cash,t.card,s.opening_kopecks+t.cash,s.actual_kopecks-s.opening_kopecks-t.cash,` + overnightSQL + `,
  t.cash_extra,t.card_extra,t.cash_ticket,t.card_ticket,t.cash_overtime,t.card_overtime,t.cash_refund,t.card_refund,true
  FROM cash_shifts s CROSS JOIN LATERAL (
@@ -267,14 +268,14 @@ func (s *Service) shiftSales(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, e)
 		return
 	}
-	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,department_id,confirmed_at,test_tender,`+originalReceipt+` AS amount_kopecks,'ticket' AS kind,0 AS seat_index,'' AS item FROM orders o
+	rows, e := s.DB.Query(ctx, `SELECT id::text AS order_id,order_number::text,'' AS sale_number,department_id,confirmed_at,test_tender,`+originalReceipt+` AS amount_kopecks,'ticket' AS kind,0 AS seat_index,'' AS item FROM orders o
  WHERE shift_id=$1 AND status='confirmed' AND pass_id IS NULL
- UNION ALL SELECT id::text,department_id,sold_at,tender,amount,kind,0,name||' × '||quantity FROM extra_sales WHERE shift_id=$1
- UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,x.difference,CASE WHEN x.difference>0 THEN 'move_charge' ELSE 'move_refund' END,0,''
+ UNION ALL SELECT id::text,'',sale_number::text,department_id,sold_at,tender,amount,kind,0,name||' × '||quantity FROM extra_sales WHERE shift_id=$1
+ UNION ALL SELECT o.id::text,o.order_number::text,'',o.department_id,x.created_at,x.method,x.difference,CASE WHEN x.difference>0 THEN 'move_charge' ELSE 'move_refund' END,0,''
  FROM move_adjustments x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
- UNION ALL SELECT o.id::text,o.department_id,x.confirmed_at,x.test_tender,x.amount_kopecks,'overtime',x.seat_index,''
+ UNION ALL SELECT o.id::text,o.order_number::text,'',o.department_id,x.confirmed_at,x.test_tender,x.amount_kopecks,'overtime',x.seat_index,''
  FROM overtime_sales x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1
- UNION ALL SELECT o.id::text,o.department_id,x.created_at,x.method,-x.amount_kopecks,'refund',x.seat_indices[1],''
+ UNION ALL SELECT o.id::text,o.order_number::text,'',o.department_id,x.created_at,x.method,-x.amount_kopecks,'refund',x.seat_indices[1],''
  FROM test_refunds x JOIN orders o ON o.id=x.order_id WHERE x.shift_id=$1 ORDER BY confirmed_at,order_id,kind,seat_index LIMIT $2 OFFSET $3`, shift.ID, limit, offset)
 	if e != nil {
 		platform.Fail(w, e)

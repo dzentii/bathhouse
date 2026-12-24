@@ -12,7 +12,7 @@
       <summary class="link-btn">Гостевые заказы в этой вкладке</summary>
       <p class="note">Выберите заказ, чтобы снова открыть билет или скачать PDF.</p>
       @for (id of orders; track id) {
-        <p><a [routerLink]="['/my-orders', id]">{{id}}</a></p>
+        <p><a [routerLink]="['/my-orders', id]">Заказ {{ checkout.orderNumber(id) || 'на этом устройстве' }}</a></p>
       }
     </details>
   }
@@ -25,6 +25,7 @@
     @if ((data.hasValue() ? data.value() : undefined); as list) {
       @for (b of list; track b.banya.id) {
         <article class="banya">
+          <div class="ph ph-cover photo">Фото: фасад и интерьер {{ b.banya.name }}</div>
           <div class="body">
             <div class="title-row">
               <h2 class="banya-name">{{ b.banya.name }}</h2>

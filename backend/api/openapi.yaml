@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Сандуновские бани — backend MVP
+  title: Бодрость — backend MVP
   version: 1.34.0
   description: 'Для административных операций x-staff-roles перечисляет допустимые роли до проверки области бань и принадлежности объекта. Пустой список у входа означает публичную операцию. Только тестовая оплата, без фискализации и разрешения на фактический проход. Часовой пояс Asia/Yekaterinburg;
     суммы в копейках RUB. Все интервалы [начало, окончание). Администрирование бань и отделений, сотрудники (owner — директор, admin — администратор, manager — заведующий, cashier — кассир, controller — контролёр, accountant — бухгалтер),
@@ -177,7 +177,7 @@ paths:
                   - claim
                 order_id:
                   type: string
-                  format: uuid
+                  pattern: '^[1-9][0-9]{7,17}$'
       parameters:
       - in: header
         name: X-Idempotency-Key
@@ -483,7 +483,7 @@ paths:
                   description: 12–72 байта UTF-8
                 visitor_id:
                   type: string
-                  format: uuid
+                  pattern: '^[1-9][0-9]{5,17}$'
       parameters:
       - in: header
         name: X-Idempotency-Key
@@ -784,7 +784,7 @@ paths:
               properties:
                 visitor_id:
                   type: string
-                  format: uuid
+                  pattern: '^[1-9][0-9]{5,17}$'
                 phone:
                   type: string
                   pattern: ^\+[1-9][0-9]{9,14}$
@@ -1142,7 +1142,7 @@ paths:
         name: order_id
         schema:
           type: string
-          format: uuid
+          description: Номер заказа или внутренний ключ
       responses:
         '200':
           description: Результат операции
@@ -1344,7 +1344,7 @@ paths:
         name: order_id
         schema:
           type: string
-          format: uuid
+          description: Номер заказа или внутренний ключ
       responses:
         '200':
           description: Результат операции
@@ -1401,7 +1401,7 @@ paths:
         name: order_id
         schema:
           type: string
-          format: uuid
+          description: Номер заказа или внутренний ключ
       responses:
         '200':
           description: Результат операции
@@ -1458,7 +1458,7 @@ paths:
         name: order_id
         schema:
           type: string
-          format: uuid
+          description: Номер заказа или внутренний ключ
       responses:
         '200':
           description: Результат операции
@@ -1515,7 +1515,7 @@ paths:
         name: order_id
         schema:
           type: string
-          format: uuid
+          description: Номер заказа или внутренний ключ
       responses:
         '200':
           description: Результат операции
@@ -8192,7 +8192,7 @@ paths:
               additionalProperties: false
               required: [order_id, bath_id, department_id]
               properties:
-                order_id: {type: string, format: uuid}
+                order_id: {type: string, pattern: '^[1-9][0-9]{7,17}$'}
                 bath_id: {type: integer, minimum: 1}
                 department_id: {type: string, minLength: 1, maxLength: 80}
       responses:
@@ -8205,6 +8205,7 @@ paths:
                 required: [order_id, starts_at, ends_at, attendance, test_mode]
                 additionalProperties: false
                 properties:
+                  order_number: {type: string}
                   order_id: {type: string, format: uuid}
                   starts_at: {type: string, format: date-time}
                   ends_at: {type: string, format: date-time}
@@ -8834,10 +8835,12 @@ paths:
                       additionalProperties: false
                       required: [code, bath_id, action]
                       properties:
+                        shift_number: {type: string}
                         code: {type: string, enum: [overnight_shift, cash_discrepancy, booking_missing, catalog_missing, sync_pending, sync_error, projection_mismatch, payment_unavailable, payment_mismatch, payment_unconfirmed, payment_pending, refund_pending, expired_hold, cancellation_requested, shift_mismatch, desk_refund_due, refund_mismatch, refund_overdue, resource_missing, balance_due, balance_overdue, ticket_missing, ticket_mismatch, invalid_active_visit, visit_overdue, schedule_mismatch, allocation_mismatch]}
                         action: {type: string, enum: [review, expire_hold, release_stale, retry_refund_check, sync_retry]}
                         bath_id: {type: integer}
                         department_id: {type: string}
+                        order_number: {type: string}
                         order_id: {type: string, format: uuid}
                         shift_id: {type: string, format: uuid}
                         version: {type: integer}
@@ -9587,6 +9590,7 @@ paths:
                       additionalProperties: false
                       required: [order_id, version, department_id, bath_id, shift_id, amount_kopecks, expires_at]
                       properties:
+                        order_number: {type: string}
                         order_id: {type: string, format: uuid}
                         version: {type: integer, minimum: 1}
                         department_id: {type: string}
@@ -10662,6 +10666,7 @@ components:
       - verified_at
       - sessions
       properties:
+        profile_number: {type: string}
         id:
           type: string
           format: uuid
@@ -10717,7 +10722,9 @@ components:
             - seat_index
             - actions
             properties:
+              order_number: {type: string}
               can_email_ticket: {type: boolean}
+              sale_number: {type: string}
               pass_name: {type: string}
               pass_price_kopecks: {type: integer}
               pass_seat: {type: string}
@@ -11568,6 +11575,7 @@ components:
       - refund_kopecks
       - inside_guests
       properties:
+        order_number: {type: string}
         order_id:
           type: string
           format: uuid
@@ -11796,6 +11804,7 @@ components:
       - refund_id
       - reconciliation_pending
       properties:
+        order_number: {type: string}
         order_id:
           type: string
           format: uuid
@@ -12058,6 +12067,7 @@ components:
       - difference_kopecks
       - test_mode
       properties:
+        shift_number: {type: string}
         id:
           type: string
           format: uuid
@@ -12151,6 +12161,7 @@ components:
               id: {type: string}
               name: {type: string}
               kind: {type: string, enum: [storage, rental]}
+              sale_number: {type: string}
               sold_at: {type: string, format: date-time}
               quantity: {type: integer}
     ExtraRequest:
@@ -12181,6 +12192,7 @@ components:
       type: object
       required: [id, amount_kopecks, visits]
       properties:
+        sale_number: {type: string}
         id: {type: string, format: uuid}
         amount_kopecks: {type: integer}
         visits:
@@ -12189,6 +12201,7 @@ components:
             type: object
             required: [order_id, starts_at, amount_kopecks, ticket_token]
             properties:
+              order_number: {type: string}
               order_id: {type: string, format: uuid}
               starts_at: {type: string, format: date-time}
               amount_kopecks: {type: integer}
@@ -12203,9 +12216,11 @@ components:
       - test_tender
       - amount_kopecks
       properties:
+        sale_number: {type: string}
         item: {type: string}
         kind: {type: string, enum: [ticket, overtime, refund, move_charge, move_refund, drink, hygiene, rental, storage, service, pass]}
         seat_index: {type: integer, minimum: 0, maximum: 100}
+        order_number: {type: string}
         order_id:
           type: string
           format: uuid
@@ -12409,6 +12424,7 @@ components:
         overtime_paid: {type: boolean}
         seat_index: {type: integer, minimum: 0, maximum: 100}
         resource_id: {type: string, description: Пустая строка для прохода всей группы. Для семейной группы указан ресурс сопровождающего.}
+        order_number: {type: string}
         order_id:
           type: string
           format: uuid
@@ -12704,8 +12720,10 @@ components:
       additionalProperties: false
       required: [refund_id, order_id, bath_id, department_id, actor_id, method, seat_indices, refund_kopecks, withheld_kopecks, reason, comment, created_at]
       properties:
+        shift_number: {type: string}
         reconciliation: {$ref: '#/components/schemas/Reconciliation'}
         refund_id: {type: string, format: uuid}
+        order_number: {type: string}
         order_id: {type: string, format: uuid}
         bath_id: {type: integer, minimum: 1}
         department_id: {type: string}
@@ -12846,6 +12864,9 @@ components:
     Order:
       type: object
       properties:
+        shift_number: {type: string}
+        handoff_shift_number: {type: string}
+        order_number: {type: string}
         closure_reason: {type: string, description: Публичная причина последней отмены баней}
         closure_due_kopecks: {type: integer, minimum: 1, description: Невыплаченная сумма кассового возврата при закрытии}
         handoff_shift_id: {type: string, format: uuid, description: Назначенная смена до принятия или отзыва действующего кассового резерва}
@@ -13092,6 +13113,7 @@ components:
     Ticket:
       type: object
       properties:
+        order_number: {type: string}
         refunded_kopecks: {type: integer, minimum: 1, description: Сумма частичных возвратов в билете владельца. visit.amount_kopecks хранит исходную стоимость.}
         returned_seats: {type: array, items: {type: integer, minimum: 1}, uniqueItems: true}
         manual_code: {$ref: '#/components/schemas/ManualPassCode'}
@@ -13845,6 +13867,7 @@ components:
             additionalProperties: false
             required: [order_id, bath_id, department_id, starts_at, ends_at, booking_source, status, quoted_kopecks, test_paid_kopecks]
             properties:
+              order_number: {type: string}
               order_id: {type: string, format: uuid}
               bath_id: {type: integer, minimum: 1}
               department_id: {type: string}
@@ -14885,6 +14908,7 @@ components:
           items:
             type: object
             properties:
+              order_number: {type: string}
               order_id:
                 type: string
                 format: uuid
@@ -15091,7 +15115,7 @@ components:
     OrderSearch:
       type: object
       properties:
-        ticket_id: {type: string, format: uuid, description: Номер заказа на билете}
+        ticket_id: {type: string, pattern: '^[1-9][0-9]{7,17}$', description: Номер заказа на билете}
         staff_actor_id: {type: string, format: uuid}
         test_tender: {type: string, enum: [cash, card]}
         booking_source: {type: string, enum: [web, phone, front_desk, cashier]}
@@ -15106,7 +15130,7 @@ components:
             в поиске.
         order_id:
           type: string
-          format: uuid
+          pattern: '^[1-9][0-9]{7,17}$'
         bath_id:
           type: integer
           minimum: 1

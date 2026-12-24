@@ -1,3 +1,4 @@
+import { orderNumber } from '../core/numbers';
 import { Component, Directive, input } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Workspace } from './workspace';
@@ -8,7 +9,7 @@ import { uuidv4 } from '../core/format';
 import { groupText } from '../core/family';
 import type { Attendance, TestVisit, Ticket, ScanVisit } from '../core/api/contract';
 
-type Lookup = { order_id: string; starts_at: string; ends_at: string; attendance?: Attendance };
+type Lookup = { order_number: string; order_id: string; starts_at: string; ends_at: string; attendance?: Attendance };
 
 @Directive()
 export abstract class Admission extends Workspace {
@@ -22,7 +23,7 @@ export abstract class Admission extends Workspace {
     return !!this.bath && !!this.dep && ['controller', 'cashier', 'admin', 'owner'].includes(this.workRole);
   }
   get validNumber() {
-    return /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(this.number.trim());
+    return orderNumber.test(this.number.trim());
   }
   changeNumber(value: string) {
     this.clearCode();
@@ -174,7 +175,7 @@ export abstract class Admission extends Workspace {
             <input
               autocomplete="off"
               [disabled]="p.busy()"
-              [ngModel]="p.number"
+              inputmode="numeric" [ngModel]="p.number"
               (ngModelChange)="p.changeNumber($event)"
               (keyup.enter)="p.lookup()"
             />
@@ -182,7 +183,7 @@ export abstract class Admission extends Workspace {
           <button [disabled]="p.busy() || !p.validNumber" (click)="p.lookup()">Найти билет</button>
         </div>
         @if (p.found; as f) {
-          <strong>Заказ {{ f.order_id }}</strong>
+          <strong>Заказ {{ f.order_number }}</strong>
           <p>{{ p.dt(f.starts_at) }} — {{ p.dt(f.ends_at) }} по Екатеринбургу</p>
           <visit-attendance [data]="f.attendance" />
           <p>Номер заказа не даёт права прохода. Проверьте код билета.</p>

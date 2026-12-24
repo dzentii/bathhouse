@@ -24,3 +24,7 @@
 .info-body { flex: 1 1 320px; display: flex; flex-direction: column; gap: 10px; }
 .info-desc { font-size: 14px; line-height: 1.6; }
 .onsite { align-self: flex-start; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line-strong); padding: 5px 10px; }
+
+.dphoto { height: 170px; }
+.cards.wide .dphoto { height: 190px; }
+.info-photo { width: 220px; height: 130px; flex: none; } @media (max-width: 600px) { .info-photo { width: 100%; } }

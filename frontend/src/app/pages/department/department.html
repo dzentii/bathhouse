@@ -14,6 +14,7 @@
     @if (v.department.mode === 'info') {
       <!-- Справочное отделение: без предварительной продажи -->
       <section class="top top-start">
+        <div class="ph info-photo">Фото отделения</div>
         <div class="facts">
           <span class="onsite">Без предварительной продажи</span>
           <h1 class="h1 title">{{ v.department.name }}</h1>
@@ -51,6 +52,11 @@
       </section>
     } @else {
       <section class="top">
+        <div class="gallery">
+          <div class="ph main-photo">Главное фото {{ isSauna() ? 'сауны' : 'отделения' }}</div>
+          <div class="ph thumb">Парная</div>
+          <div class="ph thumb">{{ isSauna() ? 'Бассейн / зона отдыха' : 'Зона отдыха' }}</div>
+        </div>
         <div class="facts">
           <span class="eyebrow">{{ isSauna() ? 'Сауна целиком' : 'Места на сеанс' }}</span>
           <h1 class="h1 title">{{ v.department.name }}</h1>

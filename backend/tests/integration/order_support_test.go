@@ -64,7 +64,7 @@ func TestOrderSupport(t *testing.T) {
 	require.Equal(t, original.TicketURL, updated.TicketURL)
 	require.Equal(t, "confirmed", updated.Status)
 	var list struct{ Items []order }
-	search := map[string]string{"ticket_id": original.ID, "issue": "cancellation_requested", "booking_source": "web"}
+	search := map[string]string{"ticket_id": original.Number, "issue": "cancellation_requested", "booking_source": "web"}
 	s.call("POST", "/api/v1/admin/orders/search", s.admin, "", search, 200, &list)
 	require.Len(t, list.Items, 1)
 	s.call("POST", admin+"/cancellation-review", s.admin, "", map[string]int64{"version": updated.Version}, 200, &updated)

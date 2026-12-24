@@ -11,10 +11,10 @@
           10 минут.
         </p>
         <label
-          >Номер профиля<input
+          >Номер профиля<input inputmode="numeric"
             [(ngModel)]="id"
             [disabled]="action.locked()"
-            [attr.aria-invalid]="!!id && !uuid.test(id.trim())"
+            [attr.aria-invalid]="!!id && !profileNumber.test(id.trim())"
         /></label>
       }
       <label

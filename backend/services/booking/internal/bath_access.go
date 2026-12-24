@@ -25,6 +25,19 @@ func lookupBath(ctx context.Context, db queryer, query, id, notFound string) (in
 func (s *Service) authorizeBathRoute(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		if n := chi.URLParam(r, "orderID"); orderNumber.MatchString(n) {
+			id, err := s.resolveOrder(ctx, n)
+			if err != nil {
+				platform.Fail(w, err)
+				return
+			}
+			params := chi.RouteContext(ctx).URLParams
+			for i, k := range params.Keys {
+				if k == "orderID" {
+					params.Values[i] = id
+				}
+			}
+		}
 		actor := platform.CurrentAdmin(ctx)
 		if actor.RestrictedBaths() {
 			var err error

@@ -105,7 +105,7 @@ try:
         ('GET', f'/api/v1/departments/{department}/availability?date=' + selection['starts_at'][:10], None, None),
         ('GET', '/api/v1/orders/' + order['id'], demo['order_token'], None),
         ('GET', '/api/v1/admin/me', admin, None),
-        ('POST', '/api/v1/admin/orders/search', admin, {'order_id': order['id'], 'limit': 1}),
+        ('POST', '/api/v1/admin/orders/search', admin, {'order_id': order['order_number'], 'limit': 1}),
         ('GET', '/api/v1/admin/security-events?limit=5', admin, None),
         ('GET', '/api/v1/admin/employees/' + employee, admin, None),
         ('GET', f'/api/v1/admin/departments/{department}/occupancy?' + period, admin, None),

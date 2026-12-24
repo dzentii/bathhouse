@@ -101,8 +101,8 @@ func TestGuestOrderCannotMoveBetweenProfiles(t *testing.T) {
 	s.call("POST", "/api/v1/orders", "", "", input, 201, &guest)
 	id := guest.Order.ID
 	claim := func(token string, want int) {
-		proof := s.proof(phone, "claim", token, id)
-		s.write("cabinet/orders/"+id+"/attach", token, "", map[string]string{"proof": proof, "order_token": guest.Token}, want)
+		proof := s.proof(phone, "claim", token, guest.Order.Number)
+		s.write("cabinet/orders/"+guest.Order.Number+"/attach", token, "", map[string]string{"proof": proof, "order_token": guest.Token}, want)
 	}
 	claim(first, 200)
 	s.age(phone)

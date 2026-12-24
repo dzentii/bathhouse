@@ -238,7 +238,7 @@ export class Page extends Admission {
     if (!this.admin || !this.reason.trim()) return;
     if (
       confirm(
-        this.who(r) + ' · выход по заказу ' + r.order_id + ' в ' + this.bathName(r.bath_id) + '?',
+        this.who(r) + ' · выход по заказу ' + r.order_number + ' в ' + this.bathName(r.bath_id) + '?',
       )
     )
       this.run(

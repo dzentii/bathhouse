@@ -333,9 +333,9 @@ export class OrderSupport extends Workspace implements OnChanges {
     if (this.cash()?.locked) return;
     if (name === 'recover') {
       if (!this.expired || !this.reason.trim() || this.reason.length > 300) return;
-      if (!confirm('Завершить резерв ' + this.order.id + '?')) return;
+      if (!confirm('Завершить резерв ' + this.order.order_number + '?')) return;
     }
-    if (name === 'revoke-link' && !confirm('Отозвать ссылку на заказ ' + this.order.id + '?')) return;
+    if (name === 'revoke-link' && !confirm('Отозвать ссылку на заказ ' + this.order.order_number + '?')) return;
     this.run(
       async () => {
         await this.api.send(

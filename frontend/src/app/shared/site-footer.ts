@@ -11,7 +11,7 @@ import { BookingApi } from '../core/api/booking-api';
     <footer id="contacts" class="foot">
       <div class="container grid">
         <div class="col">
-          <span class="name">Сандуновские бани</span>
+          <span class="name">Бодрость</span>
           <span>Онлайн-запись в бани Екатеринбурга</span>
         </div>
         @for (bath of baths(); track bath.id) {

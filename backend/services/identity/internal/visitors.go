@@ -45,6 +45,8 @@ func canonicalVisitorPhone(raw string) string {
 	return phone
 }
 
+var profileNumber = regexp.MustCompile(`^[1-9][0-9]{5,17}$`)
+var orderNumber = regexp.MustCompile(`^[1-9][0-9]{7,17}$`)
 var phoneFormat = regexp.MustCompile(`^\+[1-9][0-9]{9,14}$`)
 var visitorDenied = platform.Err(401, "visitor_denied", "Подтверждение или данные входа недействительны")
 var visitorPasswordLimit = redis.NewScript(`local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],900) end; return n`)
@@ -109,7 +111,7 @@ func (s *Service) visitorRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var result map[string]any
-	e = s.DB.QueryRow(ctx, `SELECT jsonb_build_object('id',id,'name',name,'phone',phone,'verified_at',verified_at,'sessions',
+	e = s.DB.QueryRow(ctx, `SELECT jsonb_build_object('id',id,'profile_number',profile_number::text,'name',name,'phone',phone,'verified_at',verified_at,'sessions',
  (SELECT jsonb_agg(jsonb_build_object('id',id,'current',digest=$2,'expires_at',expires_at) ORDER BY created_at DESC)
  FROM visitor_sessions WHERE visitor_id=v.id AND expires_at>now())) FROM visitors v WHERE id=$1 AND closed_at IS NULL`, id, platform.Hash(platform.Bearer(r))).Scan(&result)
 	if e != nil {
@@ -226,7 +228,7 @@ func (s *Service) sendCode(r *http.Request, tx pgx.Tx, in visitorInput) (any, er
 		}
 		binding = id
 		if in.Purpose == "claim" {
-			if uuid.Validate(in.Order) != nil {
+			if !orderNumber.MatchString(in.Order) {
 				return nil, platform.Bad("Укажите заказ")
 			}
 			binding += ":" + in.Order
@@ -309,11 +311,11 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 	var e error
 	switch action {
 	case "visitor-recovery":
-		if in.Purpose != "" || !phoneFormat.MatchString(in.Phone) || uuid.Validate(in.Visitor) != nil || len(strings.TrimSpace(in.Reason)) < 10 || len(in.Reason) > 500 {
+		if in.Purpose != "" || !phoneFormat.MatchString(in.Phone) || !profileNumber.MatchString(in.Visitor) || len(strings.TrimSpace(in.Reason)) < 10 || len(in.Reason) > 500 {
 			return nil, platform.Bad("Проверьте данные восстановления")
 		}
 		a := platform.CurrentAdmin(ctx)
-		e = tx.QueryRow(ctx, "SELECT id::text FROM visitors WHERE id=$1 AND closed_at IS NULL AND phone<>$2 FOR UPDATE", in.Visitor, in.Phone).Scan(&id)
+		e = tx.QueryRow(ctx, "SELECT id::text FROM visitors WHERE profile_number=$1::text::bigint AND closed_at IS NULL AND phone<>$2 FOR UPDATE", in.Visitor, in.Phone).Scan(&id)
 		if e != nil {
 			return nil, e
 		}
@@ -349,10 +351,10 @@ func (s *Service) changeVisitor(r *http.Request, tx pgx.Tx, action string, in vi
 			}
 		}
 		if action == "restore" {
-			if uuid.Validate(in.Visitor) != nil {
+			if !profileNumber.MatchString(in.Visitor) {
 				return nil, visitorDenied
 			}
-			e = tx.QueryRow(ctx, "SELECT id::text,password_hash FROM visitors WHERE id=$1 AND closed_at IS NULL FOR UPDATE", in.Visitor).Scan(&id, &password)
+			e = tx.QueryRow(ctx, "SELECT id::text,password_hash FROM visitors WHERE profile_number=$1::text::bigint AND closed_at IS NULL FOR UPDATE", in.Visitor).Scan(&id, &password)
 		} else if action != "register" {
 			e = tx.QueryRow(ctx, "SELECT id::text,password_hash FROM visitors WHERE phone=$1 AND closed_at IS NULL FOR UPDATE", phone).Scan(&id, &password)
 		}

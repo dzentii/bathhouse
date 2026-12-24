@@ -148,7 +148,7 @@ type scheduleReview struct {
 // admissions or valid holds constrain future schedules.
 func reviewOrders(ctx context.Context, tx pgx.Tx, d Department) (scheduleReview, error) {
 	check := scheduleReview{Sample: []map[string]string{}}
-	rows, err := tx.Query(ctx, `SELECT id::text,starts_at,ends_at,COALESCE(quote->>'gender','') FROM orders
+	rows, err := tx.Query(ctx, `SELECT order_number::text,id::text,starts_at,ends_at,COALESCE(quote->>'gender','') FROM orders
  WHERE department_id=$1 AND ends_at>transaction_timestamp()
  AND (status='confirmed' AND (cardinality(returned_seats)=0 OR cardinality(returned_seats)<jsonb_array_length(quote->'resources'))
  OR status='held' AND expires_at>transaction_timestamp()) ORDER BY starts_at,id`, d.ID)
@@ -157,16 +157,16 @@ func reviewOrders(ctx context.Context, tx pgx.Tx, d Department) (scheduleReview,
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, original string
+		var number, id, original string
 		var sel Selection
-		if err = rows.Scan(&id, &sel.StartsAt, &sel.EndsAt, &original); err != nil {
+		if err = rows.Scan(&number, &id, &sel.StartsAt, &sel.EndsAt, &original); err != nil {
 			return check, err
 		}
 		check.Active++
 		if g, e := allowedSlot(d, sel); e != nil || g != original {
 			check.Conflicts++
 			if len(check.Sample) < 100 {
-				check.Sample = append(check.Sample, map[string]string{"order_id": id, "reason": "Изменение нарушает время или назначение действующего заказа"})
+				check.Sample = append(check.Sample, map[string]string{"order_id": id, "order_number": number, "reason": "Изменение нарушает время или назначение действующего заказа"})
 			}
 		}
 	}

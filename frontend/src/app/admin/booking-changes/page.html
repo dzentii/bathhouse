@@ -379,9 +379,9 @@
                   @for (conflict of i.conflicts.slice(0, 100); track conflict.order_id) {
                     <p class="problem">
                       @if (admin) {
-                        <a [routerLink]="['/admin/orders', conflict.order_id]">{{ conflict.order_id }}</a>
+                        <a [routerLink]="['/admin/orders', conflict.order_id]">Открыть заказ</a>
                       } @else {
-                        {{ conflict.order_id }}
+                        Заказ с пересечением
                       }
                       · {{ conflict.reason }}
                     </p>

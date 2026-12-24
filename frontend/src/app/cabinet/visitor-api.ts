@@ -6,7 +6,7 @@ import { VisitorState } from '../core/visitor-session';
 import { uuidv4 } from '../core/format';
 import type { VisitorProfile } from '../core/api/contract';
 
-export const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+export { orderNumber, profileNumber } from '../core/numbers';
 export const phonePattern = /^\+[1-9]\d{9,14}$/;
 export function phoneNumber(value: string) {
   const digits = value.replace(/[\s()-]/g, '');

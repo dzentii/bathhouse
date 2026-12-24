@@ -14,14 +14,16 @@ import (
 )
 
 type finding struct {
-	Code       string `json:"code"`
-	Bath       int32  `json:"bath_id"`
-	Department string `json:"department_id,omitempty"`
-	Order      string `json:"order_id,omitempty"`
-	Shift      string `json:"shift_id,omitempty"`
-	Version    int64  `json:"version,omitempty"`
-	Action     string `json:"action"`
-	Difference *int64 `json:"difference_kopecks,omitempty"`
+	ShiftNumber string `json:"shift_number,omitempty"`
+	Code        string `json:"code"`
+	Bath        int32  `json:"bath_id"`
+	Department  string `json:"department_id,omitempty"`
+	Number      string `json:"order_number,omitempty"`
+	Order       string `json:"order_id,omitempty"`
+	Shift       string `json:"shift_id,omitempty"`
+	Version     int64  `json:"version,omitempty"`
+	Action      string `json:"action"`
+	Difference  *int64 `json:"difference_kopecks,omitempty"`
 }
 type inspection struct {
 	Items    []finding `json:"items"`
@@ -43,6 +45,14 @@ func (s *Service) issues(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope, after, order := q.Get("scope"), q.Get("after_id"), q.Get("order_id")
+	if orderNumber.MatchString(order) {
+		id, e := s.resolveOrder(r.Context(), order)
+		if e != nil {
+			platform.Fail(w, e)
+			return
+		}
+		order = id
+	}
 	if scope == "" {
 		scope = "orders"
 	}
@@ -147,7 +157,7 @@ func (s *Service) inspectShifts(ctx context.Context, f reportFilters, after stri
 	}
 	p.Scanned = len(shifts)
 	for _, x := range shifts {
-		item := finding{Shift: x.ID, Bath: x.Bath, Version: x.Version, Action: "review"}
+		item := finding{ShiftNumber: x.Number, Shift: x.ID, Bath: x.Bath, Version: x.Version, Action: "review"}
 		switch {
 		case x.Overnight:
 			item.Code = "overnight_shift"
@@ -169,7 +179,7 @@ const inspectOrdersSQL = `WITH page AS MATERIALIZED(
  WHERE (NOT $1 OR d.bath_id=ANY($2::integer[])) AND ($3::int IS NULL OR d.bath_id=$3) AND ($4='' OR d.id=$4)
  AND ($5='' OR o.id>nullif($5,'')::uuid) AND ($6='' OR o.id=nullif($6,'')::uuid)
  ORDER BY o.id LIMIT $7
- ) SELECT o.id::text,o.version,o.department_id,o.status,o.booking_source,o.starts_at,o.ends_at,o.quote->>'gender',
+ ) SELECT o.order_number::text,o.id::text,o.version,o.department_id,o.status,o.booking_source,o.starts_at,o.ends_at,o.quote->>'gender',
  o.returned_seats,o.amount_kopecks,o.refunded_kopecks,o.move_refund_kopecks,o.deposit_paid_kopecks,o.balance_paid_at,
  coalesce(o.ticket_hash,''),o.ticket_generation,o.ticket_expires_at,
  ARRAY(SELECT z->>'id' FROM jsonb_array_elements(o.quote->'resources') z),
@@ -195,7 +205,7 @@ const inspectOrdersSQL = `WITH page AS MATERIALIZED(
  FROM page o JOIN departments d ON d.id=o.department_id ORDER BY o.id`
 
 type orderProbe struct {
-	id, department, status, source, hash                                                               string
+	number, id, department, status, source, hash                                                       string
 	version, amount, refund, moveRefund, deposit, recorded, withheld                                   int64
 	start, end                                                                                         time.Time
 	paid, expiry                                                                                       *time.Time
@@ -207,7 +217,7 @@ type orderProbe struct {
 }
 
 func readProbe(row pgx.CollectableRow) (x orderProbe, err error) {
-	err = row.Scan(&x.id, &x.version, &x.department, &x.status, &x.source, &x.start, &x.end, &x.gender, &x.returned, &x.amount, &x.refund, &x.moveRefund, &x.deposit, &x.paid, &x.hash, &x.generation, &x.expiry, &x.resources, &x.active, &x.missing, &x.span, &x.expired, &x.accepted, &x.ledger, &x.inside, &x.invalidVisit, &x.desk, &x.overdue, &x.recorded, &x.withheld, &x.refundSeats, &x.shift, &x.cancellation)
+	err = row.Scan(&x.number, &x.id, &x.version, &x.department, &x.status, &x.source, &x.start, &x.end, &x.gender, &x.returned, &x.amount, &x.refund, &x.moveRefund, &x.deposit, &x.paid, &x.hash, &x.generation, &x.expiry, &x.resources, &x.active, &x.missing, &x.span, &x.expired, &x.accepted, &x.ledger, &x.inside, &x.invalidVisit, &x.desk, &x.overdue, &x.recorded, &x.withheld, &x.refundSeats, &x.shift, &x.cancellation)
 	return
 }
 func (x orderProbe) badRefund() bool {
@@ -295,7 +305,7 @@ func (s *Service) inspectOrders(ctx context.Context, f reportFilters, after, id 
 	for _, x := range orders {
 		d := deps[x.department]
 		report := func(code, action string) {
-			p.Items = append(p.Items, finding{Code: code, Bath: int32(d.BathID), Department: x.department, Order: x.id, Version: x.version, Action: action})
+			p.Items = append(p.Items, finding{Code: code, Bath: int32(d.BathID), Department: x.department, Order: x.id, Number: x.number, Version: x.version, Action: action})
 		}
 		state := bank[x.id].State
 		if state == "unavailable" {

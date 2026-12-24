@@ -1,3 +1,4 @@
+import { shortRef } from '../core/numbers';
 import {
   ChangeDetectorRef,
   Component,
@@ -64,6 +65,7 @@ export function dirtyGuard(c: { dirty?: boolean | (() => boolean) }) {
 }
 @Directive()
 export abstract class Workspace {
+  readonly ref = shortRef;
   readonly api = inject(Staff);
   readonly auth = inject(AdminAuth);
   readonly route = inject(ActivatedRoute);

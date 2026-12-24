@@ -10,6 +10,7 @@ const id = '11111111-2222-4333-a444-555555555555';
 const row: TestVisit = {
   bath_id: 3,
   department_id: 'hall',
+  order_number: '10000001',
   order_id: id,
   visit_revision: '22222222-3333-4444-a555-666666666666',
   entered_at: '2026-03-20T14:00:00Z',
@@ -56,14 +57,14 @@ describe('Visit journal', () => {
     const text = f.nativeElement.textContent as string;
     expect(text.match(/Вся группа/g)).toHaveLength(1);
     expect(text).toContain('Номер заказа');
-    expect(text).toContain(id);
+    expect(text).toContain('10000001');
   });
 
   it('shows order links only to staff who can open them', async () => {
     const { f } = await screen('cashier');
     f.detectChanges();
     expect(f.nativeElement.querySelector('a[href*="/admin/orders/"]')).toBeNull();
-    expect(f.nativeElement.textContent).toContain(id);
+    expect(f.nativeElement.textContent).toContain('10000001');
   });
 
   it('formats elapsed time in readable units', async () => {
@@ -163,25 +164,25 @@ describe('Visit journal', () => {
     expect(p.correction).toBeUndefined();
   });
 
-  it('does not admit by UUID and clears a lookup after changes', async () => {
+  it('rejects UUID, does not admit by order number and clears a lookup after changes', async () => {
     const { p, api } = await screen('controller');
-    p.changeNumber('999');
+    p.changeNumber(id);
     await p.lookup();
     expect(api.send).not.toHaveBeenCalled();
-    p.changeNumber(id);
+    p.changeNumber('10000001');
     api.send.mockResolvedValueOnce({ order_id: id });
     await p.lookup();
     expect(api.send).toHaveBeenCalledWith('tickets/lookup', {
-      order_id: id,
+      order_id: '10000001',
       bath_id: 3,
       department_id: 'hall',
     });
     expect(p.found).toBeDefined();
     await p.visit('enter');
     expect(api.send).toHaveBeenCalledTimes(1);
-    p.changeNumber(id.slice(0, -1));
+    p.changeNumber('1000000');
     expect(p.found).toBeUndefined();
-    p.changeNumber(id);
+    p.changeNumber('10000001');
     api.send.mockRejectedValueOnce(new StaffError(404, 'not_found', '', false));
     await p.lookup();
     expect(p.error()).toContain('номер заказа, баню и отделение');

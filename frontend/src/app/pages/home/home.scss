@@ -25,3 +25,5 @@
 .steps .num { font-size: 40px; color: var(--green); line-height: 1; }
 .steps strong { font-size: 17px; font-weight: 600; }
 .steps span:last-child { font-size: 14px; line-height: 1.6; color: var(--text-2); }
+
+.photo { height: clamp(165px, 24vw, 300px); }

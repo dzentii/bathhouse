@@ -61,14 +61,14 @@ func TestOrderSearchFilters(t *testing.T) {
 	from := time.Now()
 	until := from.Add(time.Hour)
 	bath := 1
-	where, args, err := searchFilter(orderSearch{Phone: "8 (999) 123-45-67", OrderID: uuid.NewString(), BathID: &bath, DepartmentID: "dep", ResourceID: "resource", Status: "held", From: &from, Until: &until})
+	where, args, err := searchFilter(orderSearch{Phone: "8 (999) 123-45-67", OrderID: "10000001", BathID: &bath, DepartmentID: "dep", ResourceID: "resource", Status: "held", From: &from, Until: &until})
 	require.NoError(t, err)
 	require.Len(t, args, 8)
 	require.Contains(t, args, "+79991234567")
 	require.NotContains(t, where, "79991234567")
 	require.Contains(t, where, "contacts_purged_at IS NULL")
 	require.Contains(t, where, "contact_purge_at>clock_timestamp()")
-	for _, in := range []orderSearch{{OrderID: "invalid"}, {Phone: "injection' OR 1=1"}, {DepartmentID: "bad\x00"}, {From: &until, Until: &from}} {
+	for _, in := range []orderSearch{{OrderID: uuid.NewString()}, {TicketID: uuid.NewString()}, {OrderID: "invalid"}, {Phone: "injection' OR 1=1"}, {DepartmentID: "bad\x00"}, {From: &until, Until: &from}} {
 		_, _, err = searchFilter(in)
 		require.Error(t, err)
 	}

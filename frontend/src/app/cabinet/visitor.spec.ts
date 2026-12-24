@@ -99,12 +99,12 @@ describe('Visitor cabinet', () => {
     const f = TestBed.createComponent(VisitorCode);
     f.componentRef.setInput('phone', phone);
     f.componentRef.setInput('purpose', 'claim');
-    f.componentRef.setInput('orderId', id);
+    f.componentRef.setInput('orderId', '10000001');
     const code = f.componentInstance;
     const sent = code.send();
     const req = http.expectOne('/api/v1/visitor/codes');
     expect(req.request.headers.get('Authorization')).toBe('Bearer visitor-only');
-    expect(req.request.body).toEqual({ phone, purpose: 'claim', order_id: id });
+    expect(req.request.body).toEqual({ phone, purpose: 'claim', order_id: '10000001' });
     req.flush({ challenge_id: id });
     await sent;
     expect(code.wait()).toBe(60);
@@ -118,7 +118,7 @@ describe('Visitor cabinet', () => {
     expect(code.proof()).toBe('verified');
     f.componentRef.setInput('orderId', 'another');
     expect(code.proof()).toBe('');
-    f.componentRef.setInput('orderId', id);
+    f.componentRef.setInput('orderId', '10000001');
     vi.advanceTimersByTime(180000);
     expect(code.proof()).toBe('');
     expect(code.wait()).toBe(0);
@@ -191,13 +191,13 @@ describe('Visitor cabinet', () => {
     const url = '/api/v1/cabinet/orders?limit=25&offset=0';
     http.expectOne(url).flush({ items: [], has_more: false });
     await f.whenStable();
-    const added = history.added(id);
+    const added = history.added('10000001');
     const row = {
       order_id: id, pass_id: id, pass_name: 'Декабрь', pass_price_kopecks: 150000,
       pass_seat: '12', status: 'confirmed', version: 1, booking_source: 'cashier',
       starts_at: '2026-12-24T05:00:00Z', ends_at: '2026-12-24T06:00:00Z', actions: [],
     };
-    http.expectOne(url + '&order_id=' + id).flush({ items: [row], has_more: false });
+    http.expectOne(url + '&order_id=' + '10000001').flush({ items: [row], has_more: false });
     await f.whenStable();
     const items = ['visited', 'returned', 'upcoming'].map((state, index) => ({
       ...row, order_id: id + index, pass_state: state, actions: index === 2 ? ['ticket'] : [],

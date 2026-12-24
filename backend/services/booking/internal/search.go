@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"banya.local/backend/internal/platform"
-	"github.com/google/uuid"
 )
 
 type orderSearch struct {
-	TicketID string `json:"ticket_id" validate:"omitempty,uuid"`
+	TicketID string `json:"ticket_id"`
 	Source   string `json:"booking_source" validate:"omitempty,oneof=web phone front_desk cashier"`
 	Tender   string `json:"test_tender" validate:"omitempty,oneof=cash card"`
 	StaffID  string `json:"staff_actor_id" validate:"omitempty,uuid"`
@@ -35,8 +34,10 @@ func searchFilter(in orderSearch) (string, []any, error) {
 	where := " WHERE true"
 	args := []any{}
 	add := func(expression string, v any) { args = append(args, v); where += fmt.Sprintf(expression, len(args)) }
-	if in.TicketID != "" {
-		add(" AND o.id=$%d AND o.ticket_hash IS NOT NULL", in.TicketID)
+	if orderNumber.MatchString(in.TicketID) {
+		add(" AND o.order_number=$%d::text::bigint AND o.ticket_hash IS NOT NULL", in.TicketID)
+	} else if in.TicketID != "" {
+		return "", nil, platform.Bad("Введите номер заказа цифрами")
 	}
 	if in.Source != "" {
 		add(" AND o.booking_source=$%d", in.Source)
@@ -65,11 +66,10 @@ func searchFilter(in orderSearch) (string, []any, error) {
 			where += " AND o.status='confirmed' AND o.starts_at<=statement_timestamp()"
 		}
 	}
-	if in.OrderID != "" {
-		if uuid.Validate(in.OrderID) != nil {
-			return "", nil, platform.Bad("Некорректный order_id")
-		}
-		add(" AND o.id=$%d", in.OrderID)
+	if orderNumber.MatchString(in.OrderID) {
+		add(" AND o.order_number=$%d::text::bigint", in.OrderID)
+	} else if in.OrderID != "" {
+		return "", nil, platform.Bad("Введите номер заказа цифрами")
 	}
 	if in.Phone != "" {
 		b, err := normalizeBuyer(Buyer{Name: "search", Phone: in.Phone})

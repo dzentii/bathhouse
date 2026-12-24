@@ -2,7 +2,7 @@ import { Component, inject, output, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { CheckoutStore } from '../core/checkout.store';
 import { VisitorCode } from './code';
-import { VisitorAction, VisitorStatus, uuid } from './visitor-api';
+import { VisitorAction, VisitorStatus, orderNumber } from './visitor-api';
 
 @Component({
   selector: 'attach-order',
@@ -15,11 +15,11 @@ import { VisitorAction, VisitorStatus, uuid } from './visitor-api';
       <button [attr.aria-pressed]="cash" [disabled]="locked" (click)="reset(true)">Покупка в кассе</button>
     </div>
     <label
-      >Номер заказа<input
+      >Номер заказа<input inputmode="numeric"
         [ngModel]="id"
         (ngModelChange)="change($event)"
         [disabled]="locked"
-        [attr.aria-invalid]="!!id && !uuid.test(id)"
+        [attr.aria-invalid]="!!id && !orderNumber.test(id)"
     /></label>
     @if (cash) {
       <p>Для абонемента введите номер заказа, указанный рядом с кодом кассира. После подтверждения телефона все доступные даты появятся в кабинете.</p>
@@ -63,21 +63,21 @@ export class AttachOrder {
   readonly action = inject(VisitorAction);
   private readonly store = inject(CheckoutStore);
   private readonly verification = viewChild(VisitorCode);
-  readonly uuid = uuid;
+  readonly orderNumber = orderNumber;
   cash = false;
   contact = false;
   id = '';
   secret = '';
   phone = '';
   get saved() {
-    return !this.cash && uuid.test(this.id) ? this.store.guestAccess(this.id) : null;
+    return !this.cash && orderNumber.test(this.id) ? this.store.guestAccess(this.id) : null;
   }
   get locked() {
     return this.action.locked() || !!this.verification()?.action.locked();
   }
   get valid() {
     return (
-      uuid.test(this.id) &&
+      orderNumber.test(this.id) &&
       (this.saved || this.secret.trim()) &&
       ((this.cash && !this.contact) || this.verification()?.proof())
     );

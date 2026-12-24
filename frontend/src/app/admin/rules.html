@@ -330,7 +330,7 @@
         @if (preview; as p) {
           <p>Затронуто удержаний и броней {{ p.conflict_count }}</p>
           @for (i of p.conflicts; track $index) {
-            <p>{{ i.order_id }} · {{ i.reason }}</p>
+            <p>{{ i.order_number }} · {{ i.reason }}</p>
           }
           @if (p.conflicts_truncated) {
             <p>Показана часть конфликтов</p>

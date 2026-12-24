@@ -60,7 +60,7 @@
       <div class="work-row">
         <label
           >Номер заказа<input
-            [(ngModel)]="refundOrder"
+            inputmode="numeric" [(ngModel)]="refundOrder"
             [disabled]="busy()"
             (ngModelChange)="refunds = undefined"
         /></label>
@@ -74,7 +74,7 @@
         @for (r of report.items; track $index) {
           <section>
             <strong>{{ dt(r.created_at) }} · Возврат {{ money(r.refund_kopecks) }}</strong>
-            <p>{{ bathName(r.bath_id) }} · Сотрудник {{ r.actor_id }}</p>
+            <p>{{ bathName(r.bath_id) }} · Сотрудник {{ ref(r.actor_id) }}</p>
             <p>
               {{ names[r.method] || r.method }} ·
               @if (r.seat_indices.length) { Места {{ r.seat_indices.join(', ') }} · }
@@ -87,9 +87,9 @@
             <details>
               <summary>Технические сведения</summary>
               <p>
-                Заказ {{ r.order_id }} · отделение {{ r.department_id }}
+                Заказ {{ r.order_number }} · отделение {{ r.department_id }}
                 @if (r.shift_id) {
-                  · смена {{ r.shift_id }}
+                  · смена {{ r.shift_number }}
                 }
               </p>
             </details>
@@ -127,7 +127,7 @@
             <strong>{{ issues[r.issue] || r.issue }} · {{ r.provider }}</strong>
             <details>
               <summary>Идентификаторы</summary>
-              <p>Заказ {{ r.order_id }} · платёж {{ r.payment_id }}</p>
+              <p><a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a> · платёж {{ ref(r.payment_id) }}</p>
             </details>
             <p>
               {{ money(r.amount_kopecks) }}
@@ -264,7 +264,7 @@
       </p>
       <details>
         <summary>Технические сведения и заказ</summary>
-        <p>Отделение {{ d.department_id }} · заказ {{ d.order_id }}</p>
+        <p>Отделение {{ d.department_id }} · заказ {{ d.order_number }}</p>
         @if (admin) {
           <a [routerLink]="['/admin/orders', d.order_id]">Открыть заказ</a>
         }

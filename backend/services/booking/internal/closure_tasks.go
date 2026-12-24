@@ -143,7 +143,7 @@ func (s *Service) closureOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cashier := platform.CurrentAdmin(ctx).Role == "cashier"
-	rows, err := s.DB.Query(ctx, `SELECT i.order_id::text,i.version,o.department_id,o.starts_at,i.state,i.method,i.seats AS seat_indices,i.amount AS refund_kopecks,
+	rows, err := s.DB.Query(ctx, `SELECT o.order_number::text,i.order_id::text,i.version,o.department_id,o.starts_at,i.state,i.method,i.seats AS seat_indices,i.amount AS refund_kopecks,
  i.contact,i.contacted_at,i.contacted_by::text,i.refund_id::text,
  CASE WHEN i.method='web' THEN EXISTS(SELECT FROM refund_checks rc WHERE rc.order_id=i.order_id) END AS reconciliation_pending,
  CASE WHEN NOT $4 AND o.contacts_purged_at IS NULL AND o.contact_purge_at>statement_timestamp() AND o.access_expires_at>statement_timestamp() THEN o.buyer->>'name' END AS buyer_name,

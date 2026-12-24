@@ -166,6 +166,7 @@ export type StaffBookingChannel = 'phone' | 'front_desk';
 export type OrderPaymentStatus = 'partially_paid' | 'none' | 'pending' | 'accepted' | 'declined' | 'rejected' | 'unavailable';
 
 export interface OrderView {
+  order_number?: string;
   paymentProvider?: Provider;
   attemptStatus?: import('./api/wire').WAttemptStatus;
   balanceDue?: number;
@@ -182,6 +183,8 @@ export interface OrderView {
   bookingSource?: 'web' | 'cashier' | StaffBookingChannel;
   staffActorId?: string;
   handoffShiftId?: string;
+  shiftNumber?: string;
+  handoffShiftNumber?: string;
   closureReason?: string;
   closureDue?: number;
   shiftId?: string;

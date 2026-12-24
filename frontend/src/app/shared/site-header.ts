@@ -16,7 +16,7 @@ const STEPS = ['Выбор', 'Оформление', 'Оплата', 'Билет
     <div class="bar">
       <header class="container inner">
         <a routerLink="/" class="logo">
-          <span class="logo-name">Сандуновские бани</span>
+          <span class="logo-name">Бодрость</span>
           <span class="logo-city">Екатеринбург</span>
         </a>
         @if (step(); as current) {

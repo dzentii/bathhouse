@@ -8,13 +8,13 @@
   <section>
     <h2>Передача кассового резерва</h2>
     @if (remaining) {
-      <p>Ответственный · {{ order.staffActorId || 'не указан' }}</p>
+      <p>Ответственный · {{ order.staffActorId ? ref(order.staffActorId) : 'не указан' }}</p>
       <strong>Осталось {{ remaining }} с · {{ money(order.quote.total) }}</strong>
       @if (order.handoffShiftId) {
         <p class="work-note">
           Ожидает принятия
-          @if (target; as s) { · {{ s.actor_name || s.actor_id }} · открыта {{ dt(s.opened_at) }} }
-          · смена {{ order.handoffShiftId }}
+          @if (target; as s) { · {{ s.actor_name || ref(s.actor_id) }} · открыта {{ dt(s.opened_at) }} }
+          · смена {{ order.handoffShiftNumber }}
         </p>
         @if (targets && !target) {
           <p>Смены нет среди открытых. Отзовите передачу перед выбором другой смены.</p>
@@ -28,12 +28,12 @@
           <select [(ngModel)]="selected" [disabled]="disabled">
             <option value="">Выберите открытую смену</option>
             @for (s of targets; track s.id) {
-              <option [value]="s.id">{{ s.actor_name || s.actor_id }} · {{ dt(s.opened_at) }} · {{ s.id }}</option>
+              <option [value]="s.id">{{ s.actor_name || ref(s.actor_id) }} · {{ dt(s.opened_at) }} · {{ s.shift_number }}</option>
             }
           </select>
         </label>
         @if (target; as s) {
-          <small>{{ s.actor_name || s.actor_id }} · открыта {{ dt(s.opened_at) }} · {{ s.id }}</small>
+          <small>{{ s.actor_name || ref(s.actor_id) }} · открыта {{ dt(s.opened_at) }} · {{ s.shift_number }}</small>
         }
       } @else if (targets) {
         <p>В этой бане нет открытых смен других сотрудников.</p>
@@ -55,7 +55,7 @@
     }
     @if (order.shiftId) {
       <a routerLink="/admin/shifts" [queryParams]="{ bath_id: order.banya.id, shift: order.shiftId }">
-        Журнал смены · {{ order.shiftId }}
+        Журнал смены · {{ order.shiftNumber }}
       </a>
     }
     @if (shift; as s) {
@@ -86,7 +86,7 @@
       <p>Исправление изменит учёт в смене и способ будущего возврата. Билет останется действительным.</p>
     }
     <label
-      >Причина {{ correction ? 'исправления' : order.handoffShiftId ? 'отзыва' : 'передачи' }}
+      >Причина {{ correction ? 'исправления' : order.handoffShiftNumber ? 'отзыва' : 'передачи' }}
       <textarea rows="2" required [(ngModel)]="reason" [disabled]="disabled"></textarea>
       <small [class.work-error]="reason && !validReason"
         >От 3 до 500 символов в одну строку. Не указывайте ФИО, контакты и другие персональные данные.</small
@@ -104,7 +104,7 @@
           [disabled]="disabled || !validReason || (!order.handoffShiftId && !target)"
           (click)="handoff()"
         >
-          {{ order.handoffShiftId ? 'Отозвать передачу' : 'Предложить передачу' }}
+          {{ order.handoffShiftNumber ? 'Отозвать передачу' : 'Предложить передачу' }}
         </button>
       }
     </div>

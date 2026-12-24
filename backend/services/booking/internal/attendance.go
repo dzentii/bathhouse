@@ -25,7 +25,7 @@ const attendanceSQL = `(SELECT jsonb_build_object(
 // credential that could be submitted to the admission endpoint.
 func (s *Service) lookupTicket(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Order      string `json:"order_id" validate:"required,uuid"`
+		Order      string `json:"order_id" validate:"required"`
 		Bath       int32  `json:"bath_id" validate:"min=1"`
 		Department string `json:"department_id" validate:"required,max=80"`
 	}
@@ -35,15 +35,21 @@ func (s *Service) lookupTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	missing := platform.Err(404, "not_found", "Билет не найден в выбранном отделении")
-	if !platform.CurrentAdmin(ctx).CanAccessBath(in.Bath) {
+	if !orderNumber.MatchString(in.Order) || !platform.CurrentAdmin(ctx).CanAccessBath(in.Bath) {
 		platform.Fail(w, missing)
 		return
 	}
 	var start, end time.Time
 	var counts json.RawMessage
-	err := s.DB.QueryRow(ctx, `SELECT o.starts_at,o.ends_at,`+attendanceSQL+`
+	var number string
+	id, err := s.resolveOrder(ctx, in.Order)
+	if err != nil {
+		platform.Fail(w, missing)
+		return
+	}
+	err = s.DB.QueryRow(ctx, `SELECT o.order_number::text,o.starts_at,o.ends_at,`+attendanceSQL+`
  FROM orders o JOIN departments d ON d.id=o.department_id
- WHERE o.id=$1 AND d.bath_id=$2 AND d.id=$3 AND o.ticket_expires_at>statement_timestamp() AND `+eligibleTicketSQL, in.Order, in.Bath, in.Department).Scan(&start, &end, &counts)
+ WHERE o.id=$1 AND d.bath_id=$2 AND d.id=$3 AND o.ticket_expires_at>statement_timestamp() AND `+eligibleTicketSQL, id, in.Bath, in.Department).Scan(&number, &start, &end, &counts)
 	if err == pgx.ErrNoRows {
 		err = missing
 	}
@@ -51,5 +57,5 @@ func (s *Service) lookupTicket(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	platform.JSON(w, 200, map[string]any{"order_id": in.Order, "starts_at": start, "ends_at": end, "attendance": counts, "test_mode": true})
+	platform.JSON(w, 200, map[string]any{"order_number": number, "order_id": id, "starts_at": start, "ends_at": end, "attendance": counts, "test_mode": true})
 }

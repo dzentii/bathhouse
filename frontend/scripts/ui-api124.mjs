@@ -168,8 +168,8 @@ await context.route('**/*', async (route) => {
     });
   if (endpoint === 'admin/visits') return json({ items: inside ? [{ ...row, visit_revision: revisionNow }] : [] });
   if (endpoint === 'admin/tickets/lookup') {
-    assert.deepEqual(body, { order_id: id, ...scope });
-    return json({ order_id: id, starts_at, ends_at, attendance });
+    assert.deepEqual(body, { order_id: '10000001', ...scope });
+    return json({ order_id: id, order_number: '10000001', starts_at, ends_at, attendance });
   }
   if (endpoint === 'admin/tickets/verify') {
     assert.ok(body.code === input || body.code === qr);
@@ -245,7 +245,7 @@ try {
   console.log('Reopening, group codes, version conflict, lost response, replay and old tab passed');
 
   await page.goto(journal);
-  await page.getByLabel('Номер заказа (UUID)').fill(id);
+  await page.getByLabel('Номер заказа').fill('10000001');
   await button('Найти билет');
   await see('Не пришли — 1');
   assert.equal(await page.getByRole('button', { name: 'Вход', exact: true }).count(), 0);

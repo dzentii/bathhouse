@@ -1,3 +1,4 @@
+import { orderNumber } from '../../core/numbers';
 import type { ManagedLayout, Employee } from '../../core/api/contract';
 import { validDate } from '../booking-changes/draft';
 import { ActivatedRoute } from '@angular/router';
@@ -185,14 +186,18 @@ export class AdminOrdersPage {
   search(): void {
     const term = this.searchText.trim();
     this.searchError.set('');
+    if (this.extra.ticket_id && !orderNumber.test(this.extra.ticket_id.trim())) {
+      this.searchError.set('Введите номер с билета цифрами.');
+      return;
+    }
     if (!term) {
       this.lookup.set({});
-    } else if (/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(term)) {
+    } else if (orderNumber.test(term) && !isValidPhone(term)) {
       this.lookup.set({ orderId: term });
     } else if (isValidPhone(term)) {
       this.lookup.set({ phone: normalizePhone(term) });
     } else {
-      this.searchError.set('Введите номер телефона или полный номер заказа.');
+      this.searchError.set('Введите номер телефона или номер заказа.');
       return;
     }
     if (term || this.extra.ticket_id) {

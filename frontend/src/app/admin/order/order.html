@@ -3,7 +3,7 @@
   <app-load-error [message]="err(e)" (retry)="reloadOrder()" />
 } @else if ((order.hasValue() ? order.value() : undefined); as o) {
   <div class="head">
-    <h1 class="admin-h1">Заказ № {{ o.id.slice(0,8) }}</h1><details><summary>Полный номер</summary>{{o.id}}</details>
+    <h1 class="admin-h1">Заказ № {{ o.order_number }}</h1>
     <span [class]="'badge badge-' + o.status">{{ label(o) }}</span>
   </div>
   <div class="grid">
@@ -103,7 +103,7 @@
     <div class="cluster">
       @if (!saving() && !retryCancellation() && !needsRefresh() && !order.isLoading()) {
         @if (!api.isDemo) {
-          <a class="btn btn-primary" routerLink="/admin/cashier" [queryParams]="{bath_id:o.banya.id, booking:o.id}">Принять оплату в кассе</a>
+          <a class="btn btn-primary" routerLink="/admin/cashier" [queryParams]="{bath_id:o.banya.id, booking:o.order_number}">Принять оплату в кассе</a>
         }
         <a class="btn btn-ghost" routerLink="/admin/today" [queryParams]="{ move: o.id }">Перенести бронь</a>
       }

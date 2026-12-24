@@ -13,6 +13,7 @@ import (
 type reportOrder struct {
 	Attendance   json.RawMessage `json:"attendance,omitempty"`
 	TestTender   string          `json:"test_tender,omitempty"`
+	Number       string          `json:"order_number,omitempty"`
 	ID           string          `json:"order_id"`
 	BathID       int32           `json:"bath_id"`
 	DepartmentID string          `json:"department_id"`
@@ -34,7 +35,7 @@ const reportOrderDetailsQuery = `WITH ` + reportDepartments + `, ` + reportOrder
 WHERE ($7='' OR report_status=$7) AND ($8='' OR booking_source=$8)
   AND ($9::timestamptz IS NULL OR (starts_at,id)>($9,$10::uuid))
 ORDER BY starts_at,id LIMIT $11)
- SELECT p.id::text,p.bath_id,p.department_id,p.starts_at,p.ends_at,p.booking_source,p.report_status,p.amount_kopecks,p.test_paid,p.test_tender,
+ SELECT o.order_number::text,p.id::text,p.bath_id,p.department_id,p.starts_at,p.ends_at,p.booking_source,p.report_status,p.amount_kopecks,p.test_paid,p.test_tender,
  CASE WHEN ` + eligibleTicketSQL + ` THEN ` + attendanceSQL + ` END
  FROM page p JOIN orders o ON o.id=p.id ORDER BY p.starts_at,p.id`
 
@@ -97,7 +98,7 @@ func (s *Service) reportOrderDetails(w http.ResponseWriter, r *http.Request) {
 	items := make([]reportOrder, 0, limit+1)
 	for rows.Next() {
 		var o reportOrder
-		if err = rows.Scan(&o.ID, &o.BathID, &o.DepartmentID, &o.StartsAt, &o.EndsAt, &o.Source, &o.Status, &o.QuotedAmount, &o.TestPaid, &o.TestTender, &o.Attendance); err != nil {
+		if err = rows.Scan(&o.Number, &o.ID, &o.BathID, &o.DepartmentID, &o.StartsAt, &o.EndsAt, &o.Source, &o.Status, &o.QuotedAmount, &o.TestPaid, &o.TestTender, &o.Attendance); err != nil {
 			platform.Fail(w, err)
 			return
 		}

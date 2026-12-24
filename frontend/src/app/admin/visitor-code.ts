@@ -2,7 +2,7 @@ import { Component, Input, OnChanges, signal } from '@angular/core';
 import { Workspace, controls } from './workspace';
 import { StaffError } from '../core/api/staff';
 import { hasBathAccess } from '../core/staff-access';
-import { uuid } from '../cabinet/visitor-api';
+import { orderNumber } from '../cabinet/visitor-api';
 
 type Code = { claim_code: string; expires_at: string; contact_required: boolean };
 @Component({
@@ -17,15 +17,15 @@ type Code = { claim_code: string; expires_at: string; contact_required: boolean 
         } @else {
           <label
             >Номер кассового заказа<input
-              [(ngModel)]="manual"
+              inputmode="numeric" [(ngModel)]="manual"
               [disabled]="busy()"
               (ngModelChange)="reset()"
-              [attr.aria-invalid]="!!manual && !uuid.test(manual.trim())"
+              [attr.aria-invalid]="!!manual && !orderNumber.test(manual.trim())"
           /></label>
         }
         <small>Код действует до 10 минут. При повторной выдаче предыдущий код перестаёт действовать.</small>
         <label><input type="checkbox" [(ngModel)]="checked" [disabled]="busy()" />Я проверил покупку</label>
-        <button [disabled]="busy() || !checked || !uuid.test(id)" (click)="issue()">
+        <button [disabled]="busy() || !checked || !orderNumber.test(id)" (click)="issue()">
           {{ code() ? 'Выдать новый код' : 'Выдать код' }}
         </button>
         <work-status [page]="this" />
@@ -48,7 +48,7 @@ type Code = { claim_code: string; expires_at: string; contact_required: boolean 
 export class CashVisitorCode extends Workspace implements OnChanges {
   @Input() orderId = '';
   @Input({ required: true }) bathId = 0;
-  readonly uuid = uuid;
+  readonly orderNumber = orderNumber;
   readonly code = signal<Code | null>(null);
   readonly denied = signal(false);
   private timer?: ReturnType<typeof setTimeout>;
@@ -77,7 +77,7 @@ export class CashVisitorCode extends Workspace implements OnChanges {
     this.checked = false;
   }
   issue() {
-    if (!this.allowed || !this.checked || !uuid.test(this.id) || this.busy()) return;
+    if (!this.allowed || !this.checked || !orderNumber.test(this.id) || this.busy()) return;
     const id = this.id,
       bath = this.bathId;
     clearTimeout(this.timer);

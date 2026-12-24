@@ -112,7 +112,7 @@ export interface WPaymentSummary {
   attempts_unavailable?: true;
 }
 export interface WOrder extends Pick<import('./contract').Order,
-  'processing_until' | 'returned_seats' | 'refunded_kopecks' | 'staff_actor_id' | 'handoff_shift_id' | 'shift_id' | 'test_tender' |
+  'order_number' | 'shift_number' | 'handoff_shift_number' | 'processing_until' | 'returned_seats' | 'refunded_kopecks' | 'staff_actor_id' | 'handoff_shift_id' | 'shift_id' | 'test_tender' |
   'closure_reason' | 'closure_due_kopecks'> {
   deposit_paid_kopecks?: number;
   balance_due_kopecks?: number;
@@ -164,7 +164,7 @@ export interface WPaymentRequest {
   outcome?: 'success' | 'declined';
 }
 
-export interface WTicket extends Pick<import('./contract').Ticket, 'returned_seats' | 'seat_passes' | 'manual_code' | 'refunded_kopecks'> { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
+export interface WTicket extends Pick<import('./contract').Ticket, 'order_number' | 'returned_seats' | 'seat_passes' | 'manual_code' | 'refunded_kopecks'> { verification_code?: string; order_id: string; status: 'confirmed'; paid_at: string; test_mode: true; warning: string; visit: WQuote }
 
 export interface WSession { access_token: string; csrf_token: string; expires_at: string }
 

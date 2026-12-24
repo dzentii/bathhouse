@@ -33,6 +33,7 @@ type extraRequest struct {
 	Pass     *passRequest `json:"pass,omitempty"`
 }
 type extraReceipt struct {
+	Number string      `json:"sale_number"`
 	ID     string      `json:"id"`
 	Amount int64       `json:"amount_kopecks"`
 	Visits []passVisit `json:"visits"`
@@ -51,7 +52,7 @@ func (s *Service) extras(w http.ResponseWriter, r *http.Request) {
 				platform.Fail(w, err)
 				return
 			}
-			rows, err := s.DB.Query(ctx, `SELECT id::text,name,kind,quantity,sold_at FROM extra_sales WHERE department_id=$1 AND kind IN ('rental','storage') AND returned_at IS NULL ORDER BY sold_at,id LIMIT $2 OFFSET $3`, dep, limit, offset)
+			rows, err := s.DB.Query(ctx, `SELECT sale_number::text,id::text,name,kind,quantity,sold_at FROM extra_sales WHERE department_id=$1 AND kind IN ('rental','storage') AND returned_at IS NULL ORDER BY sold_at,id LIMIT $2 OFFSET $3`, dep, limit, offset)
 			if err != nil {
 				platform.Fail(w, err)
 				return
@@ -210,13 +211,13 @@ func (s *Service) sellExtra(ctx context.Context, tx pgx.Tx, d Department, in ext
 			return out, err
 		}
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO extra_sales(id,product_id,department_id,shift_id,kind,name,quantity,amount,tender,request_key)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(request_key) DO NOTHING`, out.ID, p.ID, d.ID, in.Shift, p.Kind, p.Name, in.Quantity, in.Expected, in.Tender, key)
+	err = tx.QueryRow(ctx, `INSERT INTO extra_sales(id,product_id,department_id,shift_id,kind,name,quantity,amount,tender,request_key)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(request_key) DO NOTHING RETURNING sale_number::text`, out.ID, p.ID, d.ID, in.Shift, p.Kind, p.Name, in.Quantity, in.Expected, in.Tender, key).Scan(&out.Number)
+	if err == pgx.ErrNoRows {
+		return out, platform.Conflict("duplicate_sale", "Проверьте предыдущую продажу")
+	}
 	if err != nil {
 		return out, err
-	}
-	if tag.RowsAffected() != 1 {
-		return out, platform.Conflict("duplicate_sale", "Проверьте предыдущую продажу")
 	}
 	if in.Pass != nil {
 		out.Visits, err = s.issuePass(ctx, tx, d, p, in, out.ID)
@@ -232,6 +233,7 @@ type passRequest struct {
 	Buyer    Buyer    `json:"buyer" validate:"required"`
 }
 type passVisit struct {
+	Number string    `json:"order_number"`
 	Order  string    `json:"order_id"`
 	Start  time.Time `json:"starts_at"`
 	Amount int64     `json:"amount_kopecks"`
@@ -318,6 +320,9 @@ func (s *Service) issuePass(ctx context.Context, tx pgx.Tx, d Department, p prod
 			return nil, err
 		}
 		if err = recordStaffBooking(ctx, tx, v.Order, actor, "order.cashier_confirmed", "cashier", map[string]any{"pass_id": saleID, "amount_kopecks": v.Amount, "test_tender": in.Tender, "shift_id": in.Shift, "test_mode": true}); err != nil {
+			return nil, err
+		}
+		if err = tx.QueryRow(ctx, "SELECT order_number::text FROM orders WHERE id=$1", v.Order).Scan(&v.Number); err != nil {
 			return nil, err
 		}
 		visits = append(visits, v)

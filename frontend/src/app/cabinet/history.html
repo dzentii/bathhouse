@@ -20,7 +20,7 @@
     }
     @if (detail(); as d) {
       <button [disabled]="locked" (click)="close()">← К списку</button>
-      <p>Заказ {{ d.row.order_id }}</p>
+      <p>Заказ {{ d.row.order_number }}</p>
       @if (d.action === 'repeat_quote') {
         <repeat-order
           [department]="d.row.department_id"
@@ -151,12 +151,12 @@
             }
           </label>
           <label
-            >Номер заказа<input
+            >Номер заказа<input inputmode="numeric"
               (keyup.enter)="!locked && load()"
               [(ngModel)]="orderId"
               [disabled]="locked"
               (ngModelChange)="filter()"
-              [attr.aria-invalid]="!!orderId && !uuid.test(orderId.trim())"
+              [attr.aria-invalid]="!!orderId && !orderNumber.test(orderId.trim())"
           /></label>
           <button class="primary" [disabled]="locked" (click)="load()">Показать</button>
           <button [disabled]="locked" (click)="clear()">Сбросить</button>
@@ -191,9 +191,9 @@
               }
               <details class="number">
                 <summary>Номера продажи и заказов</summary>
-                <p>Абонемент · {{ pass.first.pass_id }}</p>
+                <p>Абонемент · {{ pass.first.sale_number }}</p>
                 @for (visit of pass.rows; track visit.order_id) {
-                  <p>{{ date(visit.starts_at) }} · {{ visit.order_id }}</p>
+                  <p>{{ date(visit.starts_at) }} · {{ visit.order_number }}</p>
                 }
               </details>
             </article>
@@ -219,7 +219,7 @@
               }}
               ·
               {{ sources[row.booking_source] || row.booking_source }}
-              @if (row.pass_id) { · Абонемент № {{ row.pass_id.slice(0, 8) }} }
+              @if (row.pass_id) { · Абонемент № {{ row.sale_number }} }
             </p>
             <p>
               @if (row.withheld_kopecks) {
@@ -241,8 +241,8 @@
             <small>{{ kinds[row.kind] }} · {{ date(row.at) }}</small>
             <details class="number">
               <summary>Номер заказа</summary>
-              <span>{{ row.order_id }}</span>
-              @if (row.pass_id) { <p>Продажа абонемента · {{ row.pass_id }}</p> }
+              <span>{{ row.order_number }}</span>
+              @if (row.pass_id) { <p>Продажа абонемента · {{ row.sale_number }}</p> }
             </details>
             @if (row.kind === 'visit' || row.seat_index) {
               <p>

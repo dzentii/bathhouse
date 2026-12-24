@@ -105,13 +105,13 @@
     <details class="event">
       <summary>
         <strong>{{ actions[e.action] || e.action }}</strong>
-        <span>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id || 'Система' }}</span>
+        <span>{{ dt(e.created_at) }} · {{ e.actor_name || e.actor_id && ref(e.actor_id) || 'Система' }}</span>
       </summary>
       @if (cashierOnly && e.actor_id && !cashierActor) {
         <button [disabled]="busy()" (click)="showCashier(e.actor_id)">Все операции этого кассира</button>
       }
       <p>Код действия · {{ e.action }}</p>
-      <p>{{ tab === 'security' ? 'Сотрудник' : 'Объект' }} · {{ e.entity_id }}</p>
+      <p>{{ tab === 'security' ? 'Сотрудник' : 'Объект' }} · {{ ref(e.entity_id) }}</p>
       @for (s of diff(e.before, e.after); track $index) {
         <p>{{ s }}</p>
       }

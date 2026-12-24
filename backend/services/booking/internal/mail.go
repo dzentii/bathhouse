@@ -218,7 +218,7 @@ func (j mailJob) message(o Order, pdf []byte) []byte {
 			labels = append(labels, r.Label)
 		}
 	}
-	body := fmt.Sprintf("%s, здравствуйте!\n%s\nЗаказ %s\n%s, %s\n%s\n%s — %s (Екатеринбург)\n", o.Buyer.Name, title, o.ID, q.BathName, q.DepartmentName, q.BathAddress, q.StartsAt.In(Location).Format("02.01.2006 15:04"), q.EndsAt.In(Location).Format("02.01.2006 15:04"))
+	body := fmt.Sprintf("%s, здравствуйте!\n%s\nЗаказ %s\n%s, %s\n%s\n%s — %s (Екатеринбург)\n", o.Buyer.Name, title, o.Number, q.BathName, q.DepartmentName, q.BathAddress, q.StartsAt.In(Location).Format("02.01.2006 15:04"), q.EndsAt.In(Location).Format("02.01.2006 15:04"))
 	if len(labels) > 0 {
 		body += "Места: " + strings.Join(labels, ", ") + "\n"
 	}

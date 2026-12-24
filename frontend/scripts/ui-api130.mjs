@@ -28,6 +28,7 @@ const bath = { id: 1, name: 'Городская баня', active: true, sync_st
 const start = '2099-01-02T03:00:00Z';
 const phone = '+79000000043';
 const order = {
+  order_number: '10000001',
   id: 'order-1',
   version: 3,
   booking_source: 'web',
@@ -284,11 +285,11 @@ try {
   assert.equal(resets, 3);
   console.log('Concurrent reset, recovery, cancellation, expiry and reissue passed');
   await ownerTab.goto('/admin/orders');
-  await ownerTab.getByText(order.id, { exact: true }).waitFor();
-  await ownerTab.getByLabel('Телефон или номер заказа').fill(phone);
+  await ownerTab.getByText('№ ' + order.order_number, { exact: true }).first().waitFor();
+  await ownerTab.getByLabel('Номер заказа или телефон покупателя').fill(phone);
   await button(ownerTab, 'Найти').click();
   await ownerTab.getByText('Сбросить поиск').waitFor();
-  await ownerTab.getByText(order.id, { exact: true }).waitFor();
+  await ownerTab.getByText('№ ' + order.order_number, { exact: true }).first().waitFor();
   assert.equal(searches, 1);
   assert.equal(reads, 0);
   assert.equal(await ownerTab.getByText('Ирина').count(), 0);

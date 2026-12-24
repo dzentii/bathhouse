@@ -158,6 +158,9 @@ type Quote struct {
 	Preliminary     bool        `json:"preliminary"`
 }
 type Order struct {
+	ShiftNumber           *string         `json:"shift_number,omitempty"`
+	HandoffNumber         *string         `json:"handoff_shift_number,omitempty"`
+	Number                string          `json:"order_number,omitempty"`
 	MovePaid              int64           `json:"move_paid_kopecks,omitempty"`
 	PendingMove           *moveOffer      `json:"pending_move,omitempty"`
 	VisitorID             string          `json:"-"`

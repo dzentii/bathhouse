@@ -166,7 +166,7 @@
                 {{ dt(i.starts_at) }}
                 <details>
                   <summary>Технические сведения</summary>
-                  <p>Отделение {{ i.department_id }} · заказ {{ i.order_id }}</p>
+                  <p>Отделение {{ i.department_id }} · заказ {{ i.order_number }}</p>
                 </details>
                 <p>
                   {{ states[i.state] }} · {{ methods[i.method] }} · {{ money(i.refund_kopecks) }} ·
@@ -184,7 +184,7 @@
     } @else if (section === 'journal') {
       @if (created; as c) {
         <p class="work-note" role="status">
-          Закрытие {{ c.closure_id }} зарегистрировано · затронуто заказов {{ c.affected }} · к
+          Закрытие {{ ref(c.closure_id) }} зарегистрировано · затронуто заказов {{ c.affected }} · к
           возврату {{ money(c.refund_kopecks) }}
         </p>
       }
@@ -204,7 +204,7 @@
                   <small>Создано {{ dt(c.created_at) }}</small>
                   <details>
                     <summary>Сведения о закрытии</summary>
-                    <p>Сотрудник {{ c.actor_id }} · номер {{ c.closure_id }}</p>
+                    <p>Сотрудник {{ ref(c.actor_id) }} · номер {{ ref(c.closure_id) }}</p>
                   </details>
                   @if (c.resumed_at) {
                     <p>Снято {{ dt(c.resumed_at) }} · {{ c.resumed_by }} · {{ c.resume_reason }}</p>
@@ -237,7 +237,7 @@
         <details>
           <summary>Сведения о закрытии</summary>
           <p>
-            Номер {{ c.closure_id }} · создано {{ dt(c.created_at) }} · сотрудник {{ c.actor_id }}
+            Номер {{ ref(c.closure_id) }} · создано {{ dt(c.created_at) }} · сотрудник {{ ref(c.actor_id) }}
           </p>
         </details>
         @if (c.resumed_at) {
@@ -263,7 +263,7 @@
         <h2>Заказы и возвраты · к выдаче {{ money(c.desk_due_kopecks) }}</h2>
         @if (shift; as s) {
           <a routerLink="/admin/shifts" [queryParams]="{ bath_id: s.bath_id, shift: s.id }"
-            >Смена {{ s.id }} · в кассе {{ money(s.expected_kopecks) }}</a
+            >Смена {{ s.shift_number }} · в кассе {{ money(s.expected_kopecks) }}</a
           >
         }
         <div class="work-row">

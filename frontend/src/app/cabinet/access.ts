@@ -10,7 +10,8 @@ import {
   passwordValid,
   phoneNumber,
   phonePattern,
-  uuid,
+  orderNumber,
+  profileNumber,
 } from './visitor-api';
 import { VisitorCode } from './code';
 
@@ -32,7 +33,7 @@ export class AccessPage {
     const id = query.get('order_id');
     const params = new URLSearchParams();
     if (query.get('tab') === 'tickets') params.set('tab', 'tickets');
-    if (id && uuid.test(id)) params.set('order_id', id);
+    if (id && orderNumber.test(id)) params.set('order_id', id);
     return params.size ? '/cabinet?' + params : '/cabinet';
   }
   readonly action = inject(VisitorAction);
@@ -53,7 +54,7 @@ export class AccessPage {
   phone = '';
   password = '';
   id = '';
-  readonly uuid = uuid;
+  readonly profileNumber = profileNumber;
   readonly phonePattern = phonePattern;
   readonly normalize = phoneNumber;
   readonly passwordValid = passwordValid;
@@ -73,7 +74,7 @@ export class AccessPage {
     return (
       phonePattern.test(phoneNumber(this.phone)) &&
       (this.mode === 'login' ? !!this.password : passwordValid(this.password)) &&
-      (this.mode !== 'restore' || uuid.test(this.id.trim()))
+      (this.mode !== 'restore' || profileNumber.test(this.id.trim()))
     );
   }
   submit(code: VisitorCode) {

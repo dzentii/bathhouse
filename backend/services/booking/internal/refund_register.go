@@ -10,19 +10,21 @@ import (
 )
 
 type refundLine struct {
-	ID         string    `json:"refund_id"`
-	Order      string    `json:"order_id"`
-	Bath       int32     `json:"bath_id"`
-	Department string    `json:"department_id"`
-	Actor      string    `json:"actor_id"`
-	Shift      *string   `json:"shift_id,omitempty"`
-	Method     string    `json:"method"`
-	Seats      []int     `json:"seat_indices"`
-	Amount     int64     `json:"refund_kopecks"`
-	Withheld   int64     `json:"withheld_kopecks"`
-	Reason     string    `json:"reason"`
-	Comment    string    `json:"comment"`
-	Created    time.Time `json:"created_at"`
+	ID          string    `json:"refund_id"`
+	Number      string    `json:"order_number,omitempty"`
+	Order       string    `json:"order_id"`
+	Bath        int32     `json:"bath_id"`
+	Department  string    `json:"department_id"`
+	Actor       string    `json:"actor_id"`
+	ShiftNumber *string   `json:"shift_number,omitempty"`
+	Shift       *string   `json:"shift_id,omitempty"`
+	Method      string    `json:"method"`
+	Seats       []int     `json:"seat_indices"`
+	Amount      int64     `json:"refund_kopecks"`
+	Withheld    int64     `json:"withheld_kopecks"`
+	Reason      string    `json:"reason"`
+	Comment     string    `json:"comment"`
+	Created     time.Time `json:"created_at"`
 }
 
 // Include price credits in both the paginated register and its totals, just
@@ -55,6 +57,14 @@ func (s *Service) refundRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	var order *string
 	if id := q.Get("order_id"); id != "" {
+		if orderNumber.MatchString(id) {
+			key, e := s.resolveOrder(r.Context(), id)
+			if e != nil {
+				platform.Fail(w, e)
+				return
+			}
+			id = key
+		}
 		if uuid.Validate(id) != nil {
 			platform.Fail(w, platform.Bad("Некорректный номер заказа"))
 			return
@@ -78,7 +88,7 @@ func (s *Service) refundRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := tx.Query(ctx, `WITH `+reportDepartments+`
- SELECT x.id::text,x.order_id::text,d.bath_id,d.id,x.actor_id::text,x.shift_id::text,x.method,
+ SELECT x.id::text,o.order_number::text,x.order_id::text,d.bath_id,d.id,x.actor_id::text,(SELECT shift_number::text FROM cash_shifts WHERE id=x.shift_id),x.shift_id::text,x.method,
  x.seat_indices,x.amount_kopecks,x.withheld_kopecks,x.reason,x.comment,x.created_at`+refundFilter+
 		` ORDER BY x.created_at DESC,x.id DESC LIMIT $8 OFFSET $9`, append(args, limit, offset)...)
 	if err != nil {

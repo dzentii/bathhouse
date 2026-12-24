@@ -151,34 +151,36 @@ func TestPassCabinet(t *testing.T) {
 	}
 	dates := []string{first.Format(time.DateOnly), first.AddDate(0, 0, 1).Format(time.DateOnly)}
 	sel := s.find(d.ID, 2)
-	var id, order, other string
+	var id, order, other, number, secondNumber string
 	for _, seat := range sel.ResourceIDs {
 		pass := map[string]any{"dates": dates, "start": "10:00", "end": "11:00", "resource_id": seat, "buyer": map[string]string{"name": "Посетитель", "phone": phone}}
 		var receipt struct {
 			ID     string
 			Visits []struct {
-				Order string `json:"order_id"`
+				Order  string `json:"order_id"`
+				Number string `json:"order_number"`
 			}
 		}
 		s.call("POST", path+"/sales", s.admin, "", map[string]any{"shift_id": shift.ID, "test_tender": "card", "product_id": p.ID, "version": p.Version, "quantity": 1, "expected_amount_kopecks": 10000, "pass": pass}, 201, &receipt)
 		if id == "" {
 			id = receipt.ID
 			require.Len(t, receipt.Visits, 2)
+			number, secondNumber = receipt.Visits[0].Number, receipt.Visits[1].Number
 			order = receipt.Visits[0].Order
 			other = receipt.Visits[1].Order
 		}
 	}
-	s.write("admin/orders/"+other+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)
+	s.write("admin/orders/"+secondNumber+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)
 
-	code := s.write("admin/orders/"+order+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)["claim_code"].(string)
+	code := s.write("admin/orders/"+number+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)["claim_code"].(string)
 	var n int
 	require.NoError(t, s.db.QueryRow(t.Context(), "SELECT count(*) FROM visitor_claims c JOIN orders o ON o.id=c.order_id WHERE o.pass_id=$1", id).Scan(&n))
 	require.Equal(t, 1, n)
 	token := s.register(testPhone(), uuid.NewString())["token"].(string)
-	target := "cabinet/orders/" + order + "/attach"
+	target := "cabinet/orders/" + number + "/attach"
 	claim := map[string]string{"claim_code": code}
 	s.write(target, token, "", claim, 404)
-	claim["proof"] = s.proof(phone, "claim", token, order)
+	claim["proof"] = s.proof(phone, "claim", token, number)
 	s.write(target, token, "", claim, 200)
 	var list struct {
 		Items []struct {

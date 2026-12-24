@@ -19,7 +19,8 @@ import { forkJoin, of, switchMap } from 'rxjs';
 })
 export class HomePage {
   private api = inject(BookingApi);
-  readonly orders = inject(CheckoutStore).savedOrders();
+  readonly checkout = inject(CheckoutStore);
+  readonly orders = this.checkout.savedOrders();
 
   readonly data = rxResource({
     stream: () => this.api.getBanyas().pipe(switchMap((bs) => bs.length ? forkJoin(bs.map((b) => this.api.getBanya(b.id))) : of([]))),

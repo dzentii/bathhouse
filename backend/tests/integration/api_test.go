@@ -46,6 +46,7 @@ type quote struct {
 	Guests    []map[string]any `json:"guests"`
 }
 type order struct {
+	Number    string     `json:"order_number"`
 	Due       int64      `json:"balance_due_kopecks"`
 	Deposit   int64      `json:"deposit_paid_kopecks"`
 	BalanceAt *time.Time `json:"balance_paid_at"`

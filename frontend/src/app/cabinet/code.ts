@@ -1,6 +1,6 @@
 import { Component, DestroyRef, Injectable, computed, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { VisitorAction, VisitorStatus, phoneNumber, phonePattern, uuid } from './visitor-api';
+import { VisitorAction, VisitorStatus, phoneNumber, phonePattern, orderNumber } from './visitor-api';
 import { VisitorState } from '../core/visitor-session';
 
 type Purpose = 'login' | 'register' | 'reset' | 'restore' | 'old' | 'new' | 'close' | 'claim';
@@ -63,7 +63,7 @@ export class VisitorCode {
   readonly proof = computed(() => (this.remaining() ? this.active()?.proof || '' : ''));
   readonly valid = computed(
     () =>
-      phonePattern.test(this.number()) && (this.purpose() !== 'claim' || uuid.test(this.orderId())),
+      phonePattern.test(this.number()) && (this.purpose() !== 'claim' || orderNumber.test(this.orderId())),
   );
   readonly wait = computed(() =>
     this.valid() ? Math.ceil(this.limits.wait(this.number(), this.now()) / 1000) : 0,

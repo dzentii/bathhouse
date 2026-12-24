@@ -4,7 +4,7 @@
     <app-notice kind="empty" title="В этой вкладке нет доступа к заказу">
       @if (supportsCabinet) {
         <p>Если покупали через личный кабинет, откройте заказ в разделе «Мои покупки».</p>
-        <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{order_id: orderId()}">Найти заказ в кабинете</a>
+        <a class="btn btn-primary" routerLink="/cabinet" >Найти заказ в кабинете</a>
       }
       <p>Для гостевой покупки вернитесь во вкладку оформления или проверьте письмо с билетом.</p>
       <a routerLink="/">На главную</a>
@@ -75,7 +75,7 @@
                 <p class="txt">Доплата {{ o.quote.total - o.depositPaid | money }} прошла.</p>
                 <p>Аванс {{ o.depositPaid | money }} · Всего оплачено {{ o.quote.total | money }}</p>
               } @else {
-                <p class="txt">Тестовая оплата заказа {{ o?.id }} на сумму {{ o?.quote?.total | money }} прошла.</p>
+                <p class="txt">Тестовая оплата заказа {{ o?.order_number }} на сумму {{ o?.quote?.total | money }} прошла.</p>
               }
             }
             @if (o?.moveRefund; as credit) {
@@ -176,7 +176,7 @@
             <p>Проверяем доступность билета…</p>
           } @else if (o?.ticketToken && o && o.status === 'confirmed' && !o.fullyReturned) {
             @if(inCabinet()){
-              <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{tab:'tickets',order_id:o.id}">Билет в кабинете</a>
+              <a class="btn btn-primary" routerLink="/cabinet" [queryParams]="{tab:'tickets',order_id:o.order_number}">Билет в кабинете</a>
             } @else {
               <ticket-actions [order]="o" [now]="now()" (updated)="payment.set(fromOrder($event))" />
             }

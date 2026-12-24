@@ -2,7 +2,7 @@
   @if (order.buyer && order.buyer.email) { <order-mail [orderId]="order.id" /> }
   @if (admin && order.bookingSource === 'cashier') {
     @if (order.status === 'confirmed') {
-      <details><summary>Привязать покупку к кабинету</summary><cash-visitor-code class="work" [bathId]="+order.banya.id" [orderId]="order.id" /></details>
+      <details><summary>Привязать покупку к кабинету</summary><cash-visitor-code class="work" [bathId]="+order.banya.id" [orderId]="order.order_number || ''" /></details>
     }
     <cash-operations class="work" [order]="order" [blocked]="busy() || !!pendingRefund" (reload)="cashChanged($event)" />
   }
@@ -147,12 +147,12 @@
       <order-reconciliation [orderId]="order.id" [data]="r" />
     }
     @if (balance?.state === 'review') {
-      <a routerLink="/admin/reports" [queryParams]="{ bath_id: order.banya.id, order_id: order.id }"
+      <a routerLink="/admin/reports" [queryParams]="{ bath_id: order.banya.id, order_id: order.order_number }"
         >Проверить реестр возвратов и эквайринг</a
       >
     }
     @if (auth.can('issues')) {
-      <a routerLink="/admin/issues" [queryParams]="{ bath_id: order.banya.id, order_id: order.id }"
+      <a routerLink="/admin/issues" [queryParams]="{ bath_id: order.banya.id, order_id: order.order_number }"
         >Проверить проблемы заказа</a
       >
     }
@@ -164,7 +164,7 @@
         {{ dt(a.created_at) }} · {{ parts[a.part ?? 'full'] }} ·
         {{ statuses[a.status] }} · {{ money(a.amount_kopecks) }}
       </p>
-      <details><summary>Данные платёжной системы</summary>{{a.provider || 'Тестовый провайдер'}} · {{a.id}}</details>
+      <details><summary>Данные платёжной системы</summary>{{a.provider || 'Тестовый провайдер'}} · {{ref(a.id)}}</details>
     }
     <button [disabled]="busy() || cash()?.locked" (click)="refresh()">Обновить сверку</button>
   </details>
@@ -183,7 +183,7 @@
       }
     }
     @if (expired) {
-      <p>Зависший резерв {{ order.id }} · {{ dt(order.serverHoldExpiresAt!) }} · {{ places }}</p>
+      <p>Зависший резерв {{ order.order_number }} · {{ dt(order.serverHoldExpiresAt!) }} · {{ places }}</p>
       <label>Причина завершения<input maxlength="300" [(ngModel)]="reason" /></label>
       <button [disabled]="busy() || !reason.trim()" (click)="action('recover')">
         Завершить просроченный резерв
@@ -192,7 +192,7 @@
   <details [open]="partial || !!replaces">
     <summary>Комментарии и предыдущие события · {{notes.length}}</summary>
     @for (h of older; track h.id) {
-      <p>{{ dt(h.at) }} · {{ h.actorName || h.actorId }} · {{ h.text }}</p>
+      <p>{{ dt(h.at) }} · {{ h.actorName || ref(h.actorId) }} · {{ h.text }}</p>
     }
     @if (cursor && !order.historyUnavailable) {
       <button [disabled]="busy()" (click)="more()">
@@ -202,7 +202,7 @@
     <h2>Служебные комментарии</h2>
     @for (h of notes; track h.id) {
       <p>
-        № {{ h.noteId }} · {{ h.actorName || h.actorId }} · {{ dt(h.at) }} · {{ h.text }}
+        № {{ h.noteId }} · {{ h.actorName || ref(h.actorId) }} · {{ dt(h.at) }} · {{ h.text }}
         @if (h.actorId === me.id && h.content && !replaced(h.noteId)) {
           <button (click)="replaces = h.noteId; text = h.content">Исправить</button>
         }

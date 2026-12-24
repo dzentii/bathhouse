@@ -1,3 +1,4 @@
+import { orderNumber } from '../core/numbers';
 import { OrderMail } from './order-mail';
 import { Extras } from './extras';
 import { WalkPrices } from '../shared/walk-prices';
@@ -488,7 +489,7 @@ export class Page extends Admission {
     if (this.busy() || this.pending || this.incomingLoading || !this.incoming.includes(h)) return;
     const prompt =
       'Принять оформление ' +
-      h.order_id +
+      h.order_number +
       ' · ' +
       this.bathName(h.bath_id) +
       ' · ' +
@@ -928,11 +929,11 @@ export class Page extends Admission {
         this.clearPending();
         if (op.path === 'cashier/holds' || op.path === 'orders/payment-links') this.forgetPick();
         if (op.path.startsWith('walkins/') && this.order?.status === 'confirmed') {
-          this.note.set('Продажа подтверждена. Билет по заказу ' + this.order.id + ' доступен в карточке. Повторять продажу не нужно.');
+          this.note.set('Продажа подтверждена. Билет по заказу ' + this.order.order_number + ' доступен в карточке. Повторять продажу не нужно.');
         }
         if (op.path.endsWith('/checkout')) {
           this.checkout = undefined;
-          this.bookingNumber = this.order?.id ?? this.bookingNumber;
+          this.bookingNumber = this.order?.order_number ?? this.bookingNumber;
           this.note.set('Бронь оплачена. Билет доступен в заказе ' + this.bookingNumber);
         }
         this.resources = [];
@@ -994,6 +995,7 @@ export class Page extends Admission {
   private async loadBooking(id: string) {
     const missing = new Error('Бронь недоступна. Проверьте номер, баню и статус брони.');
     try {
+      if (!orderNumber.test(id)) throw missing;
       const c = await this.api.get<Checkout>('orders/' + encodeURIComponent(id) + '/checkout');
       if (c.quote.bath_id !== this.bath) throw missing;
       this.checkout = { ...c, id };

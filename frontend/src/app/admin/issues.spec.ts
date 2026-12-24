@@ -99,11 +99,11 @@ describe('Staff diagnostics', () => {
     expect(el.textContent).toContain('Сверка неполная');
     expect(el.textContent).not.toContain('Проблем нет');
     api.get.mockResolvedValueOnce(empty);
-    p.orderId = 'single';
+    p.orderId = '10000001';
     p.refresh();
     await idle();
     const query = api.get.mock.lastCall![1];
-    expect(query.order_id).toBe('single');
+    expect(query.order_id).toBe('10000001');
     expect(query).not.toHaveProperty('after_id');
     expect(p.scanned).toBe(1);
     expect(el.textContent).toContain('Проблем нет');

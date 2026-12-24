@@ -13,7 +13,7 @@ export const routes: Routes = [
   {
     path: '',
     loadComponent: () => import('./pages/home/home').then((m) => m.HomePage),
-    title: 'Сандуновские бани — онлайн-запись',
+    title: 'Бодрость — онлайн-запись',
   },
   {
     path: 'banya/:banyaId',

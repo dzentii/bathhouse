@@ -10,7 +10,7 @@ import { dateTimeEkb, formatMoney, timeEkb, todayEkb } from '../core/format';
 import { TicketPage } from '../pages/ticket/ticket';
 import { AttachOrder } from './attach';
 import { CabinetQuote, RepeatOrder, buyerData } from './repeat';
-import { VisitorAction, VisitorStatus, failure, uuid } from './visitor-api';
+import { VisitorAction, VisitorStatus, failure, orderNumber } from './visitor-api';
 
 type Row = CabinetPage['items'][number];
 type Action = Row['actions'][number];
@@ -134,7 +134,7 @@ export class HistoryPage {
     reissue_ticket: 'Перевыпустить билет',
     repeat_quote: 'Повторить посещение',
   };
-  readonly uuid = uuid;
+  readonly orderNumber = orderNumber;
   tab: Tab = this.route.snapshot.queryParams['tab'] === 'passes' ? 'passes'
     : this.route.snapshot.queryParams['tab'] === 'tickets' ? 'tickets' : 'orders';
   orderId = this.route.snapshot.queryParamMap.get('order_id') || '';
@@ -204,7 +204,7 @@ export class HistoryPage {
       this.orderId = this.department = this.status = '';
       this.manualRoom = false;
     }
-    if (this.orderId.trim() && !uuid.test(this.orderId.trim())) {
+    if (this.orderId.trim() && !orderNumber.test(this.orderId.trim())) {
       this.error.set('Проверьте номер заказа.');
       return;
     }

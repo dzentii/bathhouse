@@ -497,9 +497,9 @@ describe('Cashier screen', () => {
   it('pays a known booking at its quoted amount with the original id and shift', async () => {
     const f = await screen(),
       c = f.componentInstance;
-    c.bookingNumber = 'known';
+    c.bookingNumber = '10000001';
     c.findBooking();
-    const path = base + 'orders/known/checkout';
+    const path = base + 'orders/10000001/checkout';
     http.expectOne({ method: 'GET', url: path }).flush({
       version: 4,
       quote: {

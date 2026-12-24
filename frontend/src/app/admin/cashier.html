@@ -20,7 +20,7 @@
       <div class="shift-head">
         @if (shift; as s) {
           @if (s.register_number) { <strong>Касса № {{ s.register_number }}</strong> }
-          <strong class="opened">Смена открыта с {{ dt(s.opened_at) }}</strong>
+          <strong class="opened">Смена № {{ s.shift_number }} открыта с {{ dt(s.opened_at) }}</strong>
           <a routerLink="/admin/shifts" [queryParams]="{ bath_id: bath, shift: s.id }"
             >Сверить и закрыть смену</a
           >
@@ -162,7 +162,7 @@
         <div class="work-row">
           <label
             >Номер брони<input
-              [(ngModel)]="bookingNumber"
+              inputmode="numeric" [(ngModel)]="bookingNumber"
               (ngModelChange)="checkout = undefined"
               [disabled]="busy()"
               (keyup.enter)="findBooking()"
@@ -237,7 +237,7 @@
           <strong>{{ names[o.status] }} · {{ money(o.amount_kopecks) }}</strong>
           <details>
             <summary>Номер заказа</summary>
-            {{ o.id }}
+            {{ o.order_number }}
           </details>
           <p>Контакты покупателя · {{ contacts || 'Недоступны' }}</p>
           @if (o.buyer && o.buyer.email) { <order-mail [orderId]="o.id" /> }
@@ -612,7 +612,7 @@
                   <strong>До {{ dt(h.expires_at) }} · {{ money(h.amount_kopecks) }}</strong>
                   <p>
                     {{ bathName(h.bath_id) }} · {{ departmentName(h.department_id) }} ·
-                    {{ h.order_id }}
+                    {{ h.order_number }}
                   </p>
                 </div>
                 <button [disabled]="busy() || !!pending" (click)="accept(h)">
@@ -646,7 +646,7 @@
       <summary>Привязать покупку к кабинету</summary>
       <cash-visitor-code
         [bathId]="bath"
-        [orderId]="order?.status === 'confirmed' ? order!.id : ''"
+        [orderId]="order?.status === 'confirmed' ? order!.order_number || '' : ''"
       />
     </details>
   }

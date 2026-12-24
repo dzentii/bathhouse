@@ -15,6 +15,7 @@ type testVisit struct {
 	Revision   string     `json:"visit_revision"`
 	SeatIndex  int        `json:"seat_index"`
 	ResourceID string     `json:"resource_id"`
+	Number     string     `json:"order_number,omitempty"`
 	OrderID    string     `json:"order_id"`
 	Department string     `json:"department_id"`
 	Bath       int32      `json:"bath_id"`
@@ -32,7 +33,7 @@ const visitGuestCount = `CASE WHEN v.seat_index=0 THEN ` + allGuestsSQL + `
  WHEN o.quote ? 'admission_groups' THEN (o.quote->'admission_groups'->(v.seat_index-1)->>'guests')::int
  WHEN v.seat_index>1 THEN 1 ELSE ` + allGuestsSQL + `-jsonb_array_length(o.quote->'resources')+1 END`
 
-const visitsSQL = `SELECT v.visit_revision::text,v.seat_index,case when v.seat_index=0 then '' else o.quote->'resources'->(v.seat_index-1)->>'id' end,o.id::text,d.id,d.bath_id,
+const visitsSQL = `SELECT v.visit_revision::text,v.seat_index,case when v.seat_index=0 then '' else o.quote->'resources'->(v.seat_index-1)->>'id' end,o.order_number::text,o.id::text,d.id,d.bath_id,
  ` + visitGuestCount + `,
  v.entered_at,v.exited_at,o.ends_at,greatest(0,floor(extract(epoch FROM coalesce(v.exited_at,statement_timestamp())-o.ends_at)))::bigint,
  CASE WHEN EXISTS(SELECT FROM closure_items ci WHERE ci.order_id=o.id AND (v.seat_index=0 OR v.seat_index=ANY(ci.seats))) THEN 0 ELSE coalesce(ceil(greatest(0,extract(epoch FROM coalesce(v.exited_at,statement_timestamp())-o.ends_at)) /

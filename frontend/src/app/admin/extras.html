@@ -5,18 +5,18 @@
     <article role="status" class="receipt">
       <strong>Оплачено · {{ money(r.amount_kopecks) }}</strong>
       <p>{{ lastName }}</p>
-      <small>Номер продажи · {{ r.id }}</small>
+      <small>Номер продажи · {{ r.sale_number }}</small>
       @for (v of r.visits; track v.order_id) {
         <div class="visit">
           <a [routerLink]="['/ticket', v.ticket_token]" target="_blank" rel="noopener">Открыть билет · {{ dt(v.starts_at) }}</a>
           <a [href]="'/api/v1/tickets/' + v.ticket_token + '/pdf'" target="_blank" rel="noopener">PDF</a>
           <span>{{ money(v.amount_kopecks) }}</span>
-          <small>Заказ {{ v.order_id }}</small>
+          <small>Заказ {{ v.order_number }}</small>
         </div>
       }
       @if (r.visits.length) {
         <p>Один код привяжет все билеты абонемента к кабинету посетителя. Понадобится подтверждение телефона покупки.</p>
-        <cash-visitor-code [bathId]="unit.bath_id" [orderId]="r.visits[0].order_id" />
+        <cash-visitor-code [bathId]="unit.bath_id" [orderId]="r.visits[0].order_number || ''"  />
       }
       <button (click)="receipt = undefined">Следующая продажа</button>
     </article>
@@ -109,7 +109,7 @@
       <h3>Открытые выдачи · {{ issued.length }}</h3>
       @for (i of issued; track i.id) {
         <div class="issue">
-          <span>{{ i.name }} × {{ i.quantity }} · {{ dt(i.sold_at) }}<small>Номер продажи · {{ i.id }}</small></span>
+          <span>{{ i.name }} × {{ i.quantity }} · {{ dt(i.sold_at) }}<small>Номер продажи · {{ i.sale_number }}</small></span>
           <button (click)="closeIssue(i)">{{ i.kind === 'storage' ? 'Освободить ячейку' : 'Принять бельё' }}</button>
         </div>
       }

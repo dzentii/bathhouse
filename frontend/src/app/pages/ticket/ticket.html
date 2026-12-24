@@ -25,7 +25,7 @@
       <section class="paper-copy" aria-hidden="true">
         <h2>{{ o.banya.name }} · {{ o.department.name }}</h2>
         <div>{{o.banya.address}} · {{ full(o.selection.date) }} · {{o.selection.start}} – {{o.selection.end}}</div>
-        <small>Тестовый билет · Заказ {{o.id}} · Не даёт права прохода</small>
+        <small>Тестовый билет · Заказ {{ o.order_number }} · Не даёт права прохода</small>
         <div class="paper-grid">
           @for (item of printable(); track $index) {
             <div class="paper-pass">
@@ -42,13 +42,13 @@
       <div class="paper">
         <div class="head">
           <div class="stack stack-sm brand">
-            <span class="serif brand-name">Сандуновские бани</span>
+            <span class="serif brand-name">Бодрость</span>
             <h1 class="serif dept">{{ o.department.name }}</h1>
             <span class="address">{{ o.banya.name }} · {{ o.banya.address }}</span>
           </div>
           <div class="right">
             <span class="k">Заказ</span>
-            <span class="order-id">{{ o.id }}</span>
+            <span class="order-id">{{ o.order_number }}</span>
           </div>
         </div>
         <div class="cut"></div>

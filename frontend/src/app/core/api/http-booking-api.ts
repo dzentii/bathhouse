@@ -190,7 +190,7 @@ export function toApiError(e: unknown): ApiError {
 }
 
 /**
- * Клиент бекенда MVP «Сандуновские бани» через единый HTTP-шлюз.
+ * Клиент бекенда MVP «Бодрость» через единый HTTP-шлюз.
  * Приводит ответы к моделям интерфейса (models.ts), поэтому страницы не знают о формате API.
  * Токен заказа и токен сотрудника передаются только в свои запросы.
  */
@@ -621,7 +621,7 @@ export class HttpBookingApi extends BookingApi {
             state.id = o.id;
             state.version = o.version;
             if (customerToken) this.checkout.useVisitor(o.id);
-            else this.checkout.saveAccess(o.id, state.token!);
+            else this.checkout.saveAccess(o.id, state.token!, o.order_number);
             save();
           };
           save();
@@ -947,6 +947,7 @@ export class HttpBookingApi extends BookingApi {
     return this.get<WTicket>(`/tickets/${encodeURIComponent(ticketToken)}`).pipe(
       map((t): OrderView => ({
         id: t.order_id,
+        order_number: t.order_number,
         status: 'confirmed',
         ...visitDetails(t.visit),
         selection: toSelection(t.visit),
@@ -1088,6 +1089,8 @@ export class HttpBookingApi extends BookingApi {
           ...this.view(o, adminStatus(o)),
           staffActorId: o.staff_actor_id,
           handoffShiftId: o.handoff_shift_id,
+          shiftNumber: o.shift_number,
+          handoffShiftNumber: o.handoff_shift_number,
           shiftId: o.shift_id,
           testTender: o.test_tender,
         })),
@@ -1508,6 +1511,7 @@ function toOrderView(o: WOrder, change: PriceChange | undefined, status?: OrderS
   const ticket = o.ticket_url ? decodeURIComponent(o.ticket_url.replace(/\/+$/, '').split('/').pop() ?? '') : undefined;
   return {
     id: o.id,
+    order_number: o.order_number,
     version: o.version,
     bookingSource: o.booking_source,
     closureReason: o.closure_reason,

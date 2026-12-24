@@ -104,12 +104,15 @@ func TestReissueAndAttendance(t *testing.T) {
 	s.call("POST", verify, s.admin, "", scan, 200, nil)
 	query := map[string]any{"order_id": o.ID, "bath_id": d.BathID, "department_id": "wrong"}
 	s.call("POST", lookup, s.admin, "", query, 404, nil)
+	query["order_id"] = o.Number
+	s.call("POST", lookup, s.admin, "", query, 404, nil)
 	query["department_id"] = d.ID
 	verifyCounts := func(entered, inside, overdue, absent int) {
 		t.Helper()
 		var result map[string]any
 		s.call("POST", lookup, s.admin, "", query, 200, &result)
-		require.Len(t, result, 5)
+		require.Len(t, result, 6)
+		require.Equal(t, o.Number, result["order_number"])
 		counts := result["attendance"].(map[string]any)
 		for k, n := range map[string]int{"expected_guests": 3, "entered_guests": entered, "inside_guests": inside, "late_guests": entered, "overdue_guests": overdue, "no_show_guests": absent} {
 			require.EqualValues(t, n, counts[k], k)

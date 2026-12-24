@@ -24,7 +24,7 @@
       }
     </div>
     <section>
-      <h2>{{ bathName(s.bath_id) }} · {{ s.actor_name || 'Сотрудник' }} @if (s.register_number) { · Касса № {{ s.register_number }} }</h2>
+      <h2>{{ bathName(s.bath_id) }} · Смена № {{ s.shift_number }} · {{ s.actor_name || 'Сотрудник' }} @if (s.register_number) { · Касса № {{ s.register_number }} }</h2>
       <p>
         {{ dt(s.opened_at) }} — {{ s.closed_at ? dt(s.closed_at) : 'Открыта' }} · операций
         {{ s.count }}
@@ -158,7 +158,7 @@
             <strong>{{ shiftMoney(r.amount_kopecks) }}</strong>
             <details>
               <summary>Подробности</summary>
-              <p>{{ r.item ? 'Продажа' : 'Заказ' }} {{ r.order_id }} · отделение {{ r.department_id }}</p>
+              <p>{{ r.item ? 'Продажа' : 'Заказ' }} {{ r.item ? r.sale_number : r.order_number }} · отделение {{ r.department_id }}</p>
               @if (admin && !r.item) {
                 <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
               }
@@ -182,7 +182,7 @@
       @for (s of rows; track s.id) {
         <article class="shift-item">
           <div>
-            <strong>{{ s.actor_name || 'Сотрудник' }} @if (s.register_number) { · Касса № {{ s.register_number }} } · {{ bathName(s.bath_id) }}</strong>
+            <strong>Смена № {{ s.shift_number }} · {{ s.actor_name || 'Сотрудник' }} @if (s.register_number) { · Касса № {{ s.register_number }} } · {{ bathName(s.bath_id) }}</strong>
             <p>Начало {{ dt(s.opened_at) }}</p>
           </div>
           <div>

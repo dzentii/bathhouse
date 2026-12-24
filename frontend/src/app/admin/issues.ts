@@ -1,3 +1,4 @@
+import { orderNumber } from '../core/numbers';
 import { Component } from '@angular/core';
 import type {
   IntegrityIssues,
@@ -83,7 +84,7 @@ export class Page extends Workspace {
   selected?: Issue;
   reason = '';
   pending?: Request;
-  order?: Pick<Order, 'id' | 'status' | 'version'>;
+  order?: Pick<Order, 'order_number' | 'id' | 'status' | 'version'>;
   syncing = false;
 
   constructor() {
@@ -184,6 +185,8 @@ export class Page extends Workspace {
   }
 
   private async scan() {
+    if (this.scope === 'orders' && this.orderId.trim() && !orderNumber.test(this.orderId.trim()))
+      throw new Error('Введите номер заказа цифрами.');
     this.checking = true;
     this.stop = false;
     try {
@@ -242,7 +245,7 @@ export class Page extends Workspace {
     )
       return;
     const warning = row.action === 'retry_refund_check' ? '\n' + refundNotice : '';
-    if (!confirm(this.action(row) + '?\n' + (row.order_id || row.department_id) + '\n' + reason + warning))
+    if (!confirm(this.action(row) + '?\n' + (row.order_number || row.department_id) + '\n' + reason + warning))
       return;
     const version = row.version;
     const operation =
@@ -335,8 +338,8 @@ export class Page extends Workspace {
     this.clear();
     if (this.life.destroyed) return;
     if (row.order_id) {
-      const { id, status, version } = await this.api.get<Order>('orders/' + encodeURIComponent(row.order_id));
-      this.order = { id, status, version };
+      const { id, order_number, status, version } = await this.api.get<Order>('orders/' + encodeURIComponent(row.order_id));
+      this.order = { id, order_number, status, version };
     } else if (row.department_id) {
       await this.waitForSync(row.department_id);
     }

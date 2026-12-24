@@ -176,9 +176,9 @@ func TestOperationalAdministration(t *testing.T) {
 	// A still-stored contact must be unsearchable immediately at its deadline.
 	_, err = s.db.Exec(context.Background(), "UPDATE orders SET access_expires_at=clock_timestamp()-interval '1 second',contact_purge_at=clock_timestamp()-interval '1 second' WHERE id=$1", draft.Order.ID)
 	require.NoError(t, err)
-	s.call("POST", "/api/v1/admin/orders/search", s.admin, "", map[string]any{"phone": "+79991234567", "order_id": draft.Order.ID}, 200, &found)
+	s.call("POST", "/api/v1/admin/orders/search", s.admin, "", map[string]any{"phone": "+79991234567", "order_id": draft.Order.Number}, 200, &found)
 	require.Empty(t, found.Items)
-	s.call("POST", "/api/v1/admin/orders/search", s.admin, "", map[string]any{"order_id": draft.Order.ID}, 200, &found)
+	s.call("POST", "/api/v1/admin/orders/search", s.admin, "", map[string]any{"order_id": draft.Order.Number}, 200, &found)
 	require.Len(t, found.Items, 1)
 	require.Empty(t, found.Items[0].Buyer)
 	// Expired holds disappear without depending on the expiry worker's next tick.

@@ -129,7 +129,7 @@ def verify_role_separation(admin, visitor):
                  body={} if method in ('post', 'patch', 'put') else None, count_coverage=False)
 
 
-def verify_cabinet(admin, order_id, order_token, cash_id):
+def verify_cabinet(admin, order_id, order_token, cash_id, number):
     """Only the isolated development operator can read the local inbox."""
     import subprocess
     import secrets
@@ -159,15 +159,15 @@ def verify_cabinet(admin, order_id, order_token, cash_id):
     token = user['token']
     verify_role_separation(admin, token)
     visitor('profile', {'name': 'Проверка'}, token)
-    call('GET', '/api/v1/visitor/me', token=token)
+    me = call('GET', '/api/v1/visitor/me', token=token)
     cabinet = '/api/v1/cabinet/'
     fresh = public_free_selection()
     draft = call('POST', cabinet + 'orders', token=token, want=201,
                  body={'selection': fresh, 'buyer': {'name': 'Тест', 'phone': phone}})['order']
     call('POST', cabinet + 'orders/' + draft['id'] + '/repeat-quote', cabinet + 'orders/{orderID}/repeat-quote',
          token=token, body={k: fresh[k] for k in ('starts_at', 'ends_at')})
-    call('POST', cabinet + 'orders/' + order_id + '/attach', cabinet + 'orders/{orderID}/attach',
-         token=token, body={'order_token': order_token, 'proof': proof('+79000000000', 'claim', token, order_id)})
+    call('POST', cabinet + 'orders/' + number + '/attach', cabinet + 'orders/{orderID}/attach',
+         token=token, body={'order_token': order_token, 'proof': proof('+79000000000', 'claim', token, number)})
     for role, auth in [('admin', admin), ('cabinet', token)]:
         path = '/api/v1/' + role + '/orders/'
         if role == 'admin':
@@ -185,8 +185,8 @@ def verify_cabinet(admin, order_id, order_token, cash_id):
     visitor('revoke', {}, token)
     target = '+798%08d' % secrets.randbelow(10**8)
     call('POST', '/api/v1/admin/visitor-recovery', token=admin,
-         body={'visitor_id': user['id'], 'phone': target, 'reason': 'Локальная проверка восстановления'})
-    restored = visitor('restore', {'password': password, 'visitor_id': user['id'], 'proof': proof(target, 'restore')})
+         body={'visitor_id': me['profile_number'], 'phone': target, 'reason': 'Локальная проверка восстановления'})
+    restored = visitor('restore', {'password': password, 'visitor_id': me['profile_number'], 'proof': proof(target, 'restore')})
     visitor('close', {'password': password, 'proof': secrets.token_hex(32)}, restored['token'], 401)
     visitor('revoke', {}, restored['token'])
 
@@ -286,13 +286,13 @@ if os.environ.get('BANYA_TEST_SPLIT') == '1':
             assert ('ticket_url' in current) == (part == 'balance')
             for issue in ('balance_due', 'balance_overdue'):
                 matches = call('POST', '/api/v1/admin/orders/search', token=admin,
-                               body={'issue': issue, 'order_id': current['id']})['items']
+                               body={'issue': issue, 'order_id': current['order_number']})['items']
                 expected = [current['id']] if issue == 'balance_due' and part == 'deposit' else []
                 assert [item['id'] for item in matches] == expected
     finally:
         call('PATCH', policy_path, policy_template, token=admin,
              body={'version': cfg['version'], 'sauna_deposit_percent': old.get('sauna_deposit_percent', 0)})
-lookup = call('POST', '/api/v1/admin/tickets/lookup', body={'order_id': oid, 'bath_id': 1, 'department_id': selection['department_id']}, token=admin)
+lookup = call('POST', '/api/v1/admin/tickets/lookup', body={'order_id': created['order']['order_number'], 'bath_id': 1, 'department_id': selection['department_id']}, token=admin)
 assert lookup['attendance']['entered_guests'] == 0
 call('POST', '/api/v1/admin/tickets/verify', body={'code': ticket['manual_code'], 'bath_id': 1, 'department_id': selection['department_id']}, token=admin)
 call('POST', '/api/v1/admin/tickets/verify', body={'code': ticket['verification_code'], 'bath_id': 1, 'department_id': selection['department_id']}, token=admin)
@@ -334,7 +334,7 @@ for operation in ('release', 'confirm'):
     if operation == 'confirm':
         payload.update(shift_id=shift['id'], test_tender='card', expected_amount_kopecks=cash_amount)
     done_cash = call('POST', cash_path + '/' + operation, template + '/' + operation, body=payload, token=employee_token)
-verify_cabinet(admin, created['order']['id'], created['order_token'], cash['id'])
+verify_cabinet(admin, created['order']['id'], created['order_token'], cash['order_number'],created['order']['order_number'])
 shift_path = shifts + '/' + shift['id']
 shift_template = shifts + '/{shiftID}'
 shift = call('GET', shift_path, shift_template, token=employee_token)
@@ -394,7 +394,7 @@ archive = '/api/v1/admin/reports/snapshots'
 snapshot = call('POST', archive, body={'from': str(report_day), 'to': str(report_day), 'department_id': selection['department_id']}, token=admin, want=201)
 call('GET', archive + '?limit=1', token=admin)
 call('GET', archive + '/' + snapshot['id'], archive + '/{snapshotID}', token=admin)
-call('POST', '/api/v1/admin/orders/search', body={'order_id': oid, 'phone': '+79000000000', 'department_id': selection['department_id']}, token=admin)
+call('POST', '/api/v1/admin/orders/search', body={'order_id': created['order']['order_number'], 'phone': '+79000000000', 'department_id': selection['department_id']}, token=admin)
 occupancy_query = urllib.parse.urlencode({'from': selection['starts_at'], 'until': selection['ends_at'], 'resource_id': selection['resource_ids'][0]})
 call('GET', '/api/v1/admin/departments/' + selection['department_id'] + '/occupancy?' + occupancy_query, '/api/v1/admin/departments/{departmentID}/occupancy', token=admin)
 admin_order = call('GET', f'/api/v1/admin/orders/{oid}', '/api/v1/admin/orders/{orderID}', token=admin)

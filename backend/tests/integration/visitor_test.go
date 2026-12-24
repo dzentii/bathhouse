@@ -138,14 +138,14 @@ func TestVisitorCabinet(t *testing.T) {
 	s.call("POST", "/api/v1/cabinet/orders/"+c.Order.ID+"/repeat-quote", a, "", map[string]any{"starts_at": sel.StartsAt, "ends_at": sel.EndsAt}, 200, nil)
 	var guest created
 	s.call("POST", "/api/v1/orders", "", "", input, 201, &guest)
-	target := "cabinet/orders/" + guest.Order.ID + "/attach"
+	target := "cabinet/orders/" + guest.Order.Number + "/attach"
 	guestPath := "/api/v1/orders/" + guest.Order.ID
 	replacement := testPhone()
 	s.call("PATCH", guestPath, guest.Token, "", map[string]any{"version": 1, "buyer": map[string]string{"name": "QA", "phone": replacement}}, 200, nil)
-	s.write(target, a, "", map[string]string{"order_token": guest.Token, "proof": s.proof(replacement, "claim", a, guest.Order.ID)}, 404)
+	s.write(target, a, "", map[string]string{"order_token": guest.Token, "proof": s.proof(replacement, "claim", a, guest.Order.Number)}, 404)
 	claim := map[string]string{"order_token": guest.Token}
 	s.write(target, a, "", claim, 404)
-	proof := s.proof(phone, "claim", a, guest.Order.ID)
+	proof := s.proof(phone, "claim", a, guest.Order.Number)
 	s.write(target, b, "", map[string]string{"order_token": guest.Token, "proof": proof}, 401)
 	s.write(target, a, "", map[string]string{"order_token": uuid.NewString(), "proof": proof}, 404)
 	claim["proof"] = proof
@@ -191,11 +191,14 @@ func TestVisitorRecovery(t *testing.T) {
 	token := user["token"].(string)
 	s.write("visitor/profile", token, "", map[string]string{"name": "Иван"}, 200)
 	var me struct {
+		Number   string `json:"profile_number"`
 		Name     string
 		Sessions []struct{ ID string }
 	}
 	s.call("GET", "/api/v1/visitor/me", token, "", nil, 200, &me)
 	require.Equal(t, "Иван", me.Name)
+	require.Regexp(t, "^[1-9][0-9]{5,17}$", me.Number)
+	s.write("admin/visitor-recovery", s.admin, "", map[string]any{"visitor_id": user["id"], "phone": phone, "reason": "Проверка старого номера"}, 400)
 	s.age(phone)
 	require.NotContains(t, user, "recovery_key")
 	login := s.write("visitor/login", "", "", map[string]string{"password": password, "phone": "8" + phone[2:]}, 200)
@@ -222,9 +225,9 @@ func TestVisitorRecovery(t *testing.T) {
 	changed := s.write("visitor/phone", token, "", change, 200)
 	s.call("GET", "/api/v1/visitor/me", token, "", nil, 401, nil)
 	final := testPhone()
-	restore := map[string]any{"visitor_id": user["id"], "password": password, "proof": s.proof(final, "restore", "", "")}
+	restore := map[string]any{"visitor_id": me.Number, "password": password, "proof": s.proof(final, "restore", "", "")}
 	s.write("visitor/restore", "", "", restore, 401)
-	s.write("admin/visitor-recovery", s.admin, "", map[string]any{"visitor_id": user["id"], "phone": final, "reason": "Проверка личности по заявлению"}, 200)
+	s.write("admin/visitor-recovery", s.admin, "", map[string]any{"visitor_id": me.Number, "phone": final, "reason": "Проверка личности по заявлению"}, 200)
 	restored := s.write("visitor/restore", "", "", restore, 200)
 	s.call("GET", "/api/v1/visitor/me", changed["token"].(string), "", nil, 401, nil)
 	token = restored["token"].(string)
@@ -307,15 +310,15 @@ func TestVisitorCash(t *testing.T) {
 	s.call("POST", base+"/"+o.ID+"/confirm", s.admin, "", map[string]any{"version": o.Version, "test_tender": "cash", "expected_amount_kopecks": price.Amount, "shift_id": shift.ID}, 200, nil)
 	a := s.register(testPhone(), uuid.NewString())["token"].(string)
 	issue := func() string {
-		return s.write("admin/orders/"+o.ID+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)["claim_code"].(string)
+		return s.write("admin/orders/"+o.Number+"/visitor-code", s.admin, "", map[string]bool{"purchase_verified": true}, 200)["claim_code"].(string)
 	}
 	s.write("cabinet/orders/"+o.ID+"/mail", a, "", map[string]any{}, 404)
 	old := issue()
 	fresh := issue()
-	target := "cabinet/orders/" + o.ID + "/attach"
+	target := "cabinet/orders/" + o.Number + "/attach"
 	claim := map[string]string{"claim_code": fresh}
 	s.write(target, a, "", claim, 404)
-	claim["proof"] = s.proof(phone, "claim", a, o.ID)
+	claim["proof"] = s.proof(phone, "claim", a, o.Number)
 	claim["claim_code"] = old
 	s.write(target, a, "", claim, 404)
 	claim["claim_code"] = fresh
@@ -339,7 +342,7 @@ func TestVisitorCash(t *testing.T) {
 	path := "/api/v1/admin/walkins/" + info.ID
 	s.call("PUT", path, s.admin, "", map[string]any{"version": 0, "unit_kopecks": 10000, "duration_minutes": 60, "enabled": true, "capacity": 2}, 200, nil)
 	s.call("POST", path+"/sales", s.admin, "", map[string]any{"shift_id": shift.ID, "version": 1, "test_tender": "card", "guests": []map[string]int{{"age": 30, "count": 1}}, "expected_amount_kopecks": 10000}, 201, &o)
-	target = "cabinet/orders/" + o.ID + "/attach"
+	target = "cabinet/orders/" + o.Number + "/attach"
 	expired := issue()
 	_, err := s.db.Exec(context.Background(), "UPDATE visitor_claims SET expires_at=now() WHERE order_id=$1", o.ID)
 	require.NoError(t, err)

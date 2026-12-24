@@ -1,10 +1,10 @@
 <h1 class="admin-h1">Заказы</h1>
 <form class="filters lookup" (ngSubmit)="search()">
   <label class="fl"
-    >Полный номер заказа или телефон покупателя
+    >Номер заказа или телефон покупателя
     <input
       class="sel"
-      placeholder="Телефон или полный номер"
+      placeholder="Телефон или номер заказа"
       name="search"
       [(ngModel)]="searchText"
       maxlength="40"
@@ -125,7 +125,7 @@
       }
       <strong>Дополнительные условия</strong>
       <div class="work-row">
-        <label>Номер с билета<input [(ngModel)]="extra.ticket_id" /></label>
+        <label>Номер с билета<input inputmode="numeric" [(ngModel)]="extra.ticket_id" /></label>
         @if (seatOptions.hasValue()) {
           <label
             >Место<select [(ngModel)]="extra.resource_id">
@@ -151,8 +151,7 @@
               }
             </select></label
           >
-        } @else {
-          <label>Код сотрудника<input [(ngModel)]="extra.staff_actor_id" /></label>
+
         }
         <label
           >Статус<select [(ngModel)]="extra.status">
@@ -232,13 +231,10 @@
         @for (o of rows(); track o.id) {
           <tr>
             <td class="strong">
-              <a [routerLink]="['/admin/orders', o.id]" [queryParams]="cardParams()" [title]="o.id"
-                >№ {{ o.id.slice(0, 8) }}</a
+              <a [routerLink]="['/admin/orders', o.id]" [queryParams]="cardParams()"
+                >№ {{ o.order_number }}</a
               >
-              <details>
-                <summary>Полный номер</summary>
-                {{ o.id }}
-              </details>
+
             </td>
             <td>{{ o.banya.name }} · {{ o.department.name }}</td>
             <td>{{ long(o.selection.date) }} · {{ o.selection.start }}–{{ o.selection.end }}</td>
@@ -274,7 +270,7 @@
     @for (o of rows(); track o.id) {
       <article class="order-card">
         <div class="order-card-head">
-          <strong>Заказ № {{ o.id.slice(0, 8) }}</strong>
+          <strong>Заказ № {{ o.order_number }}</strong>
           <span [class]="'badge badge-' + o.status">{{ label(o) }}</span>
           @if (o.status === 'held' && o.serverHoldExpiresAt && (o.bookingSource === 'phone' || o.bookingSource === 'front_desk')) {
             <div class="note">До {{ deadline(o.serverHoldExpiresAt) }} (Екб)</div>
@@ -307,10 +303,7 @@
             <span class="note">Попытки оплаты недоступны</span>
           }
         </div>
-        <details>
-          <summary>Полный номер заказа</summary>
-          <code>{{ o.id }}</code>
-        </details>
+
         <a [routerLink]="['/admin/orders', o.id]" [queryParams]="cardParams()"> Открыть заказ </a>
       </article>
     }

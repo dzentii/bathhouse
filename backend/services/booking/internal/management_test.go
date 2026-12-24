@@ -73,7 +73,7 @@ func TestTicketPDFConcurrentLongCyrillic(t *testing.T) {
 	d := sauna()
 	q, err := Calculate(d, visit(), []Resource{{ID: uuid.NewString(), Label: strings.Repeat("ДлиннаяМетка", 30)}})
 	require.NoError(t, err)
-	q.BathName = "Сандуновские бани"
+	q.BathName = "Бодрость"
 	q.BathAddress = "Екатеринбург, улица Тестовая, 1"
 	q.DepartmentName = strings.Repeat("Сауна с кириллицей ", 20)
 	ticket := Ticket{OrderID: uuid.NewString(), Visit: q, PaidAt: visit().StartsAt, Warning: ticketWarning, TestMode: true}

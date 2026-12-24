@@ -557,7 +557,7 @@ export class Page extends Workspace {
         this.life.destroyed ||
         !confirm(
           [
-            'Подтвердить выдачу тестового возврата по заказу ' + item.order_id + '?',
+            'Подтвердить выдачу тестового возврата по заказу ' + item.order_number + '?',
             this.money(fresh.refund_kopecks) + ' · ' + this.methods[fresh.method],
             this.places(fresh),
             'Смена ' + shift_id,

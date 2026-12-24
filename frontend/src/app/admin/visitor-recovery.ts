@@ -1,6 +1,6 @@
 import { Component } from '@angular/core';
 import { Workspace, controls } from './workspace';
-import { phoneNumber, phonePattern, uuid } from '../cabinet/visitor-api';
+import { phoneNumber, phonePattern, profileNumber } from '../cabinet/visitor-api';
 import { StaffError } from '../core/api/staff';
 import { uuidv4 } from '../core/format';
 
@@ -14,9 +14,9 @@ import { uuidv4 } from '../core/format';
         кодом нового номера.
       </p>
       <label
-        >Идентификатор посетителя<input
+        >Номер профиля<input inputmode="numeric"
           [(ngModel)]="id"
-          [attr.aria-invalid]="!!id && !uuid.test(id.trim())"
+          [attr.aria-invalid]="!!id && !profileNumber.test(id.trim())"
           [disabled]="busy()"
       /></label>
       <label
@@ -50,7 +50,7 @@ import { uuidv4 } from '../core/format';
   </div>`,
 })
 export class Page extends Workspace {
-  readonly uuid = uuid;
+  readonly profileNumber = profileNumber;
   id = '';
   phone = '';
   reason = '';
@@ -71,7 +71,7 @@ export class Page extends Workspace {
     return (
       this.auth.role() === 'owner' &&
       this.verified &&
-      uuid.test(this.id.trim()) &&
+      profileNumber.test(this.id.trim()) &&
       this.validPhone &&
       this.validReason
     );
@@ -98,7 +98,7 @@ export class Page extends Workspace {
           this.invalid = e.status === 400 || e.code === 'visitor_denied';
           this.denied = e.status === 403;
           if (e.code === 'visitor_denied')
-            throw new Error('Проверьте идентификатор посетителя и новый номер.');
+            throw new Error('Проверьте номер профиля и новый номер.');
         }
         throw e;
       }

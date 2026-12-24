@@ -45,7 +45,7 @@
     <section aria-label="Исправление отметки">
       <h2>Отменить ошибочный {{ r.exited_at ? 'выход' : 'вход' }}?</h2>
       <p>
-        {{ bathName(r.bath_id) }} · {{ departmentName(r) }} · Заказ {{ r.order_id }} ·
+        {{ bathName(r.bath_id) }} · {{ departmentName(r) }} · Заказ {{ r.order_number }} ·
         {{ who(r) }} · {{ r.guests }} чел.
       </p>
       <p>
@@ -114,7 +114,7 @@
       </p>
       <details>
         <summary>Номер заказа</summary>
-        <p>{{ r.order_id }}</p>
+        <p>{{ r.order_number }}</p>
         @if (admin) {
           <a [routerLink]="['/admin/orders', r.order_id]">Открыть заказ</a>
         }

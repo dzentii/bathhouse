@@ -19,7 +19,7 @@ func (s *Service) incomingHolds(w http.ResponseWriter, r *http.Request) {
 		platform.Fail(w, err)
 		return
 	}
-	rows, err := s.DB.Query(ctx, `SELECT o.id::text AS order_id,o.version,o.department_id,o.expires_at,o.amount_kopecks,s.bath_id,s.id::text AS shift_id
+	rows, err := s.DB.Query(ctx, `SELECT o.order_number::text,o.id::text AS order_id,o.version,o.department_id,o.expires_at,o.amount_kopecks,s.bath_id,s.id::text AS shift_id
  FROM cash_shifts s JOIN orders o ON o.handoff_shift_id=s.id JOIN departments d ON d.id=o.department_id AND d.bath_id=s.bath_id
  WHERE s.actor_id=$1 AND s.closed_at IS NULL AND (NOT $2::boolean OR s.bath_id=ANY($3::int[]))
  AND o.status='held' AND o.booking_source='cashier' AND o.expires_at>statement_timestamp()

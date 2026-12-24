@@ -22,7 +22,7 @@ export type BathReadiness = Pick<Api.ManagedBath, 'active' | 'version'> & {
 };
 
 // Inline schema of GET /admin/cashier/handoffs. No buyer data before acceptance.
-export type IncomingHold = Pick<Api.Order, 'version' | 'department_id' | 'amount_kopecks'> & {
+export type IncomingHold = Pick<Api.Order, 'order_number' | 'version' | 'department_id' | 'amount_kopecks'> & {
   order_id: string;
   bath_id: number;
   shift_id: string;

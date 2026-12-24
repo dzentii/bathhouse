@@ -51,9 +51,11 @@ func TestEmployeeBathAccess(t *testing.T) {
 		}
 		return ids
 	}
-	first := s.create(s.find("b1-male-general", 1)).Order.ID
+	firstOrder := s.create(s.find("b1-male-general", 1)).Order
+	first := firstOrder.ID
 	foreign := s.find(foreignDepartment, 1)
-	second := s.create(foreign).Order.ID
+	secondOrder := s.create(foreign).Order
+	second := secondOrder.ID
 	secondPath := orders + "/" + second
 	wide := login()
 	s.call("PATCH", "/api/v1/admin/departments/b1-male-general/layout/draft", wide, "", map[string]any{}, 403, nil)
@@ -114,9 +116,9 @@ func TestEmployeeBathAccess(t *testing.T) {
 	require.Equal(t, first, list.Items[0].ID)
 	s.call("GET", orders+"?limit=1&bath_id=2", local, "", nil, 200, &list)
 	require.Empty(t, list.Items)
-	s.call("POST", orders+"/search", local, "", map[string]any{"order_id": second, "phone": "+79000000000"}, 200, &list)
+	s.call("POST", orders+"/search", local, "", map[string]any{"order_id": secondOrder.Number, "phone": "+79000000000"}, 200, &list)
 	require.Empty(t, list.Items)
-	s.call("POST", orders+"/search", local, "", map[string]any{"order_id": first}, 200, &list)
+	s.call("POST", orders+"/search", local, "", map[string]any{"order_id": firstOrder.Number}, 200, &list)
 	require.Len(t, list.Items, 1)
 	s.call("POST", blocks, local, blockKey, block, 404, nil)
 	s.call("POST", blocks+"/release", local, "", map[string]any{"department_id": foreignDepartment, "resource_ids": foreign.ResourceIDs, "starts_at": foreign.StartsAt, "ends_at": foreign.EndsAt}, 404, nil)

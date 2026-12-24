@@ -73,11 +73,16 @@ export class CheckoutStore {
     write(() => sessionStorage, 'sb-claimed:' + id, token);
     this.claimed.update((items) => new Map(items).set(id, token));
   }
-  saveAccess(orderId: string, token: string): void {
+  saveAccess(orderId: string, token: string, number?: string): void {
     if (!token || token === this.visitor.token) return;
     const all = read<Record<string, string>>(() => sessionStorage, TOKENS) ?? {};
     all[orderId] = token;
+    if (number) write(() => sessionStorage, 'sb-number:' + orderId, number);
     write(() => sessionStorage, TOKENS, all);
+  }
+
+  orderNumber(id: string) {
+    return read<string>(() => sessionStorage, 'sb-number:' + id);
   }
 
   savedOrders(): string[] {
@@ -90,6 +95,11 @@ export class CheckoutStore {
     return this.guestAccess(orderId);
   }
   guestAccess(orderId: string): string | null {
+    if (/^\d+$/.test(orderId)) {
+      const key = this.savedOrders().find(id => this.orderNumber(id) === orderId);
+      if (!key) return null;
+      orderId = key;
+    }
     return this.claimed().get(orderId)
       ?? read<string>(() => sessionStorage, 'sb-claimed:' + orderId)
       ?? (read<Record<string, string>>(() => sessionStorage, TOKENS) ?? {})[orderId]

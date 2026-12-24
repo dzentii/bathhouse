@@ -244,7 +244,7 @@ func TestRegressionCalendarQueryAndAllocation(t *testing.T) {
 func auditTicket(large bool) Ticket {
 	d := sauna()
 	q, _ := Calculate(d, visit(), []Resource{{ID: "1", Label: "1"}})
-	q.BathName = "Сандуновские бани"
+	q.BathName = "Бодрость"
 	q.BathAddress = "Екатеринбург, Тестовая, 1"
 	q.DepartmentName = "Сауна"
 	q.Guests = []Guest{{Age: 18, Count: 1}}

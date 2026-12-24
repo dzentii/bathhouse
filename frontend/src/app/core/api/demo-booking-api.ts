@@ -458,7 +458,7 @@ export class DemoBookingApi extends BookingApi {
 
   private view(o: StoredOrder): OrderView {
     const { accessToken: _a, customerId: _c, ownerPhone: _p, lastPaymentDeclined: _d, ...rest } = o;
-    return { ...rest, selection: restoreSelection(rest.selection) };
+    return { ...rest, order_number: String(10000000 + Number(o.id.slice(3))), selection: restoreSelection(rest.selection) };
   }
 
   private idem<T>(key: string, scope: string, run: () => T): T {
@@ -837,7 +837,7 @@ export class DemoBookingApi extends BookingApi {
     const list = this.state.orders
       .filter((o) => !f.banyaId || o.banya.id === f.banyaId)
       .filter((o) => !f.departmentId || o.department.id === f.departmentId)
-      .filter((o) => !f.orderId || o.id.toLowerCase() === f.orderId.toLowerCase())
+      .filter((o) => !f.orderId || this.view(o).order_number === f.orderId)
       .filter((o) => !f.phone || normalizePhone(o.buyer.phone) === normalizePhone(f.phone))
       .filter((o) => !f.from || o.selection.date >= f.from)
       .filter((o) => !f.to || o.selection.date <= f.to)

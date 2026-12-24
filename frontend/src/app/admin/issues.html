@@ -23,7 +23,7 @@
         <label
           >Номер заказа
           <input
-            [(ngModel)]="orderId"
+            inputmode="numeric" [(ngModel)]="orderId"
             (ngModelChange)="changed(false)"
             (keydown.enter)="refresh()"
             placeholder="Все заказы"
@@ -55,7 +55,7 @@
   }
   @if (order; as o) {
     <p>
-      <a [routerLink]="['/admin/orders', o.id]">Заказ {{ o.id }}</a> ·
+      <a [routerLink]="['/admin/orders', o.id]">Заказ {{ o.order_number }}</a> ·
       {{ names[o.status] || o.status }}
     </p>
   }
@@ -66,7 +66,7 @@
       <details>
         <summary>Технические сведения</summary>
         <p>
-          Заказ {{ request.issue.order_id || '—' }} · отделение
+          Заказ {{ request.issue.order_number || '—' }} · отделение
           {{ request.issue.department_id || '—' }}
         </p>
       </details>
@@ -124,7 +124,7 @@
           <a
             routerLink="/admin/shifts"
             [queryParams]="{ bath_id: row.bath_id, shift: row.shift_id }"
-            >Смена {{ row.shift_id }}</a
+            >Смена {{ row.shift_number }}</a
           >
         }
       </div>

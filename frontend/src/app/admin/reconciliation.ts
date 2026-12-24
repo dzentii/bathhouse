@@ -8,7 +8,7 @@ import { MoneyPipe } from '../shared/money.pipe';
   template: `
     @let r = data();
     <p>
-      <strong>Сверка всего заказа {{ orderId() }}</strong> · {{ states[r.state] || r.state }}
+      <strong>Сверка всего заказа</strong> · {{ states[r.state] || r.state }}
     </p>
     @if (r.state !== 'unavailable') {
       <p>

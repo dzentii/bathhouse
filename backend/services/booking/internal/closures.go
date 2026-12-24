@@ -23,6 +23,7 @@ type closureWindow struct {
 	Reason     string    `json:"public_reason" validate:"required,max=300"`
 }
 type impact struct {
+	Number     string    `json:"order_number,omitempty"`
 	ID         string    `json:"order_id"`
 	Department string    `json:"department_id"`
 	Version    int64     `json:"version"`
@@ -244,7 +245,7 @@ func (c closureWindow) plan(ctx context.Context, tx pgx.Tx, lock bool) (closureP
 				if c.Mode == "session" && (!o.Selection.StartsAt.Equal(c.Start) || !o.Selection.EndsAt.Equal(c.End)) {
 					return p, platform.Conflict("session_changed", "Заказы не совпадают с текущими границами сеанса")
 				}
-				item := impact{ID: o.ID, Department: o.DepartmentID, Version: o.Version, Start: o.Selection.StartsAt, State: "released", Method: "none", Seats: []int{}, order: o}
+				item := impact{Number: o.Number, ID: o.ID, Department: o.DepartmentID, Version: o.Version, Start: o.Selection.StartsAt, State: "released", Method: "none", Seats: []int{}, order: o}
 				if o.Status == "confirmed" && (o.BookingSource == "web" || o.BookingSource == "cashier") {
 					if o.BookingSource == "web" && !a.Ledger {
 						return p, platform.Conflict("payment_mismatch", "Перед отменой нужна сверка оплаты")
